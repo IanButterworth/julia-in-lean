@@ -8,10 +8,12 @@ functions: ["verify_call(@nospecialize(sig), expecteds::Core.SimpleVector, i::In
 summary: |
   verify_method checks a loaded code instance's call edges in the world
   codeinst.min_world, the world the image's methods were activated in
-  (Compiler/src/reinfer.jl:235), not in validation_world. The interference fast
+  (Compiler/src/reinfer.jl:235). That world is fine as long as each check
+  returns an honest range around it, but one does not: the interference fast
   path of verify_call stops scanning a method's interference set at the first
-  entry whose primary_world is past that world (reinfer.jl:814), then returns
-  [primary_world, typemax(UInt)]. jl_restore_package_image releases
+  entry whose primary_world is past that world (reinfer.jl:814), yet still
+  returns [primary_world, typemax(UInt)], a claim about worlds it never looked
+  at. jl_restore_package_image releases
   world_counter_lock after activation (src/staticdata.c:4974-4986), and
   base/loading.jl:1516 runs insert_backedges only after it retakes the require
   lock, so another thread can define a method in between. That method is
@@ -49,9 +51,11 @@ likelihood: |
   that evals a method, or loads another package, while the main task runs
   `using`. The result is silently wrong code that never gets invalidated.
 maybe_intended: |
-  No. The world cutoff is right for validation_world (methods defined after
-  verification are handled by backedges), but min_world is older whenever the
-  counter moved after activation.
+  No. A scan cut off at `world` cannot support a range open to typemax. The
+  other fast paths (expected_dominates_sig, sig_contributors_world, the
+  verify_invokesig checks) read the latest method table state, and the full
+  lookups return ranges that end before the first method they did not see, so
+  only this scan overclaims.
 reproducer: |
   # needs julia -t 2; see repro/compiler-reinfer-stale-min-world.jl
   # RISDep: h(x::Integer) = 1; RISPkg: g(x) = RISDep.h(x); precompile(g, (Int,))
@@ -75,26 +79,32 @@ output:
     REPRODUCED compiler-reinfer-stale-min-world
 reproduced: {release: false, nightly: true}
 expected: |
-  Either verification looks up in validation_world (the world it claims the
-  range up to), or the accepted range ends before the first world the lookups
-  did not see, so the code instance is not promoted.
+  Every check returns a range that is true as written: either it has looked at
+  the latest state of the method table, or its range ends before the first
+  world it did not see, so the code instance is not promoted.
 promised_by: |
   insert_backedges must not keep code whose edges changed; the comment at
   Compiler/src/reinfer.jl:727 ("Return true if a call to sig was the same
   matches as expecteds when run in world as it was in image") and the cutoff
   comment at reinfer.jl:509-512, which assume `world` is the world checked.
 cause: |
-  verify_method passes world = codeinst.min_world to verify_call and
-  verify_invokesig (Compiler/src/reinfer.jl:235, 298, 304, 334), while the
-  starting maxworld is validation_world (reinfer.jl:261). The fast paths
-  return typemax(UInt), so nothing caps the range at the last world they saw.
+  The interference scan in verify_call breaks at the first entry with
+  primary_world > world (Compiler/src/reinfer.jl:814) but returns
+  typemax(UInt) as max_world. morespecific_cannot_cycle uses the same cutoff
+  through eachinterference(m, world), so it too can miss a newer method while
+  its result feeds a typemax return. verify_method passes world =
+  codeinst.min_world (reinfer.jl:235, 298, 304) while the starting maxworld is
+  validation_world (reinfer.jl:261), so a method defined in between is
+  skipped and nothing caps the range. (Diagnosis corrected after review of
+  JuliaLang/julia#65326 by vtjnash.)
   Lean: JuliaLean.Proofs.Compiler.src.reinfer.insertBackedgesSound_refuted
   (the whole insert_backedges run) and verifyMethodSound_refuted (verify_method
   alone), on a heap that keeps the runtime promises (RuntimeConsistent).
 possible_fix: |
-  Run the edge checks in validation_world (cutoff and lookups), or cap
-  maxworld at the world the lookups were made in when it is older than
-  validation_world. Also 1.14.0-alpha2 (22d5d63fa18) reproduces.
+  Drop the world cutoff: scan the whole interference set in the latest state,
+  as the other fast paths do, so [max(expected primary_world), typemax] holds
+  as written (JuliaLang/julia#65326). Running the checks in validation_world
+  instead only hides the bug. Also 1.14.0-alpha2 (22d5d63fa18) reproduces.
 duplicates:
   issues:
     - {number: 62396, relation: related}
