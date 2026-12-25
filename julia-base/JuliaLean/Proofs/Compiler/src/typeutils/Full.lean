@@ -185,12 +185,10 @@ theorem validAsLatticeFull_proven : ValidAsLatticeFull := by
 /-! ## `has_concrete_subtype` -/
 
 /-- Whether a tuple parameter allows instances (the C model's flag computation for a non-concrete
-`Tuple`, `src/jltypes.c`): the parameter (a `Vararg`'s element type, if it has one) is a type or
-`TypeVar` and is not `Union{}`. -/
+`Tuple`, `src/jltypes.c`): a `Vararg` may have no elements, so it always does; any other parameter
+must be a type or `TypeVar` and not `Union{}`. -/
 def tupleParamInhabitable (p : Val) : Bool :=
-  match (if p.isVararg then p.varargT? else some p) with
-  | none => true
-  | some q => (q.isType || q.isTypevar) && !(q == .bottom)
+  p.isVararg || ((p.isType || p.isTypevar) && !(p == .bottom))
 
 /-- A loop that stops with `some v` at the first element failing `P`, and otherwise ends with
 `none`. -/
@@ -233,12 +231,8 @@ theorem hasConcreteSubtypeFull_proven : HasConcreteSubtypeFull := by
     rw [run_bind_ok (forIn_all_run ps tupleParamInhabitable false _ ?_ s₁)]
     · cases ps.all tupleParamInhabitable <;> rfl
     · intro x _ s
-      cases hq : (if x.isVararg = true then x.varargT? else some x) with
-      | none => simp only [tupleParamInhabitable, hq]; rfl
-      | some q =>
-        simp only [tupleParamInhabitable, hq]
-        cases h1 : q.isType <;> cases h2 : q.isTypevar <;> cases h3 : (q == Val.bottom) <;>
-          simp [h1, h2, h3] <;> rfl
+      cases h0 : x.isVararg <;> cases h1 : x.isType <;> cases h2 : x.isTypevar <;>
+        cases h3 : (x == Val.bottom) <;> simp [tupleParamInhabitable, h0, h1, h2, h3] <;> rfl
 
 /-! ## `valid_typeof_tparam` -/
 
