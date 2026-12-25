@@ -687,10 +687,10 @@ macro_rules | `(tactic| walk_step) => `(tactic| first
   | ((with_reducible_and_instances apply allOk_tryCatch); intro _)
   | with_reducible_and_instances refine allOk_bind_and _ (allOk_forIn_early _ _ _ _ (fun (r : CacheStaleDecision _) => r.stale = true) (by simp) ?_) ?_
   | ((with_reducible_and_instances apply allOk_bind); first
-      | with_reducible_and_instances apply $(Lean.mkIdent `hint1)
-      | with_reducible_and_instances apply $(Lean.mkIdent `hint2)
-      | with_reducible_and_instances apply $(Lean.mkIdent `hint3)
-      | with_reducible_and_instances apply $(Lean.mkIdent `hint4)
+      | ((with_reducible_and_instances apply $(Lean.mkIdent `hint1)) <;> assumption)
+      | ((with_reducible_and_instances apply $(Lean.mkIdent `hint2)) <;> assumption)
+      | ((with_reducible_and_instances apply $(Lean.mkIdent `hint3)) <;> assumption)
+      | ((with_reducible_and_instances apply $(Lean.mkIdent `hint4)) <;> assumption)
       | exact allOk_any _ _)
   | ((with_reducible_and_instances apply allOk_ite) <;> intro _)
   | match_step
@@ -789,10 +789,10 @@ macro_rules | `(tactic| walk_in) => `(tactic| first
   | with_reducible_and_instances apply allOkIn_andM
   | with_reducible_and_instances refine allOkIn_bind_and _ (allOkIn_forIn_early _ _ _ _ (fun (r : CacheStaleDecision _) => r.stale = true) (by simp) ?_) ?_
   | ((with_reducible_and_instances apply allOkIn_bind); first
-      | with_reducible_and_instances apply $(Lean.mkIdent `hint1)
-      | with_reducible_and_instances apply $(Lean.mkIdent `hint2)
-      | with_reducible_and_instances apply $(Lean.mkIdent `hint3)
-      | with_reducible_and_instances apply $(Lean.mkIdent `hint4)
+      | ((with_reducible_and_instances apply $(Lean.mkIdent `hint1)) <;> assumption)
+      | ((with_reducible_and_instances apply $(Lean.mkIdent `hint2)) <;> assumption)
+      | ((with_reducible_and_instances apply $(Lean.mkIdent `hint3)) <;> assumption)
+      | ((with_reducible_and_instances apply $(Lean.mkIdent `hint4)) <;> assumption)
       | keep_leaf)
   | ((with_reducible_and_instances apply allOkIn_ite) <;> intro _)
   | keep_leaf
