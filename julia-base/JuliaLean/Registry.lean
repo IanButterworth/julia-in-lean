@@ -286,6 +286,7 @@ import JuliaLean.Proofs.base.loading
 import JuliaLean.Proofs.base.loading.cachefile
 import JuliaLean.Proofs.base.loading.accept
 import JuliaLean.Proofs.base.loading.cachebugs
+import JuliaLean.Proofs.base.loading.cachewitness
 import JuliaLean.Proofs.base.math
 import JuliaLean.Proofs.base.missing
 import JuliaLean.Proofs.base.mpfr

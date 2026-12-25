@@ -141,23 +141,25 @@ macro_rules | `(tactic| walk_ok) => `(tactic| first
 
 section
 variable {X Y E D CI CF V : Type}
+variable {I : World X D CI CF → Prop}
 
 set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 100000 in
 theorem precise_ok (o : LOps X Y E D CI CF V) {Stream : Type} (ops : IncludeStalenessOps o Stream)
     st fixup isFile fileHash dirHash (hfs : PureIncludeFs o ops st fixup isFile fileHash dirHash)
-    (hstore : ∀ p, OkRun o (in_package_store o p) (fun _ => True))
-    (hstdlib : ∀ p, OkRun o (in_stdlib o p) (fun _ => True))
-    (includes : List CacheHeaderIncludes) (cachefile : Bytes) (reasons : Option (AMap Bytes base.loading.JInt64))
+    (includes : List CacheHeaderIncludes)
+    (hstore : ∀ inc ∈ includes, OkRunIn I o (in_package_store o inc.filename) (fun _ => True))
+    (hstdlib : ∀ inc ∈ includes, OkRunIn I o (in_stdlib o inc.filename) (fun _ => True))
+    (cachefile : Bytes) (reasons : Option (AMap Bytes base.loading.JInt64))
     (hun : ∀ inc ∈ includes, IncludeUnchanged o ops.io st fileHash dirHash inc) :
-    OkRun o (any_includes_stale o ops includes cachefile reasons) (fun r => r.1 = false) := by
+    OkRunIn I o (any_includes_stale o ops includes cachefile reasons) (fun r => r.1 = false) := by
   have hloop1 := hun
   unfold IncludeUnchanged incStat at hloop1
   have h5 := mtime_not_stale_self
-  have h1 : ∀ p, OkRun o (ops.io.statPath p) (· = st p) := fun p => okRun_of_eq o (hfs.stat p) rfl
-  have h2 : ∀ p, OkRun o (ops.fileHash p) (· = fileHash p) := fun p => okRun_of_eq o (hfs.fileHash p) rfl
-  have h3 : ∀ p, OkRun o (ops.directoryHash p) (· = dirHash p) := fun p => okRun_of_eq o (hfs.dirHash p) rfl
-  have h4 : ∀ m, OkRun o (ops.io.logDebug m) (fun _ => True) := fun m => okRun_of_eq o (hfs.log m) trivial
+  have h1 : ∀ p, OkRunIn I o (ops.io.statPath p) (· = st p) := fun p => okRun_of_eq o (hfs.stat p) rfl
+  have h2 : ∀ p, OkRunIn I o (ops.fileHash p) (· = fileHash p) := fun p => okRun_of_eq o (hfs.fileHash p) rfl
+  have h3 : ∀ p, OkRunIn I o (ops.directoryHash p) (· = dirHash p) := fun p => okRun_of_eq o (hfs.dirHash p) rfl
+  have h4 : ∀ m, OkRunIn I o (ops.io.logDebug m) (fun _ => True) := fun m => okRun_of_eq o (hfs.log m) trivial
   clear hun
   unfold any_includes_stale
   repeat' walk_ok
@@ -310,14 +312,17 @@ theorem act8_ok {I : World X D CI CF → Prop} (o : LOps X Y E D CI CF V) (cov :
 /-- `any_includes_stale` returns false, and always returns, on include dependencies that are
 unchanged: same recorded mtime (mtime-tracked), or same content hash and, for a file, same size
 (content-tracked). The file-system callees are pure functions of the path, and `in_package_store`
-and `in_stdlib` return. A stat stored in the header is used instead of `stat(path)`. -/
+and `in_stdlib` return on the included paths, from the states that satisfy `I`. (They need not
+return from every state: `DEPOT_PATH` is part of it.) A stat stored in the header is used instead
+of `stat(path)`. -/
 def AnyIncludesStalePrecise : Prop :=
   ∀ (X Y E D CI CF V Stream : Type) (o : LOps X Y E D CI CF V) (ops : IncludeStalenessOps o Stream)
     st fixup isFile fileHash dirHash, PureIncludeFs o ops st fixup isFile fileHash dirHash →
-    (∀ p, OkRun o (in_package_store o p) (fun _ => True)) →
-    (∀ p, OkRun o (in_stdlib o p) (fun _ => True)) →
-    ∀ includes cachefile reasons, (∀ inc ∈ includes, IncludeUnchanged o ops.io st fileHash dirHash inc) →
-      OkRun o (any_includes_stale o ops includes cachefile reasons) (fun r => r.1 = false)
+    ∀ (I : World X D CI CF → Prop) includes,
+      (∀ inc ∈ includes, OkRunIn I o (in_package_store o inc.filename) (fun _ => True)) →
+      (∀ inc ∈ includes, OkRunIn I o (in_stdlib o inc.filename) (fun _ => True)) →
+      ∀ cachefile reasons, (∀ inc ∈ includes, IncludeUnchanged o ops.io st fileHash dirHash inc) →
+        OkRunIn I o (any_includes_stale o ops includes cachefile reasons) (fun r => r.1 = false)
 
 /-- What `_include_dependency!` records. The path is `abspath(_path)` without a current source
 file, else `normpath(joinpath(dirname(prev), _path))`. While dependencies are tracked it records,
@@ -480,8 +485,8 @@ def StaleCachefileModspecAccepts : Prop :=
 /-! ## Proofs -/
 
 theorem anyIncludesStalePrecise_proven : AnyIncludesStalePrecise := by
-  intro X Y E D CI CF V Stream o ops st fixup isFile fileHash dirHash hfs hstore hstdlib includes cachefile reasons hun
-  exact precise_ok o ops st fixup isFile fileHash dirHash hfs hstore hstdlib includes cachefile reasons hun
+  intro X Y E D CI CF V Stream o ops st fixup isFile fileHash dirHash hfs I includes hstore hstdlib cachefile reasons hun
+  exact precise_ok o ops st fixup isFile fileHash dirHash hfs includes hstore hstdlib cachefile reasons hun
 
 theorem includeDependencyRecord_proven : IncludeDependencyRecord := by
   intro X Y E D CI CF V Mod DepList o ops dl mod p tc pmd prev path hsrc habs hrel
@@ -558,7 +563,7 @@ def acceptEntries : List Entry := [
     statement := "any_includes_stale always returns, and returns false, on unchanged include dependencies: same recorded mtime (mtime-tracked), or same content hash and, for a file, same size (content-tracked)."
     source := "base/loading.jl:5145-5205 (identical inputs must not be reported stale)"
     status := .proven, prop := ``AnyIncludesStalePrecise, thm := some ``anyIncludesStalePrecise_proven
-    notes := "OkRun: every run returns normally, so a version that throws or loops on unchanged includes fails it. File-system callees are pure functions of the path and in_package_store and in_stdlib return. A stat stored in the header is used instead of stat(path)." },
+    notes := "OkRun: every run returns normally, so a version that throws or loops on unchanged includes fails it. File-system callees are pure functions of the path, and in_package_store and in_stdlib return on the included paths. A stat stored in the header is used instead of stat(path). anyIncludesStalePrecise_witness (cachewitness.lean) is an instance of all hypotheses." },
   { id := "compiler-loading-include-dependency-record", juliaFile := "base/loading.jl"
     juliaFns := ["_include_dependency!(dep_list, track_dependencies, mod, _path, track_content, path_may_be_dir)"]
     statement := "_include_dependency! resolves the path against the current source file, records (mod, path, filesize, CRC of the file or of join(readdir(dir)), -1.0) with track_content and (mod, path, 0, 0, mtime) without, under require_lock, while tracking; otherwise it records nothing and throws SystemError for a missing file or unreadable path. The -1.0 sentinel is not a recorded mtime, so the checker compares size and hash."
@@ -576,13 +581,13 @@ def acceptEntries : List Entry := [
     statement := "When every check passes (header, flags, coverage, package id, build id, syntax version, pkgimage, each required module loaded at its recorded identity and build id or locatable, no pinned build, source path, package identities, includes, checksums, preferences), stale_cachefile always returns a fresh verdict."
     source := "base/loading.jl:5270-5495 (a cache whose recorded inputs all match is not reported stale)"
     status := .proven, prop := ``StaleCachefileAccepts, thm := some ``staleCachefileAccepts_proven
-    notes := "OkRun: the always-stale and always-throwing functions fail it. Callees that are model functions with their own rows (parse_cache_header or _parse_cache_header, abspath, match_cache_coverage, check_clone_targets, any_includes_stale, checksums_invalid_io, stale_prefs, maybe_root_module, maybe_loaded_precompile) are hypotheses. The coverage of the file is any byte. The runs start in a state without pinned builds and the callees keep it so, because the pinned builds are now read from the state. Not covered: a pinned build, a source path accepted only after fixup_stdlib_path, a dependency already in loaded_precompiles with stalecheck=false, and a coverage mismatch accepted as a plain cache." },
+    notes := "OkRun: the always-stale and always-throwing functions fail it. Callees that are model functions with their own rows (parse_cache_header or _parse_cache_header, abspath, match_cache_coverage, check_clone_targets, any_includes_stale, checksums_invalid_io, stale_prefs, maybe_root_module, maybe_loaded_precompile) are hypotheses. The coverage of the file is any byte. The runs start in a state without pinned builds and the callees keep it so, because the pinned builds are now read from the state. Not covered: a pinned build, a source path accepted only after fixup_stdlib_path, a dependency already in loaded_precompiles with stalecheck=false, and a coverage mismatch accepted as a plain cache. staleCachefileAccepts_witness (cachewitness.lean) is an instance of all hypotheses." },
   { id := "compiler-loading-stale-cachefile-modspec-accepts", juliaFile := "base/loading.jl"
     juliaFns := ["stale_cachefile(modspec::PkgLoadSpec, cachefile::String)"]
     statement := "stale_cachefile(modspec, cachefile) accepts every cache that passes the checks whatever package and build id it holds, with stalecheck on and the given flags or CacheFlags(): it forwards PkgId(\"\") and UInt128(0)."
     source := "base/loading.jl:5267-5269, 5360 (modkey != PkgId(\"\")), 5367 (build_id != UInt128(0))"
     status := .proven, prop := ``StaleCachefileModspecAccepts, thm := some ``staleCachefileModspecAccepts_proven
-    notes := "Derived from compiler-loading-stale-cachefile-accepts with no package-id or build-id hypothesis; PkgId(\"\") is now the concrete ⟨none, \"\"⟩ in the model rather than an abstract operation." }
+    notes := "Derived from compiler-loading-stale-cachefile-accepts with no package-id or build-id hypothesis; PkgId(\"\") is now the concrete ⟨none, \"\"⟩ in the model rather than an abstract operation. staleCachefileModspecAccepts_witness (cachewitness.lean) is an instance of all hypotheses." }
 ]
 
 end

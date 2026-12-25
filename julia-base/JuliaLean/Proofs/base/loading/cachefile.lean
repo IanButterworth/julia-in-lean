@@ -197,9 +197,10 @@ def AnyIncludesStaleSound : Prop :=
           IncludeAccepted o ops.io st fixup isFile fileHash dirHash Pre InStore InStdlib inc)
 
 /-- Each check of `stale_cachefile` is effective: when the callee behind it reports a mismatch
-on every call, every verdict is stale. The checks are the header
+on every call that its input allows, every verdict is stale. The checks are the header
 (`jl_read_verify_incremental_header`), the flags (`jl_match_cache_flags`), the preferences (with
-`check_prefs`), the checksums (when verified), the include dependencies and the source path (when
+`check_prefs` and a header that records some), the checksums (when verified and not skipped for a
+combined checksum), the include dependencies and the source path (when
 `stalecheck` is on, no build is pinned and no callee pins one), and the syntax version (with
 `stalecheck`). The source path check compares absolute paths: `ab` and `fx` are the answers of
 `abspath` and `fixup_stdlib_path`. -/
@@ -209,11 +210,15 @@ def StaleCachefileRejects : Prop :=
     let run := stale_cachefile o ops modkey wanted modspec cachefile ig rf reasons sc vc spl cp
     ((∀ st, AllOk o (ops.io.readVerifyIncrementalHeader st) (· = none)) → AllOk o run (·.stale = true)) ∧
     ((∀ a b, AllOk o (ops.jlMatchCacheFlags a b) (·.val = 0)) → AllOk o run (·.stale = true)) ∧
-    (cp = true → (∀ blob, AllOk o (stale_prefs o ops.preferences blob) (· = true)) → AllOk o run (·.stale = true)) ∧
-    (vc = true → (∀ st cf oc r spl, AllOk o (checksums_invalid_io o ops.io st cf oc r spl) (·.1 = true)) →
+    (cp = true → (∀ blob, blob ≠ [] → AllOk o (stale_prefs o ops.preferences blob) (· = true)) →
+      (∀ st cf, AllOk o (parse_cache_header o ops.io st cf) (·.preferencesBlob ≠ [])) →
+      (∀ st cf, AllOk o (_parse_cache_header o ops.io st cf) (·.preferencesBlob ≠ [])) →
+      AllOk o run (·.stale = true)) ∧
+    (vc = true → spl = true → (∀ st cf oc r, AllOk o (checksums_invalid_io o ops.io st cf oc r true) (·.1 = true)) →
       AllOk o run (·.stale = true)) ∧
     (sc = true → CalleesKeep NoPins o ops →
-      (∀ incs cf r, AllOk o (any_includes_stale o ops.includes incs cf r) (·.1 = true)) →
+      (∀ st cf, AllOk o (parse_cache_header o ops.io st cf) (fun h =>
+        ∀ cf r, AllOk o (any_includes_stale o ops.includes h.includes cf r) (·.1 = true))) →
       AllOkIn NoPins o run (·.stale = true)) ∧
     (sc = true → CalleesKeep NoPins o ops → ∀ ab fx : Bytes → Bytes,
       (∀ p, AllOk o (abspath o p) (· = ab p)) → (∀ p, AllOk o (ops.fixupStdlibPath p) (· = fx p)) →
@@ -287,9 +292,11 @@ theorem staleCachefileRejects_proven : StaleCachefileRejects := by
   intro X Y E D CI CF V Stream Mod Reason PrefValue o ops modkey wanted modspec cachefile ig rf reasons sc vc spl cp
   refine ⟨fun h => t_header o ops _ _ _ _ _ _ _ _ _ _ _ h,
     fun h => t_flags o ops _ _ _ _ _ _ _ _ _ _ _ h,
-    fun hcp h => t_prefs o ops _ _ _ _ _ _ _ _ _ _ _ hcp h,
-    fun hvc h => t_checksums o ops _ _ _ _ _ _ _ _ _ _ _ hvc h,
-    fun hsc hk h => t_includes o ops _ _ _ _ _ _ _ _ _ _ _ hsc hk fun _ _ _ => (hk.includes _ _ _).and (h _ _ _),
+    fun hcp h h2 h3 => t_prefs o ops _ _ _ _ _ _ _ _ _ _ _ hcp h h2 h3,
+    fun hvc hspl h => t_checksums o ops _ _ _ _ _ _ _ _ _ _ _ hvc (hspl ▸ h),
+    fun hsc hk h => t_includes o ops _ _ _ _ _ _ _ _ _ _ _ hsc hk
+      (fun incs => ∀ cf r, AllOk o (any_includes_stale o ops.includes incs cf r) (·.1 = true))
+      (fun _ _ _ hb => (hk.includes _ _ _).and (hb _ _)) fun st cf => (hk.parse st cf).and (h st cf),
     fun hsc hk ab fx h1 h2 h3 => t_srcpath o ops _ _ _ _ _ _ _ _ _ _ _ hsc hk ab fx
       (fun p => (hk.abspath p).and (h1 p)) (fun p => (hk.fixup p).and (h2 p)) fun st cf => (hk.parse st cf).and (h3 st cf),
     fun h rf' vc' => modspec_stale o ops modspec cachefile ig rf' reasons vc' (fun flags =>
@@ -347,7 +354,7 @@ def entries : List Entry := [
     statement := "Every check of stale_cachefile is effective: when jl_read_verify_incremental_header, jl_match_cache_flags, stale_prefs (with check_prefs), checksums_invalid (with verify_checksums), any_includes_stale or the absolute source path (with stalecheck and no pinned build), or the header's syntax version (with stalecheck) reports a mismatch, the verdict is stale. The PkgLoadSpec method inherits the header check."
     source := "base/loading.jl:4354-4365, 5270-5495 (never accept a stale cache)"
     status := .proven, prop := ``StaleCachefileRejects, thm := some ``staleCachefileRejects_proven
-    notes := "Each hypothesis says the callee reports a mismatch on every call. The include and source-path rows also assume that no callee sets PRERESOLVED, because the pinned builds are now read from the state. Not stated: the checks inside loops (julia_version, dep_loaded_incompatible, dep_missing, dep_buildid_mismatch, dep_identity_changed, the coverage include and loaded-dependency checks), pkgid_mismatch, pkgimages_disabled, cpu_target and ocachefile_missing (walks for three of these did not finish within 3M heartbeats and were dropped); the AllOk loop lemma does not record that a particular element forced an early return. The acceptance direction is compiler-loading-stale-cachefile-accepts." },
+    notes := "Each hypothesis says the callee reports a mismatch on every call that its input allows: no preferences, an empty include list and a skipped combined checksum never mismatch, so those rows ask for a header with preferences, for the parsed includes and for split checksums. cachewitness.lean has an instance of each row. The include and source-path rows also assume that no callee sets PRERESOLVED, because the pinned builds are now read from the state. Not stated: the checks inside loops (julia_version, dep_loaded_incompatible, dep_missing, dep_buildid_mismatch, dep_identity_changed, the coverage include and loaded-dependency checks), pkgid_mismatch, pkgimages_disabled, cpu_target and ocachefile_missing (walks for three of these did not finish within 3M heartbeats and were dropped); the AllOk loop lemma does not record that a particular element forced an early return. The acceptance direction is compiler-loading-stale-cachefile-accepts." },
   { id := "compiler-loading-stale-cachefile-buildid", juliaFile := "base/loading.jl"
     juliaFns := ["stale_cachefile(modkey::PkgId, build_id::UInt128, modspec::PkgLoadSpec, cachefile::String)"]
     statement := "A fresh verdict of stale_cachefile carries the requested build id whenever a nonzero build id was requested."

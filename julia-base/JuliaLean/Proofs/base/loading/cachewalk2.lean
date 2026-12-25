@@ -12,7 +12,9 @@ set_option maxRecDepth 100000 in
 theorem t_includes {Stream Mod Reason PrefValue : Type} (o : LOps X Y E D CI CF V)
     (ops : CacheStalenessOps o Stream Mod Reason PrefValue) modkey wanted modspec cachefile ig rf reasons sc vc spl cp (hsc : sc = true)
     (hk : CalleesKeep NoPins o ops)
-    (hint1 : ∀ incs cf r, AllOkIn NoPins o (any_includes_stale o ops.includes incs cf r) (·.1 = true)) :
+    (Bad : List CacheHeaderIncludes → Prop)
+    (hint1 : ∀ incs cf r, Bad incs → AllOkIn NoPins o (any_includes_stale o ops.includes incs cf r) (·.1 = true))
+    (hint2 : ∀ st cf, AllOkIn NoPins o (parse_cache_header o ops.io st cf) (fun h => Bad h.includes)) :
     AllOkIn NoPins o (stale_cachefile o ops modkey wanted modspec cachefile ig rf reasons sc vc spl cp) (fun d => d.stale = true) := by
   unfold stale_cachefile
   repeat' walk_in

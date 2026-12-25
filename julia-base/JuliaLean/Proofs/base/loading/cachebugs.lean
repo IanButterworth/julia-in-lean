@@ -104,12 +104,20 @@ abbrev U := Unit
 abbrev W := World U U U U
 
 set_option maxHeartbeats 2000000 in
-def files0 : base.path.FileBindings W :=
+def files1 : base.path.FileBindings W :=
   { Handle := Unit, CString := Unit, StatMemory := Unit, IOBuf := Unit, User := Unit,
     Group := Unit, Req := Unit, StrBuf := Unit, SizeRef := Unit, Dirent := Unit, Stream := Unit,
     WString := Unit, Chan := Unit, Cmd := Unit, Pipe := Unit, IterObj := Unit, DirPtr := Unit,
     DiskBuf := Unit, DiskStatRaw := Unit, PathVal := Unit
     ops := by repeat (first | exact default | intro _ | constructor) }
+
+/-- `pwd()` returns `/`. -/
+def files0 : base.path.FileBindings W :=
+  { files1 with ops := { files1.ops with
+      newStringVector := fun _ => pure (), stringVectorLength := fun _ => pure (JInt.lit .i64 1)
+      newSizeRef := fun _ => pure (), uvCwd := fun _ _ => pure (JInt.lit .i32 0)
+      getSizeRef := fun _ => pure (JInt.lit .u64 1), resizeStringVector := fun _ _ => pure ()
+      stringVectorString := fun _ => pure "/" } }
 
 set_option maxHeartbeats 2000000 in
 set_option maxRecDepth 100000 in
