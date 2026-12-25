@@ -285,6 +285,7 @@ import JuliaLean.Proofs.base.logging.logging
 import JuliaLean.Proofs.base.loading
 import JuliaLean.Proofs.base.loading.cachefile
 import JuliaLean.Proofs.base.loading.accept
+import JuliaLean.Proofs.base.loading.cachebugs
 import JuliaLean.Proofs.base.math
 import JuliaLean.Proofs.base.missing
 import JuliaLean.Proofs.base.mpfr
@@ -1233,6 +1234,7 @@ def all : List Entry :=
     ++ JuliaLean.Proofs.base.loading.entries
     ++ JuliaLean.Proofs.base.loading.Cachefile.entries
     ++ JuliaLean.Proofs.base.loading.Cachefile.acceptEntries
+    ++ JuliaLean.Proofs.base.loading.Cachefile.bugEntries
   ++ JuliaLean.Proofs.base.loading.entriesModels2Group4
     ++ JuliaLean.Proofs.base.loading.entriesModels1Group10
     ++ JuliaLean.Proofs.base.loading.entriesModels1Group10Coverage
