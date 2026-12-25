@@ -104,7 +104,7 @@ def tmergeField : Lattice → LElt → LElt → CM (Option LElt)
 
 /-- `⊑(::JLTypeLattice, a::AnyType, b::AnyType)`
 
-Julia source: Compiler/src/abstractlattice.jl:153 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/abstractlattice.jl:153-153 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecializeinfer ⊑(::JLTypeLattice, @nospecialize(a::AnyType), @nospecialize(b::AnyType)) = a <: b
 ```

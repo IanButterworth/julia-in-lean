@@ -222,4 +222,189 @@ theorem tmeetAssertSpec_proven : TmeetAssertSpec := by
   · rw [tmeet.eq_def]; dsimp only; rw [if_neg hnt]; (try dsimp only)
     rw [if_neg (by simp [hv])]
 
+/-! ## `renumber_slotwrapper` -/
+
+/-- The `ssadef` of a `Conditional` or a `MustAlias`. -/
+def wrapperSsadef : LElt → Option (Int × Int)
+  | .conditional slot d .. | .mustAlias slot d .. => some (slot, d)
+  | _ => none
+
+/-- `renumber_slotwrapper(typ, from, to, join_pc)` ("renumber to the effective phi node where sound
+or otherwise drop the wrapper", `Compiler/src/typelattice.jl:769-771`), for a `typ` that is not
+limited and whose alias, if it is one, has no slot wrapper inside:
+
+* an element that is neither a `Conditional` nor a `MustAlias` is returned unchanged;
+* a wrapper that comes out has `ssadef` 0 (an argument), `join_pc` (the phi node), or the
+  definition that its slot has in both tables;
+* a `Conditional` that comes out has the slot, branch types and `isdefined` that went in. -/
+def RenumberSlotwrapperSpec : Prop :=
+  ∀ typ frm to pc, typ.isLimited = false →
+    (wrapperSsadef typ = none → ∀ s, (renumberSlotwrapper typ frm to pc).run s = .ok (typ, s)) ∧
+    Returns (renumberSlotwrapper typ frm to pc) fun r =>
+      (∀ slot d v i f, typ = .mustAlias slot d v i f → f.isSlotWrapper = false) →
+      (∀ slot d, wrapperSsadef r = some (slot, d) → d = 0 ∨ d = pc ∨
+        ((frm[slot.toNat - 1]?).map (·.ssadef) = some d ∧
+          (to[slot.toNat - 1]?).map (·.ssadef) = some d)) ∧
+      (∀ slot d t e b, r = .conditional slot d t e b → ∃ d', typ = .conditional slot d' t e b)
+
+theorem jlIndex_inv {α : Type} [Inhabited α] {v : List α} {i s r s'}
+    (h : (jlIndex v i).run s = .ok (r, s')) : v[i - 1]? = some r := by
+  unfold jlIndex at h
+  split at h
+  · rename_i x hx
+    split at h <;> cases h
+    exact hx
+  · cases h
+
+theorem mkConditional_inv {slot d : Int} {t e : LElt} {b : Bool} {s r s'}
+    (h : (mkConditional slot d t e b).run s = .ok (r, s')) :
+    r.isLimited = true ∨ r = .conditional slot d t e b := by
+  unfold mkConditional at h
+  obtain ⟨_, _, _, h⟩ := run_bind_inv h
+  obtain ⟨_, _, _, h⟩ := run_bind_inv h
+  obtain ⟨_, _, _, h⟩ := run_bind_inv h
+  obtain ⟨l, _, _, h⟩ := run_bind_inv h
+  split at h
+  · rename_i hl; cases h; exact Or.inl hl
+  · cases h; exact Or.inr rfl
+
+theorem mkMustAlias_inv {slot d i : Int} {v f : LElt} {s r s'}
+    (h : (mkMustAlias slot d v i f).run s = .ok (r, s')) :
+    r.isLimited = true ∨ r = .mustAlias slot d v i f := by
+  unfold mkMustAlias at h
+  obtain ⟨_, _, _, h⟩ := run_bind_inv h
+  obtain ⟨_, _, _, h⟩ := run_bind_inv h
+  obtain ⟨l, _, _, h⟩ := run_bind_inv h
+  split at h
+  · rename_i hl; cases h; exact Or.inl hl
+  · cases h; exact Or.inr rfl
+
+theorem widenconditional_no_wrapper {x : LElt} {s r s'} (hx : x.isAnyConditional = true)
+    (h : (widenconditional x).run s = .ok (r, s')) :
+    wrapperSsadef r = none := by
+  cases x <;> simp [LElt.isAnyConditional, LElt.isConditional, LElt.isInterConditional] at hx <;>
+    (unfold widenconditional at h; dsimp only at h; split at h <;> (cases h; rfl))
+
+theorem wrapperSsadef_limited {r : LElt} (h : r.isLimited = true) : wrapperSsadef r = none := by
+  cases r <;> first | rfl | cases h
+
+theorem conditional_of_no_wrapper {r : LElt} (h : wrapperSsadef r = none) {slot d t e b} :
+    r ≠ .conditional slot d t e b := by
+  rintro rfl; cases h
+
+/-- The steps of `renumber_slotwrapper` on a wrapper of slot `slot` and definition `d`. -/
+theorem renumber_wrapper_inv {typ : LElt} {slot d : Int} (hw : wrapperSsadef typ = some (slot, d))
+    {frm to : List VarState} {pc : Int} {s r s'}
+    (h : (renumberSlotwrapper typ frm to pc).run s = .ok (r, s')) :
+    (r = typ ∧ (d = 0 ∨ ((frm[slot.toNat - 1]?).map (·.ssadef) = some d ∧
+      (to[slot.toNat - 1]?).map (·.ssadef) = some d))) ∨
+    (∃ s₁ s₂, (widenslotwrapper typ).run s₁ = .ok (r, s₂)) ∨
+    (∃ s₁ s₂ t e b, typ = .conditional slot d t e b ∧
+      (mkConditional slot pc t e b).run s₁ = .ok (r, s₂)) ∨
+    (∃ s₁ s₂ v i f, typ = .mustAlias slot d v i f ∧
+      (mkMustAlias slot pc v i f).run s₁ = .ok (r, s₂)) := by
+  cases typ <;> simp only [wrapperSsadef, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at hw
+  case conditional slot' d' t e b =>
+    obtain ⟨rfl, rfl⟩ := hw
+    unfold renumberSlotwrapper at h
+    simp only [ignorelimited, pure_bind] at h
+    split at h
+    · rename_i h0; cases h; exact Or.inl ⟨rfl, Or.inl (eq_of_beq h0)⟩
+    · obtain ⟨vs, s₁, h1, h⟩ := run_bind_inv h
+      have hf := jlIndex_inv h1
+      by_cases hd : d' = vs.ssadef
+      · have hb : (d' == vs.ssadef) = true := beq_iff_eq.mpr hd
+        have hn : (d' != vs.ssadef) = false := by simp [hd]
+        simp only [hb, hn, Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨vt, s₂, h2, h⟩ := run_bind_inv h
+        have ht := jlIndex_inv h2
+        split at h
+        · rename_i he
+          cases h
+          refine Or.inl ⟨rfl, Or.inr ⟨by simp [hf, hd], ?_⟩⟩
+          simp [ht, hd, eq_of_beq he]
+        · obtain ⟨w, s₃, h3, h⟩ := run_bind_inv h
+          cases h
+          exact Or.inr (Or.inr (Or.inl ⟨_, _, t, e, b, rfl, h3⟩))
+      · have hb : (d' == vs.ssadef) = false := by simp [hd]
+        have hn : (d' != vs.ssadef) = true := by simp [hd]
+        simp only [hb, hn, Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨w, s₃, h3, h⟩ := run_bind_inv h
+        cases h
+        exact Or.inr (Or.inl ⟨_, _, h3⟩)
+  case mustAlias slot' d' v i f =>
+    obtain ⟨rfl, rfl⟩ := hw
+    unfold renumberSlotwrapper at h
+    simp only [ignorelimited, pure_bind] at h
+    split at h
+    · rename_i h0; cases h; exact Or.inl ⟨rfl, Or.inl (eq_of_beq h0)⟩
+    · obtain ⟨vs, s₁, h1, h⟩ := run_bind_inv h
+      have hf := jlIndex_inv h1
+      by_cases hd : d' = vs.ssadef
+      · have hb : (d' == vs.ssadef) = true := beq_iff_eq.mpr hd
+        have hn : (d' != vs.ssadef) = false := by simp [hd]
+        simp only [hb, hn, Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨vt, s₂, h2, h⟩ := run_bind_inv h
+        have ht := jlIndex_inv h2
+        split at h
+        · rename_i he
+          cases h
+          refine Or.inl ⟨rfl, Or.inr ⟨by simp [hf, hd], ?_⟩⟩
+          simp [ht, hd, eq_of_beq he]
+        · obtain ⟨w, s₃, h3, h⟩ := run_bind_inv h
+          cases h
+          exact Or.inr (Or.inr (Or.inr ⟨_, _, v, i, f, rfl, h3⟩))
+      · have hb : (d' == vs.ssadef) = false := by simp [hd]
+        have hn : (d' != vs.ssadef) = true := by simp [hd]
+        simp only [hb, hn, Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨w, s₃, h3, h⟩ := run_bind_inv h
+        cases h
+        exact Or.inr (Or.inl ⟨_, _, h3⟩)
+
+theorem renumberSlotwrapperSpec_proven : RenumberSlotwrapperSpec := by
+  intro typ frm to pc hl
+  have hid : wrapperSsadef typ = none → ∀ s, (renumberSlotwrapper typ frm to pc).run s = .ok (typ, s) := by
+    intro hw s
+    cases typ <;> first | rfl | (cases hw; done) | (cases hl; done)
+  refine ⟨hid, ?_⟩
+  intro s r s' h
+  cases hw : wrapperSsadef typ with
+  | none =>
+    rw [hid hw] at h; cases h
+    exact fun _ => ⟨fun _ _ h' => (absurd (hw.symm.trans h') (by simp)),
+      fun _ _ _ _ _ h' => absurd h' (conditional_of_no_wrapper hw)⟩
+  | some sd =>
+    obtain ⟨slot, d⟩ := sd
+    intro hma
+    rcases renumber_wrapper_inv hw h with ⟨rfl, hd⟩ | ⟨s₁, s₂, h1⟩ | ⟨s₁, s₂, t, e, b, rfl, h1⟩ |
+      ⟨s₁, s₂, v, i, f, rfl, h1⟩
+    · refine ⟨fun slot' d' h' => ?_, fun slot' d' t e b h' => ⟨d', h'⟩⟩
+      rw [hw] at h'
+      cases h'
+      rcases hd with hd | hd
+      · exact Or.inl hd
+      · exact Or.inr (Or.inr hd)
+    · have hn : wrapperSsadef r = none := by
+        cases typ <;> try (cases hw; done)
+        case conditional slot' d' t e b =>
+          exact widenconditional_no_wrapper (x := .conditional slot' d' t e b) (s := s₁) (s' := s₂) rfl h1
+        case mustAlias slot' d' v i f =>
+          have hr : r = f := by cases h1; rfl
+          subst hr
+          have := hma _ _ _ _ _ rfl
+          cases r <;> first | rfl | cases this
+      exact ⟨fun _ _ h' => (absurd (hn.symm.trans h') (by simp)),
+        fun _ _ _ _ _ h' => absurd h' (conditional_of_no_wrapper hn)⟩
+    · rcases mkConditional_inv h1 with hlim | rfl
+      · have hn := wrapperSsadef_limited hlim
+        exact ⟨fun _ _ h' => (absurd (hn.symm.trans h') (by simp)),
+          fun _ _ _ _ _ h' => absurd h' (conditional_of_no_wrapper hn)⟩
+      · exact ⟨fun _ _ h' => (by cases h'; exact Or.inr (Or.inl rfl)),
+          fun _ _ _ _ _ h' => by cases h'; exact ⟨_, rfl⟩⟩
+    · rcases mkMustAlias_inv h1 with hlim | rfl
+      · have hn := wrapperSsadef_limited hlim
+        exact ⟨fun _ _ h' => (absurd (hn.symm.trans h') (by simp)),
+          fun _ _ _ _ _ h' => absurd h' (conditional_of_no_wrapper hn)⟩
+      · exact ⟨fun _ _ h' => (by cases h'; exact Or.inr (Or.inl rfl)), fun _ _ _ _ _ h' => by cases h'⟩
+
 end JuliaLean.Proofs.Compiler.src.typelattice
