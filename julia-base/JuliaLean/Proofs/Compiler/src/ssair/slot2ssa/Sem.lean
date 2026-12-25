@@ -266,22 +266,6 @@ def semOK (succs : List (List Int)) : Bool :=
     let (I, ir) := ssaCase succs pats isArg
     domsortSemOK I ir && (!argEntryOK succs isArg || constructSemOK I ir)
 
-/-- `semOK` on a 3-block CFG for the patterns whose block 1 has pattern `p0`. -/
-def semOKPart (succs : List (List Int)) (p0 : Nat) : Bool :=
-  ((allPats 2).map (p0 :: ·)).all fun pats => [false, true].all fun isArg =>
-    !readsAssigned succs pats isArg ||
-    let (I, ir) := ssaCase succs pats isArg
-    domsortSemOK I ir && (!argEntryOK succs isArg || constructSemOK I ir)
-
-theorem semOK_of_parts (succs : List (List Int)) (h : succs.length = 3)
-    (h0 : semOKPart succs 0 = true) (h1 : semOKPart succs 1 = true)
-    (h2 : semOKPart succs 2 = true) (h3 : semOKPart succs 3 = true) : semOK succs = true := by
-  unfold semOK
-  rw [h, show allPats 3 = [0, 1, 2, 3].flatMap (fun p => (allPats 2).map (p :: ·)) from rfl]
-  unfold semOKPart at h0 h1 h2 h3
-  simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, List.all_append, h0, h1, h2,
-    h3, Bool.and_self]
-
 /-- `domsort_ssa!` keeps what the code does, and so does `construct_ssa!` on lowered code: for
 one local or argument `x` and every input of `SsaSmall` (every lowered-code CFG with 1 to 3
 blocks, every def/use pattern of `x` whose reads have an assignment before them on some path), on

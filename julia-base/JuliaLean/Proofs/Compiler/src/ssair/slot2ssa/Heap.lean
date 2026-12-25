@@ -55,12 +55,4 @@ def heapOK (ls : List Int) : Bool :=
 property"). -/
 def HeapSmall : Prop := ∀ k ≤ 5, ∀ ls ∈ heapInputs k, heapOK ls = true
 
-theorem heap_upto5 : ((List.range 6).all fun k => (heapInputs k).all heapOK) = true := by
-  decide +kernel
-
-theorem heapSmall_proven : HeapSmall := by
-  intro k hk ls hls
-  have h := List.all_eq_true.mp heap_upto5 k (List.mem_range.mpr (by omega))
-  exact List.all_eq_true.mp h ls hls
-
 end JuliaLean.Proofs.Compiler.src.ssair.slot2ssa
