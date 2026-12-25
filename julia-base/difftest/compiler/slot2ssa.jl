@@ -1,6 +1,6 @@
 # Differential test of the Lean model of Compiler/src/ssair/slot2ssa.jl
 # (JuliaLean/Compiler/src/ssair/slot2ssa.lean) against the pinned Julia
-# (f755f49a9e41380d7da126b3c1db9fe7f83dd027).
+# (fde6b21ac586989298989da029d63d1825c4ae6a).
 #
 # Run from julia-base, after `lake build compilerdiff`:
 #     $JULIA difftest/compiler/slot2ssa.jl --cases 20000 --seed 1
@@ -62,8 +62,15 @@
 #   Per seed the ssa cases had phi nodes in ~2800, PhiC/upsilons in ~1240, π nodes in ~2700,
 #   `throw_undef_if_not` in ~4300, inference-unreachable blocks in ~6600, static parameters in
 #   ~1230; dsort had ~130 fixup gotos and ~120 split blocks.
+#   2026-12-24, compilerdiff at the fde6b21 model, pinned Julia 1.15.0-DEV fde6b21ac5:
+#   seed 7, 20000 cases: AGREE 20000/20000 (ssa 8040, idf 2663, dsort 2175, live 2146,
+#                        scan 2112, fixup 1231, redge 959, bfi 674)
+#   seed 1, 20000 cases: AGREE 20000/20000 (ssa 7816, idf 2755, dsort 2229, live 2220,
+#                        scan 2170, fixup 1179, redge 923, bfi 708)
+#   seed 2, 20000 cases: AGREE 20000/20000 (ssa 8010, idf 2637, live 2217, dsort 2196,
+#                        scan 2058, fixup 1228, redge 934, bfi 720)
 #
-# Leads for the property work (seen in these runs, not model mismatches):
+# Leads for the property work, at f755f49 (seen in these runs, not model mismatches):
 #   * `construct_ssa!` throws `AssertionError: val.id > 0` (in `renumber_ssa` from
 #     `domsort_ssa!`) on 7-9 functions per seed, all with a `@goto` into a loop, e.g.
 #         function g2(a)

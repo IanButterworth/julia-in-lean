@@ -59,9 +59,10 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.ssair.domtree.RenameNodesIdentity
   theorem: JuliaLean.Proofs.Compiler.src.ssair.domtree.renameNodesIdentity_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
   output: |
     idoms_bb = [0, 0], to_pre = [1, 0]
-    rename_nodes!(domtree, [1, 2]): BoundsError
-    REPRODUCED compiler-domtree-rename-keep-unreachable
+    rename_nodes!(domtree, [1, 2]): returned
+    NOT REPRODUCED compiler-domtree-rename-keep-unreachable
+  proof: "JuliaLean.Proofs.Compiler.src.ssair.domtree.renameIdentitySmall_proven (every CFG of smallCFGs; the statement for every CFG is todo)"

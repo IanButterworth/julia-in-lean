@@ -11,6 +11,8 @@
 #   upper-bound check skips zero-field objects (18427 checked). `⊏ₑ` threw in 103 rounds, each the
 #   known `⊑ₑ` BoundsError (compiler-escape-join-upper-bound).
 #   julia +nightly 1.15.0-DEV.304 290d5bb5f5, seed 7, 5000 rounds: no violation; `⊏ₑ` threw in 20.
+#   2026-12-24, pinned 1.15.0-DEV fde6b21ac5, seed 5, 20000 rounds: no violation (18427 upper-bound
+#   checks); `⊏ₑ` threw in 103 rounds.
 
 include(joinpath(@__DIR__, "escape.jl"))
 
@@ -148,20 +150,21 @@ function props(rng)
     check("query values on constructors") do
         p = rand(rng, -1:6)
         R = EA.ReturnEscape(p); T = EA.ThrownEscape(p)
+        RA = EA.EscapeInfo(EA.NoEscape(); ReturnEscape=true, Liveness=EA.TOP_LIVENESS)
         vals = [
-            EA.has_no_escape.((EA.NoEscape(), EA.⊥, EA.ArgEscape(), R, EA.AllReturnEscape(), T, EA.⊤)) ==
+            EA.has_no_escape.((EA.NoEscape(), EA.⊥, EA.ArgEscape(), R, RA, T, EA.⊤)) ==
                 (true, true, false, false, false, false, false),
-            EA.has_arg_escape.((EA.NoEscape(), EA.⊥, EA.ArgEscape(), R, EA.AllReturnEscape(), T, EA.⊤)) ==
+            EA.has_arg_escape.((EA.NoEscape(), EA.⊥, EA.ArgEscape(), R, RA, T, EA.⊤)) ==
                 (false, false, true, p == 0, true, false, true),
-            EA.has_return_escape.((EA.NoEscape(), EA.⊥, EA.ArgEscape(), R, EA.AllReturnEscape(), T, EA.⊤)) ==
+            EA.has_return_escape.((EA.NoEscape(), EA.⊥, EA.ArgEscape(), R, RA, T, EA.⊤)) ==
                 (false, false, false, true, true, false, true),
             EA.has_return_escape(R, pc) == (p == -1 || p == pc),
-            EA.has_return_escape(EA.AllReturnEscape(), pc), EA.has_return_escape(EA.⊤, pc),
+            EA.has_return_escape(RA, pc), EA.has_return_escape(EA.⊤, pc),
             !EA.has_return_escape(EA.ArgEscape(), pc), !EA.has_return_escape(T, pc),
-            EA.has_thrown_escape.((EA.NoEscape(), EA.⊥, EA.ArgEscape(), R, EA.AllReturnEscape(), T, EA.⊤)) ==
+            EA.has_thrown_escape.((EA.NoEscape(), EA.⊥, EA.ArgEscape(), R, RA, T, EA.⊤)) ==
                 (false, false, false, false, false, true, true),
             EA.has_thrown_escape(T, pc) == (p == -1 || p == pc), EA.has_thrown_escape(EA.⊤, pc),
-            !EA.has_thrown_escape(R, pc), !EA.has_thrown_escape(EA.AllReturnEscape(), pc),
+            !EA.has_thrown_escape(R, pc), !EA.has_thrown_escape(RA, pc),
         ]
         all(vals) ? true : (p, pc, findall(!, vals))
     end

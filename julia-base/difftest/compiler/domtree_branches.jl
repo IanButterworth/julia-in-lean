@@ -7,8 +7,8 @@
 #    up to four random edge deletions each. For every deletion it checks the strengthened
 #    `deleteSoundOK` of domtree/Checks.lean (children, levels, exact bb_unreachable, every
 #    reachable block's idom a strict dominator, no false dominance), counts trees that differ
-#    from a rebuild, and compares on_semidominator_path with its docstring (domtree.jl:550-553)
-#    by definition.
+#    from a rebuild, and compares the test `!dominates(dt, to, from)` that domtree_delete_edge! makes with
+#    the semidominator paths it must detect, by definition.
 # 2. Small CFGs that reach the update branch of snca_compress! and its recursion (the push branch
 #    of snca_compress_worklist!), found with a copy of SNCA!'s semidominator loop that counts
 #    them. The 24 compression CFGs of branchCFGs in domtree/Checks.lean came from an earlier
@@ -18,6 +18,8 @@
 #   2026-11-09, pinned 1.15.0-DEV.184 f755f49a9e: see the summary lines printed at the end,
 #   recorded in the notes of compiler-domtree-delete-sound-small and
 #   compiler-domtree-on-semi-path-miss.
+#   2026-12-24, pinned 1.15.0-DEV fde6b21ac5: 451511 deletions, none unsound and no tree
+#   differing from a rebuild; 39914 semidominator-path checks, no miss, 1452 true off any path.
 const CC = Base.Compiler
 using Random
 
@@ -98,7 +100,7 @@ function search_deletes(seed, iters)
             D = dt.dfs_tree
             if !CC.bb_unreachable(dt, f) && t != 1 && !CC.is_parent(D, f, t)
                 bump("semipath-checks")
-                a = CC.on_semidominator_path(dt, f, t)
+                a = !CC.dominates(dt, t, f)
                 b = on_sdom_path_def(bbs, D, dt.snca_state[D.to_pre[t]].semi, f, t)
                 a && !b && bump("semipath-true-off-path(info)")
                 !a && b && bump("semipath-miss")

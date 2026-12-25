@@ -1919,8 +1919,8 @@ def lattice (j : Json) : Except String Json := do
       jbool (hasReturnEscapeAt h x pc), jbool (hasThrownEscape x), jbool (hasThrownEscapeAt x pc),
       ofJMv jbool (hasAllEscape h x), jint (argEscapeInfo x).toNat, jbool (hasNoEscape h' ia)]
     let lx := some x.live
-    let igs := [encInfo h' lx none ia, encInfo h lx none (ignoreThrownescapes x),
-      encInfo h lx none (ignoreAliasinfo x), encInfo h lx none (ignoreLiveness x)]
+    let igs := [encInfo h' lx none ia, encInfo h lx none (ignoreAliasinfo x),
+      encInfo h lx none (ignoreLiveness x)]
     return Json.mkObj [("v", Json.arr qs.toArray), ("ig", Json.arr igs.toArray)]
   | "mai" => return Json.mkObj [("v", encAlias (mergeAliasInfo x.alias y.alias))]
   | "fi" =>
@@ -2031,16 +2031,12 @@ def irCase (j : Json) : Except String Json := do
       | .ok (bits, al) => Json.mkObj [("e", Json.arr (bits.map fun b => jint b.toNat).toArray),
           ("al", Json.arr (al.map fun (a, b) => Json.arr #[jint a, jint b]).toArray)]
       | .error e => errJson e
-    let mut st := estate
-    let mut ga : Array Json := #[]
-    for i in List.range estate.escapes.size do
-      match getaliases st (i + 1) with
-      | .ok (st', r) =>
-        st := st'
-        ga := ga.push (match r with | none => Json.null | some l => encNats l)
-      | .error e => ga := ga.push (errJson e)
+    let ga := (Array.range estate.escapes.size).map fun i =>
+      match getaliases estate (i + 1) with
+      | .ok r => match r with | none => Json.null | some l => encNats l
+      | .error e => errJson e
     return Json.mkObj [("es", Json.arr es), ("part", part), ("par", jints estate.aliasset.parents),
-      ("rk", jints estate.aliasset.ranks), ("ac", ac), ("ga", Json.arr ga)]
+      ("rk", jints estate.aliasset.ranks), ("na", jints estate.nextalias), ("ac", ac), ("ga", Json.arr ga)]
 
 def run (j : Json) : Except String Json := do
   match ← (← getK j "ea").getStr? with

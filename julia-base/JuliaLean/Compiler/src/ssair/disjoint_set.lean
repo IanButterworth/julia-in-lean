@@ -2,7 +2,7 @@ import JuliaLean.Compiler.src.ssair.ir
 
 /-!
 Source-mirrored model of `Compiler/src/ssair/disjoint_set.jl` at
-f755f49a9e41380d7da126b3c1db9fe7f83dd027: the `IntDisjointSet` union-find that escape analysis
+fde6b21ac586989298989da029d63d1825c4ae6a: the `IntDisjointSet` union-find that escape analysis
 uses for its alias sets.
 
 Modelling choices (see `JuliaLean/Compiler/src/ssair/ir.lean` for the shared conventions):

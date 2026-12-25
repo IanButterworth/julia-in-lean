@@ -63,8 +63,8 @@ branches the 3-block CFGs cannot (found with a Julia copy of `SNCA!`'s semidomin
 difftest/compiler/domtree_branches.jl): forward and in post-dominance, the update branch of
 `snca_compress!` (lines 454-459) and its recursive call, which is the push branch of
 `snca_compress_worklist!` (lines 476-479); then two chains, where `kill_edge!` recurses five and
-three levels deep; then the 9-block CFG of `compiler-domtree-delete-stale-idom` (with catch
-blocks 5 and 9). -/
+three levels deep; then the 9-block CFG on which `domtree_delete_edge!` kept a stale idom before
+JuliaLang/julia#64518 (with catch blocks 5 and 9). -/
 def branchFwdRec : List (List (List Int)) :=
   [[[2], [3], [4], [5], [2], []], [[2], [5, 3], [4], [5], [2], []],
    [[3, 2], [], [1, 4], [5], [2, 6], []], [[5, 2], [1], [1, 4], [2], [3], []],
@@ -188,8 +188,8 @@ def insertOK (blocks : Blocks) : Bool :=
 * every `dominates(dt, a, b)` that is true holds by definition (the tree claims no dominance
   that is false).
 
-It does not say that `idoms_bb` is the immediate dominator; that is refuted
-(`compiler-domtree-delete-stale-idom`). -/
+It does not say that `idoms_bb` is the immediate dominator; `deleteRebuildOK` compares it with a
+rebuild. -/
 def deleteSoundOK (blocks : Blocks) : Bool :=
   jmIs (constructDomtree blocks) fun dt =>
     (blockIds blocks).all fun f =>
@@ -363,5 +363,36 @@ def onSdomPathDef (blocks : Blocks) (D : DFSTree) (sPre x y : Int) : Bool :=
   x == s || (pre x > pre y &&
     (layers (fun u => (succsAt blocks u).toList.filter (pre · > pre y)) (-1) (blocks.size + 1)
       [s]).contains x)
+
+/-- After `cfg_delete_edge!(f, t)`, `domtree_delete_edge!` on the tree of the old CFG gives the
+same `idoms_bb` as `construct_domtree` of the new CFG. -/
+def deleteRebuildOK (blocks : Blocks) (f t : Int) : Bool :=
+  jmIs (constructDomtree blocks) fun dt =>
+    jmIs (cfgDeleteEdge blocks f t) fun b2 =>
+      jmIs (domtreeDeleteEdge! dt b2 f t) fun d2 =>
+        jmIs (constructDomtree b2) fun d3 => d2.idomsBB == d3.idomsBB
+
+/-- For an edge `f -> t` with `f` reachable and `t` not block 1: when `f` lies on a semidominator
+path from the semidominator of `t` (by definition, `sdomDef`) to `t` ending with that edge
+(`onSdomPathDef`), `dominates(dt, t, f)` is false. -/
+def onSemiPathOK (blocks : Blocks) (f t : Int) : Bool :=
+  jmIs (constructDomtree blocks) fun dt =>
+    let D := dt.dfsTree
+    D.toPre.getD (f - 1).toNat 0 == 0 || t == 1 ||
+      !onSdomPathDef blocks D (sdomDef blocks D t) f t ||
+      jmIs (dominates dt t f) (! ·)
+
+/-- `P f t` for every edge `f -> t`. -/
+def allEdges (blocks : Blocks) (P : Int → Int → Bool) : Bool :=
+  (blockIds blocks).all fun f => (succsAt blocks f).toList.all fun t => P f t
+
+def deleteRebuildAllOK (blocks : Blocks) : Bool := allEdges blocks (deleteRebuildOK blocks)
+def onSemiPathAllOK (blocks : Blocks) : Bool := allEdges blocks (onSemiPathOK blocks)
+
+/-- `rename_nodes!` with the identity renaming (every block kept, unreachable ones too) returns
+and leaves `idoms_bb` unchanged. -/
+def renameIdOK (blocks : Blocks) : Bool :=
+  jmIs (constructDomtree blocks) fun dt =>
+    jmIs (renameNodes! dt (blockIds blocks).toArray) fun d2 => d2.idomsBB == dt.idomsBB
 
 end JuliaLean.Proofs.Compiler.src.ssair.domtree

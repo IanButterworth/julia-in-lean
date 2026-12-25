@@ -71,7 +71,7 @@ lean:
   theorem: JuliaLean.Proofs.Compiler.src.ssair.EscapeAnalysis.sqsubTransitive_refuted
 covers: [compiler-escape-sqsub-join-agree, compiler-escape-join-upper-bound]
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
   reproduced: true
   output: |
     transitivity: x ⊑ₑ y = true, y ⊑ₑ z = true, x ⊑ₑ z = false

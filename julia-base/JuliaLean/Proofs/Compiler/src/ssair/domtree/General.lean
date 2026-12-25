@@ -237,7 +237,7 @@ theorem aget_nodes (dt : GenericDomTree) (b : Int) (hb : inB dt b) :
   simp only [lvl]; rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem this.2]; rfl
 
 /-- `_dominates(dt, a, b)` (Compiler/src/ssair/domtree.jl:632-641), which `dominates` and
-`postdominates` (lines 645-657) call, on any tree with consistent levels and any nodes `a`, `b`:
+`postdominates` (lines 618-630) call, on any tree with consistent levels and any nodes `a`, `b`:
 it returns, and the result is true exactly when `a` is `b` or an ancestor of `b`. -/
 def DominatesWalkSpec : Prop := ∀ dt, LevelOK dt → ∀ a b, inB dt a → inB dt b →
   ∃ r, dominates dt a b = .ok r ∧ (r = true ↔ ∃ k, up dt k b = a)
@@ -450,7 +450,7 @@ theorem bbUnreachableSpec_proven : BBUnreachableSpec := by
     · rw [dite_eq_left_of_eq_true (eq_true h), aget_ok _ _ h]; rfl
     · rw [dite_eq_right_of_eq_false (eq_false h), aget_err _ _ h]; rfl
 
-/-- `is_parent(D, x, y)` (Compiler/src/ssair/domtree.jl:544-548), for blocks `x` and `y`: whether
+/-- `is_parent(D, x, y)` (Compiler/src/ssair/domtree.jl:544-549), for blocks `x` and `y`: whether
 the preorder number of `x` is the recorded DFS-tree parent of the preorder number of `y`; a
 `BoundsError` when `y` has no preorder number (`to_pre[y] == 0`, an unreachable block). -/
 def IsParentSpec : Prop := ∀ (D : DFSTree) (x y : Int),

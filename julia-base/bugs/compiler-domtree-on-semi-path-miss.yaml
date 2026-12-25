@@ -69,10 +69,11 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.ssair.domtree.OnSemiPathComplete
   theorem: JuliaLean.Proofs.Compiler.src.ssair.domtree.onSemiPathComplete_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
   output: |
     to_pre = [1, 2, 3, 4, 5, 6, 7, 8, 9], semi by block = [0, 1, 2, 3, 2, 4, 4, 7, 5]
     4 -> 7 -> 8 -> 9 -> 6 is a semidominator path from semi(6): true
-    on_semidominator_path(9, 6) = false
-    REPRODUCED compiler-domtree-on-semi-path-miss
+    !dominates(domtree, 6, 9) = true
+    NOT REPRODUCED compiler-domtree-on-semi-path-miss
+  proof: "JuliaLean.Proofs.Compiler.src.ssair.domtree.onSemiPathSmall_proven (every CFG of smallCFGs, which includes this one; the statement for every CFG is todo)"

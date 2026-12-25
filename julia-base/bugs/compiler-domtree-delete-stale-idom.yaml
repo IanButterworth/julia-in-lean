@@ -89,11 +89,12 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.ssair.domtree.DeleteEdgeMatchesRebuild
   theorem: JuliaLean.Proofs.Compiler.src.ssair.domtree.deleteEdgeMatchesRebuild_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
   output: |
-    is_parent(9, 6) = false, on_semidominator_path(9, 6) = false
+    is_parent(9, 6) = false, !dominates(domtree, 6, 9) = true
     preds of block 6 after deleting 9 -> 6: [5]
-    updated idom(6) = 2, rebuilt idom(6) = 5
-    updated dominates(5, 6) = false, rebuilt dominates(5, 6) = true
-    REPRODUCED compiler-domtree-delete-stale-idom
+    updated idom(6) = 5, rebuilt idom(6) = 5
+    updated dominates(5, 6) = true, rebuilt dominates(5, 6) = true
+    NOT REPRODUCED compiler-domtree-delete-stale-idom
+  proof: "JuliaLean.Proofs.Compiler.src.ssair.domtree.deleteEdgeRebuildSmall_proven (every CFG of smallCFGs, which includes this one; the statement for every CFG is todo)"

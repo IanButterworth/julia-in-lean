@@ -64,10 +64,10 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.ssair.slot2ssa.FixupIsdefinedUndef
   theorem: JuliaLean.Proofs.Compiler.src.ssair.slot2ssa.fixupIsdefinedUndef_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
   reproduced: true
   output: |
-    1.15.0-DEV.184 f755f49a9e41380d7da126b3c1db9fe7f83dd027
+    1.15.0-DEV.1444 fde6b21ac586989298989da029d63d1825c4ae6a
     @isdefined(x) after fixup_uses! with UNDEF_TOKEN: true (expected false)
     new nodes: Any[]
     REPRODUCED compiler-slot2ssa-fixup-uses-isdefined

@@ -1,4 +1,4 @@
-import JuliaLean.Proofs.Compiler.src.ssair.slot2ssa.Spec
+import JuliaLean.Proofs.Compiler.src.ssair.slot2ssa.Fast
 
 /-!
 The check of `fixup_uses!` (Compiler/src/ssair/slot2ssa.jl:151-155): on every vector of two
@@ -155,43 +155,45 @@ def FixupUsesSmall : Prop := fxStmts.all (fixupOKFrom false) = true
 /-- The same, and for `UNDEF_TOKEN` a use `@isdefined(x)` becomes `false` (`fixupOK true`). -/
 def FixupIsdefinedUndef : Prop := fxStmts.all (fixupOKFrom true) = true
 
-theorem fixup_0 : fixupOKFrom false (fxStmts.getD 0 .nothing) = true := by decide +kernel
-theorem fixup_1 : fixupOKFrom false (fxStmts.getD 1 .nothing) = true := by decide +kernel
-theorem fixup_2 : fixupOKFrom false (fxStmts.getD 2 .nothing) = true := by decide +kernel
-theorem fixup_3 : fixupOKFrom false (fxStmts.getD 3 .nothing) = true := by decide +kernel
-theorem fixup_4 : fixupOKFrom false (fxStmts.getD 4 .nothing) = true := by decide +kernel
-theorem fixup_5 : fixupOKFrom false (fxStmts.getD 5 .nothing) = true := by decide +kernel
-theorem fixup_6 : fixupOKFrom false (fxStmts.getD 6 .nothing) = true := by decide +kernel
-theorem fixup_7 : fixupOKFrom false (fxStmts.getD 7 .nothing) = true := by decide +kernel
-theorem fixup_8 : fixupOKFrom false (fxStmts.getD 8 .nothing) = true := by decide +kernel
-theorem fixup_9 : fixupOKFrom false (fxStmts.getD 9 .nothing) = true := by decide +kernel
-theorem fixup_10 : fixupOKFrom false (fxStmts.getD 10 .nothing) = true := by decide +kernel
-theorem fixup_11 : fixupOKFrom false (fxStmts.getD 11 .nothing) = true := by decide +kernel
-theorem fixup_12 : fixupOKFrom false (fxStmts.getD 12 .nothing) = true := by decide +kernel
-theorem fixup_13 : fixupOKFrom false (fxStmts.getD 13 .nothing) = true := by decide +kernel
-theorem fixup_14 : fixupOKFrom false (fxStmts.getD 14 .nothing) = true := by decide +kernel
-theorem fixup_15 : fixupOKFrom false (fxStmts.getD 15 .nothing) = true := by decide +kernel
-theorem fixup_16 : fixupOKFrom false (fxStmts.getD 16 .nothing) = true := by decide +kernel
-theorem fixup_17 : fixupOKFrom false (fxStmts.getD 17 .nothing) = true := by decide +kernel
-theorem fixup_18 : fixupOKFrom false (fxStmts.getD 18 .nothing) = true := by decide +kernel
-theorem fixup_19 : fixupOKFrom false (fxStmts.getD 19 .nothing) = true := by decide +kernel
-theorem fixup_20 : fixupOKFrom false (fxStmts.getD 20 .nothing) = true := by decide +kernel
-theorem fixup_21 : fixupOKFrom false (fxStmts.getD 21 .nothing) = true := by decide +kernel
-theorem fixup_22 : fixupOKFrom false (fxStmts.getD 22 .nothing) = true := by decide +kernel
-theorem fixup_23 : fixupOKFrom false (fxStmts.getD 23 .nothing) = true := by decide +kernel
-theorem fixup_24 : fixupOKFrom false (fxStmts.getD 24 .nothing) = true := by decide +kernel
-theorem fixup_25 : fixupOKFrom false (fxStmts.getD 25 .nothing) = true := by decide +kernel
-theorem fixup_26 : fixupOKFrom false (fxStmts.getD 26 .nothing) = true := by decide +kernel
-theorem fixup_27 : fixupOKFrom false (fxStmts.getD 27 .nothing) = true := by decide +kernel
-theorem fixup_28 : fixupOKFrom false (fxStmts.getD 28 .nothing) = true := by decide +kernel
-theorem fixup_29 : fixupOKFrom false (fxStmts.getD 29 .nothing) = true := by decide +kernel
-theorem fixup_30 : fixupOKFrom false (fxStmts.getD 30 .nothing) = true := by decide +kernel
-theorem fixup_31 : fixupOKFrom false (fxStmts.getD 31 .nothing) = true := by decide +kernel
-theorem fixup_32 : fixupOKFrom false (fxStmts.getD 32 .nothing) = true := by decide +kernel
-theorem fixup_33 : fixupOKFrom false (fxStmts.getD 33 .nothing) = true := by decide +kernel
-theorem fixup_34 : fixupOKFrom false (fxStmts.getD 34 .nothing) = true := by decide +kernel
-theorem fixup_35 : fixupOKFrom false (fxStmts.getD 35 .nothing) = true := by decide +kernel
-theorem fixup_36 : fixupOKFrom false (fxStmts.getD 36 .nothing) = true := by decide +kernel
+kernel_fast fxAtoms fxStmts substAtom substRhs substReads fxCtx fxIR slotUses slotDefs fixupOK fixupOKFrom
+
+theorem fixup_0 : fixupOKFrom false (fxStmts.getD 0 .nothing) = true := by fast_decide
+theorem fixup_1 : fixupOKFrom false (fxStmts.getD 1 .nothing) = true := by fast_decide
+theorem fixup_2 : fixupOKFrom false (fxStmts.getD 2 .nothing) = true := by fast_decide
+theorem fixup_3 : fixupOKFrom false (fxStmts.getD 3 .nothing) = true := by fast_decide
+theorem fixup_4 : fixupOKFrom false (fxStmts.getD 4 .nothing) = true := by fast_decide
+theorem fixup_5 : fixupOKFrom false (fxStmts.getD 5 .nothing) = true := by fast_decide
+theorem fixup_6 : fixupOKFrom false (fxStmts.getD 6 .nothing) = true := by fast_decide
+theorem fixup_7 : fixupOKFrom false (fxStmts.getD 7 .nothing) = true := by fast_decide
+theorem fixup_8 : fixupOKFrom false (fxStmts.getD 8 .nothing) = true := by fast_decide
+theorem fixup_9 : fixupOKFrom false (fxStmts.getD 9 .nothing) = true := by fast_decide
+theorem fixup_10 : fixupOKFrom false (fxStmts.getD 10 .nothing) = true := by fast_decide
+theorem fixup_11 : fixupOKFrom false (fxStmts.getD 11 .nothing) = true := by fast_decide
+theorem fixup_12 : fixupOKFrom false (fxStmts.getD 12 .nothing) = true := by fast_decide
+theorem fixup_13 : fixupOKFrom false (fxStmts.getD 13 .nothing) = true := by fast_decide
+theorem fixup_14 : fixupOKFrom false (fxStmts.getD 14 .nothing) = true := by fast_decide
+theorem fixup_15 : fixupOKFrom false (fxStmts.getD 15 .nothing) = true := by fast_decide
+theorem fixup_16 : fixupOKFrom false (fxStmts.getD 16 .nothing) = true := by fast_decide
+theorem fixup_17 : fixupOKFrom false (fxStmts.getD 17 .nothing) = true := by fast_decide
+theorem fixup_18 : fixupOKFrom false (fxStmts.getD 18 .nothing) = true := by fast_decide
+theorem fixup_19 : fixupOKFrom false (fxStmts.getD 19 .nothing) = true := by fast_decide
+theorem fixup_20 : fixupOKFrom false (fxStmts.getD 20 .nothing) = true := by fast_decide
+theorem fixup_21 : fixupOKFrom false (fxStmts.getD 21 .nothing) = true := by fast_decide
+theorem fixup_22 : fixupOKFrom false (fxStmts.getD 22 .nothing) = true := by fast_decide
+theorem fixup_23 : fixupOKFrom false (fxStmts.getD 23 .nothing) = true := by fast_decide
+theorem fixup_24 : fixupOKFrom false (fxStmts.getD 24 .nothing) = true := by fast_decide
+theorem fixup_25 : fixupOKFrom false (fxStmts.getD 25 .nothing) = true := by fast_decide
+theorem fixup_26 : fixupOKFrom false (fxStmts.getD 26 .nothing) = true := by fast_decide
+theorem fixup_27 : fixupOKFrom false (fxStmts.getD 27 .nothing) = true := by fast_decide
+theorem fixup_28 : fixupOKFrom false (fxStmts.getD 28 .nothing) = true := by fast_decide
+theorem fixup_29 : fixupOKFrom false (fxStmts.getD 29 .nothing) = true := by fast_decide
+theorem fixup_30 : fixupOKFrom false (fxStmts.getD 30 .nothing) = true := by fast_decide
+theorem fixup_31 : fixupOKFrom false (fxStmts.getD 31 .nothing) = true := by fast_decide
+theorem fixup_32 : fixupOKFrom false (fxStmts.getD 32 .nothing) = true := by fast_decide
+theorem fixup_33 : fixupOKFrom false (fxStmts.getD 33 .nothing) = true := by fast_decide
+theorem fixup_34 : fixupOKFrom false (fxStmts.getD 34 .nothing) = true := by fast_decide
+theorem fixup_35 : fixupOKFrom false (fxStmts.getD 35 .nothing) = true := by fast_decide
+theorem fixup_36 : fixupOKFrom false (fxStmts.getD 36 .nothing) = true := by fast_decide
 
 theorem fxStmts_eq : fxStmts = [fxStmts.getD 0 .nothing, fxStmts.getD 1 .nothing, fxStmts.getD 2 .nothing, fxStmts.getD 3 .nothing, fxStmts.getD 4 .nothing, fxStmts.getD 5 .nothing, fxStmts.getD 6 .nothing, fxStmts.getD 7 .nothing, fxStmts.getD 8 .nothing, fxStmts.getD 9 .nothing, fxStmts.getD 10 .nothing, fxStmts.getD 11 .nothing, fxStmts.getD 12 .nothing, fxStmts.getD 13 .nothing, fxStmts.getD 14 .nothing, fxStmts.getD 15 .nothing, fxStmts.getD 16 .nothing, fxStmts.getD 17 .nothing, fxStmts.getD 18 .nothing, fxStmts.getD 19 .nothing, fxStmts.getD 20 .nothing, fxStmts.getD 21 .nothing, fxStmts.getD 22 .nothing, fxStmts.getD 23 .nothing, fxStmts.getD 24 .nothing, fxStmts.getD 25 .nothing, fxStmts.getD 26 .nothing, fxStmts.getD 27 .nothing, fxStmts.getD 28 .nothing, fxStmts.getD 29 .nothing, fxStmts.getD 30 .nothing, fxStmts.getD 31 .nothing, fxStmts.getD 32 .nothing, fxStmts.getD 33 .nothing, fxStmts.getD 34 .nothing, fxStmts.getD 35 .nothing, fxStmts.getD 36 .nothing] := rfl
 
@@ -210,7 +212,7 @@ theorem fixupIsdefined_true :
      | .error _ => false) = true := by decide +kernel
 
 theorem fixupIsdefinedUndef_refuted : ¬ FixupIsdefinedUndef := fun h => by
-  have h2 : fxStmts.all (fixupOKFrom true) = false := by decide +kernel
+  have h2 : fxStmts.all (fixupOKFrom true) = false := by fast_decide
   unfold FixupIsdefinedUndef at h
   rw [h2] at h
   exact Bool.false_ne_true h

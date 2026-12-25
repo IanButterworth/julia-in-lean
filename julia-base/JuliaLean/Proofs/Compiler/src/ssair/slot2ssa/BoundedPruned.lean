@@ -7,8 +7,8 @@ import JuliaLean.Proofs.Compiler.src.ssair.slot2ssa.Pruned.S5
 import JuliaLean.Proofs.Compiler.src.ssair.slot2ssa.Pruned.S6
 import JuliaLean.Proofs.Compiler.src.ssair.slot2ssa.Pruned.S7
 
-/-! Exhaustive kernel evaluation of `PrunedPhisSmall` over `cfgsUpTo3`: the 1- and 2-block CFGs
-here, the 3-block CFGs of `slice3` in `Pruned/S0` to `Pruned/S7`, one slice of 64 CFGs each,
+/-! Exhaustive kernel evaluation (`fast_decide`) of `PrunedPhisSmall` over `cfgsUpTo3`: the 1- and 2-block
+CFGs here, the 3-block CFGs of `slice3` in `Pruned/S0` to `Pruned/S7`, one slice of 64 CFGs each,
 split again into eight kernel checks, and `lower3` here in six checks. -/
 
 namespace JuliaLean.Proofs.Compiler.src.ssair.slot2ssa
@@ -17,20 +17,20 @@ open JuliaLean.Compiler.ssair
 open JuliaLean.Proofs.Compiler.src.ssair.domtree
 
 theorem pruned_12 : (smallCFGs12.all fun c => prunedOK (mkBlocks c.1 c.2)) = true := by
-  decide +kernel
+  fast_decide
 
 theorem pruned_lower_0 : ((lower3.drop 0).take 8).all (fun c => prunedOK (mkBlocks c.1 c.2)) = true := by
-  decide +kernel
+  fast_decide
 theorem pruned_lower_8 : ((lower3.drop 8).take 8).all (fun c => prunedOK (mkBlocks c.1 c.2)) = true := by
-  decide +kernel
+  fast_decide
 theorem pruned_lower_16 : ((lower3.drop 16).take 8).all (fun c => prunedOK (mkBlocks c.1 c.2)) = true := by
-  decide +kernel
+  fast_decide
 theorem pruned_lower_24 : ((lower3.drop 24).take 8).all (fun c => prunedOK (mkBlocks c.1 c.2)) = true := by
-  decide +kernel
+  fast_decide
 theorem pruned_lower_32 : ((lower3.drop 32).take 8).all (fun c => prunedOK (mkBlocks c.1 c.2)) = true := by
-  decide +kernel
+  fast_decide
 theorem pruned_lower_40 : ((lower3.drop 40).take 8).all (fun c => prunedOK (mkBlocks c.1 c.2)) = true := by
-  decide +kernel
+  fast_decide
 
 theorem pruned_lower : (lower3.all fun c => prunedOK (mkBlocks c.1 c.2)) = true := by
   have h := all_drop_of_take _ lower3 0 8 pruned_lower_0 <|
@@ -39,7 +39,7 @@ theorem pruned_lower : (lower3.all fun c => prunedOK (mkBlocks c.1 c.2)) = true 
     all_drop_of_take _ lower3 24 8 pruned_lower_24 <|
     all_drop_of_take _ lower3 32 8 pruned_lower_32 <|
     all_drop_of_take _ lower3 40 8 pruned_lower_40
-      (by decide +kernel : (lower3.drop 48).all (fun c => prunedOK (mkBlocks c.1 c.2)) = true)
+      (by fast_decide : (lower3.drop 48).all (fun c => prunedOK (mkBlocks c.1 c.2)) = true)
   simpa using h
 
 theorem prunedPhisSmall_proven : PrunedPhisSmall :=

@@ -2,7 +2,7 @@ import JuliaLean.Compiler.src.ssair.domtree
 
 /-!
 Source-mirrored model of `Compiler/src/ssair/slot2ssa.jl` at
-f755f49a9e41380d7da126b3c1db9fe7f83dd027: the slot def/use scan, `compute_live_ins`,
+fde6b21ac586989298989da029d63d1825c4ae6a: the slot def/use scan, `compute_live_ins`,
 `iterated_dominance_frontier` (with the binary heap of `Compiler/src/ssair/heap.jl`),
 `construct_ssa!` (phi and `PhiC` placement, the renaming walk, upsilon and `π` insertion, the
 deletion of unreachable code and the conversion to `IRCode` form), the slot fixup helpers, and
@@ -77,24 +77,34 @@ def IRV.isExpr (h : String) : IRV → Bool
 
 /-- `is_relevant_expr(e)`
 
-Julia source: Compiler/src/ssair/ir.jl:659-668 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/ssair/ir.jl:671-679 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function is_relevant_expr(e::Expr)
-    return e.head in (:call, :invoke, :invoke_modify,
-                      :new, :splatnew, :(=), :(&),
-                      :gc_preserve_begin, :gc_preserve_end,
-                      :foreigncall, :foreignglobal, :isdefined, :copyast,
-                      :throw_undef_if_not,
-                      :cfunction, :pop_exception,
-                      :leave,
-                      :new_opaque_closure)
+    head = e.head
+    return head === :call || head === :invoke || head === :new || head === :foreigncall ||
+           head === :gc_preserve_begin || head === :gc_preserve_end ||
+           head === :leave || head === :foreignglobal || head === :splatnew ||
+           head === :pop_exception || head === :isdefined || head === :invoke_modify ||
+           head === :throw_undef_if_not || head === :cfunction || head === :copyast ||
+           head === :(=) || head === :(&) || head === :new_opaque_closure
 end
 ```
 -/
 def isRelevantHead (h : String) : Bool :=
-  ["call", "invoke", "invoke_modify", "new", "splatnew", "=", "&", "gc_preserve_begin",
-   "gc_preserve_end", "foreigncall", "foreignglobal", "isdefined", "copyast",
-   "throw_undef_if_not", "cfunction", "pop_exception", "leave", "new_opaque_closure"].contains h
+  ["call", "invoke", "new", "foreigncall", "gc_preserve_begin", "gc_preserve_end", "leave",
+   "foreignglobal", "splatnew", "pop_exception", "isdefined", "invoke_modify",
+   "throw_undef_if_not", "cfunction", "copyast", "=", "&", "new_opaque_closure"].contains h
+
+/-- `is_call_like_expr(stmt)`
+
+Julia source: Compiler/src/ssair/ir.jl:589-589 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+@inline is_call_like_expr(@nospecialize(stmt)) = isa(stmt, Expr) && stmt.head !== :(=)
+```
+-/
+def isCallLikeExpr : IRV → Bool
+  | .expr h _ => h != "="
+  | _ => false
 
 /-- The result of `_useref_getindex`: an operand, `UNDEF_TOKEN` (an unassigned phi value) or
 `OOB_TOKEN`. -/
@@ -111,12 +121,16 @@ def phiValAt (vals : Array (Option IRV)) (op : Nat) : URef :=
   | _ => .undef
 
 /-- `_useref_getindex(stmt, op)` with its two halves `_useref_getindex_op1` and
-`_useref_getindex_opN`.
+`_useref_getindex_opN`. The fast path for call-like `Expr`s is the `.expr _` case of both halves,
+which Julia still has but no longer reaches.
 
-Julia source: Compiler/src/ssair/ir.jl:586-656 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/ssair/ir.jl:595-668 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
-function _useref_getindex(@nospecialize(stmt), op::Int)
-    if op == 1
+@inline function _useref_getindex(@nospecialize(stmt), op::Int)
+    if is_call_like_expr(stmt)
+        args = stmt.args
+        return op > length(args) ? OOB_TOKEN : args[op]
+    elseif op == 1
         return _useref_getindex_op1(stmt)
     else
         return _useref_getindex_opN(stmt, op)
@@ -237,6 +251,8 @@ def phiValSet (vals : Array (Option IRV)) (op : Nat) (v : IRV) : JM (Array (Opti
 
 /-- `_useref_setindex!(stmt, op, v)`: the new statement (Julia mutates `Expr`s and phi value
 vectors in place and returns the same object; it rebuilds the immutable nodes).
+`setindex!(::UseRef, v)` sets `stmt.args[op]` itself for a call-like `Expr`, which is the `.expr`
+case here, with the same `BoundsError`.
 
 Julia source: Compiler/src/ssair/ir.jl:681-726 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
@@ -353,6 +369,40 @@ def urefAdvance (stmt : IRV) : Nat → Nat → JM (Option (Nat × IRV))
     | .undef => urefAdvance stmt fuel (op + 1)
     | .val v => pure (some (op + 1, v))
 
+/-- `iterate(it::UseRefIterator, op)` on a relevant statement: the next operand index and its
+value. A call-like `Expr` gives every argument, also a literal `UNDEF_TOKEN`; the other
+statements skip those through `_advance`.
+
+Julia source: Compiler/src/ssair/ir.jl:754-770 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+@inline function iterate(it::UseRefIterator, op::Int=0)
+    it.relevant || return nothing
+    stmt = it.stmt
+    if is_call_like_expr(stmt)
+        op += 1
+        op > length(stmt.args) && return nothing
+        return (UseRef(it, op), op)
+    elseif op == 0
+        isa(stmt, GotoIfNot) && return (UseRef(it, 1), 1)
+        isa(stmt, ReturnNode) && return isdefined(stmt, :val) ? (UseRef(it, 1), 1) : nothing
+    elseif !(isa(stmt, PhiNode) || isa(stmt, PhiCNode) || isa(stmt, Expr))
+        return nothing # every other node has at most one operand
+    end
+    op = _advance(stmt, op)
+    op === nothing && return nothing
+    return (UseRef(it, op), op)
+end
+```
+-/
+def urefIterate (stmt : IRV) (fuel op : Nat) : JM (Option (Nat × IRV)) :=
+  match stmt with
+  | .expr h args =>
+    if h != "=" then pure (args[op]?.map fun v => (op + 1, v)) else urefAdvance stmt fuel op
+  | .gotoifnot c _ => pure (if op == 0 then some (1, c) else none)
+  | .ret v => pure (if op == 0 then v.map fun v => (1, v) else none)
+  | .phi .. | .phic _ => urefAdvance stmt fuel op
+  | _ => if op == 0 then urefAdvance stmt fuel op else pure none
+
 /-- A bound on the operand count of a statement, the fuel of the `userefs` loops. -/
 def IRV.opBound : IRV → Nat
   | .expr _ args => args.size + 1 +
@@ -372,7 +422,7 @@ def userefsFold {σ : Type} (f : IRV → Nat → IRV → σ → JM (Sum (IRV × 
   let rec go : Nat → IRV → Nat → σ → JM (Sum (IRV × σ) (IRV × σ))
     | 0, _, _, _ => outOfBudget
     | k + 1, stmt, op, s => do
-      match ← urefAdvance stmt (fuel + 1) op with
+      match ← urefIterate stmt (fuel + 1) op with
       | none => pure (.inl (stmt, s))
       | some (op', v) =>
         match ← f stmt op' v s with
@@ -413,7 +463,7 @@ def searchsortedfirstLe (v : Array Int) (x : Int) : JM Int :=
 
 /-- `block_for_inst(cfg, inst)`
 
-Julia source: Compiler/src/ssair/ir.jl:36-38, 44 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/ssair/ir.jl:36-38, 44 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function block_for_inst(index::Vector{Int}, inst::Int)
     return searchsortedfirst(index, inst, lt=(<=))
@@ -583,11 +633,11 @@ def scanEntry (result : Array SlotInfo) (idx : Int) (stmt : IRV) : JM (Array Slo
 
 /-- `scan_slot_def_use(nargs, ci, code)` with `nslots = length(ci.slotflags)`.
 
-Julia source: Compiler/src/ssair/slot2ssa.jl:34-46 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/ssair/slot2ssa.jl:34-46 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function scan_slot_def_use(nargs::Int, ci::CodeInfo, code::Vector{Any})
     nslots = length(ci.slotflags)
-    result = SlotInfo[SlotInfo() for i = 1:nslots]
+    result = SlotInfo[SlotInfo() for _ = 1:nslots]
     # Set defs for arguments
     for var in result[1:nargs]
         push!(var.defs, 0)
@@ -800,7 +850,7 @@ abbrev Renames := Array (IRV × DefV)
 accepts every slot and `renames[slot_id(x)]`, `fixup_uses!` the filter `slot_id(x) == slot` and
 `ssa => true`. `fuel` bounds the nesting of `(=)`.
 
-Julia source: Compiler/src/ssair/slot2ssa.jl:99-149 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/ssair/slot2ssa.jl:99-149 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function fixemup!(@specialize(slot_filter), @specialize(rename_slot), ir::IRCode, ci::CodeInfo, idx::Int, @nospecialize(stmt))
     if isa(stmt, SlotNumber) && slot_filter(stmt)
@@ -825,7 +875,7 @@ function fixemup!(@specialize(slot_filter), @specialize(rename_slot), ir::IRCode
     if isexpr(stmt, :isdefined)
         val = stmt.args[1]
         if isa(val, SlotNumber)
-            ssa, undef_ssa = rename_slot(val)
+            _ssa, undef_ssa = rename_slot(val)
             return undef_ssa
         end
         return stmt
@@ -1699,11 +1749,44 @@ def phicLoop (I : SSAInputs) (cer : Array TryCatchRegion) (idx : Int) :
         let defs := if defs.contains li then defs else defs.push li
         phicLoop I cer idx rest st defs
 
-/-- The `for block in phiblocks` loop of `construct_ssa!` for one slot
-(Compiler/src/ssair/slot2ssa.jl:638-662). -/
+/-- The `for block in phiblocks` loop of `construct_ssa!` for one slot. A block that already has
+a `PhiC` of the slot gets no phi: its `PhiC` merges every incoming value.
+
+Julia source: Compiler/src/ssair/slot2ssa.jl:637-662 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+        phiblocks = iterated_dominance_frontier(cfg, live, domtree)
+        for block in phiblocks
+            # a catch block can also be a loop header; its φᶜ then merges every incoming value
+            if haskey(new_phic_nodes, block) &&
+               any(phic::NewPhiCNode2 -> slot_id(phic.slot) == idx, new_phic_nodes[block])
+                continue
+            end
+            push!(phi_slots[block], idx)
+            node = PhiNode()
+            bbstate = sv.bb_states[block]
+            @assert bbstate !== nothing
+            vt = bbstate.vartable[idx]
+            ssaval = NewSSAValue(insert_node!(ir,
+                first_insert_for_bb(code, cfg, block), NewInstruction(node, vt.typ)).id - length(ir.stmts))
+            undef_node = undef_ssaval = nothing
+            if vt.typ === Union{}
+                undef_ssaval = false
+            elseif !vt.undef
+                undef_ssaval = true
+            else
+                undef_node = PhiNode()
+                undef_ssaval = NewSSAValue(insert_node!(ir,
+                    first_insert_for_bb(code, cfg, block), NewInstruction(undef_node, Bool)).id - length(ir.stmts))
+            end
+            push!(new_phi_nodes[block], NewPhiNode2(ssaval, node, undef_ssaval, undef_node))
+        end
+```
+-/
 def phiInsertLoop (I : SSAInputs) (idx : Int) : List Int → SSAState → JM SSAState
   | [], st => pure st
   | block :: rest, st => do
+    if (st.newPhicNodes.lookup block).any (·.any (·.slot == idx)) then
+      return ← phiInsertLoop I idx rest st
     let st := { st with phiSlots := ← aset st.phiSlots block ((← aget st.phiSlots block).push idx) }
     let vt ← varIn I block idx
     let pos ← firstInsertForBB st.code st.ir.cfg block
@@ -1822,6 +1905,60 @@ def renameStmts (C : FixCtx) (I : SSAInputs) (blockLast : Int) :
       | _ => renameStmts C I blockLast rest (st, incoming, hasPi)
     | _ => renameStmts C I blockLast rest (st, incoming, hasPi)
 
+/-- The `ϒ` nodes that an ordinary edge from `pred` into the catch block `item` (a loop back edge)
+feeds to the block's `PhiC` nodes, one per slot with a `PhiC`, after the last statement of `pred`
+or before it when it is a terminator.
+
+Julia source: Compiler/src/ssair/slot2ssa.jl:713-731 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+        # an ordinary edge into a catch block (a loop back edge) feeds its φᶜ nodes through ϒ nodes
+        if haskey(new_phic_nodes, item) && pred != 0 && TryCatchRegion(pred, item) ∉ catch_entry_blocks
+            last_stmt = last(cfg.blocks[pred].stmts)
+            attach_after = !isterminator(code[last_stmt])
+            for (; slot, insert) in new_phic_nodes[item]
+                (; node, undef_node) = insert
+                (ival, idef) = incoming_vals[slot_id(slot)]
+                ivalundef = ival === UNDEF_TOKEN
+                Υ = NewInstruction(ivalundef ? UpsilonNode() : UpsilonNode(ival),
+                                   ivalundef ? Union{} : typ_for_val(ival, ci, ir, -1, sv.slottypes))
+                push!(node.values, NewSSAValue(insert_node!(ir, last_stmt, Υ, attach_after).id - length(ir.stmts)))
+                if undef_node !== nothing
+                    Υundef = NewInstruction(UpsilonNode(idef), Bool)
+                    push!(undef_node.values,
+                          NewSSAValue(insert_node!(ir, last_stmt, Υundef, attach_after).id - length(ir.stmts)))
+                end
+            end
+        end
+        (item in visited) && continue
+```
+-/
+def edgeUpsilons (cfg : SCFG) (cer : Array TryCatchRegion) (st : SSAState) (item pred : Int)
+    (incoming : Renames) : JM SSAState := do
+  match st.newPhicNodes.lookup item with
+  | none => pure st
+  | some lst =>
+    if pred == 0 || cer.any (fun r => r.enterBlock == pred && r.leaveBlock == item) then pure st
+    else do
+      let lastStmt := (← aget cfg.blocks pred).last
+      let attachAfter := !isTerminator (← aget st.code lastStmt)
+      lst.foldlM (fun st p => do
+        let (ival, idef) ← aget incoming p.slot
+        let node ← match ival with
+          | .undefTok => pure (IRV.upsilon none)
+          | v => do typForValCheck 8 v; pure (IRV.upsilon (some v))
+        let (ir, k) := st.ir.insert lastStmt node attachAfter
+        let ir ← ir.setNewStmt p.insert.ssaval fun s => match s with
+          | .phic vs => pure (.phic (vs.push (some (.newssa k))))
+          | _ => throw "julia:TypeError"
+        let ir ← match p.insert.undefNode with
+          | none => pure ir
+          | some u => do
+            let (ir, k2) := ir.insert lastStmt (.upsilon (some idef.toIRV)) attachAfter
+            ir.setNewStmt u fun s => match s with
+              | .phic vs => pure (.phic (vs.push (some (.newssa k2))))
+              | _ => throw "julia:TypeError"
+        pure { st with ir }) st
+
 /-- One visit of the renaming walk (Compiler/src/ssair/slot2ssa.jl:676-843): the block `item`
 reached from `pred`. Returns the state, the visited set (sorted) and the successor entries
 to push. -/
@@ -1866,6 +2003,7 @@ def renameVisit (C : FixCtx) (I : SSAInputs) (cer : Array TryCatchRegion)
         | _ => throw "julia:TypeError"
     st := { st with ir }
     incoming ← aset incoming slot (.newssa np.ssaval, np.undefSsaval)
+  st ← edgeUpsilons cfg cer st item pred incoming
   if visited.contains item then return (st, visited, #[])
   -- Record phi_C nodes if necessary
   if let some lst := st.newPhicNodes.lookup item then
@@ -1974,8 +2112,9 @@ def bbIdxIter (cfg : SCFG) (n : Nat) : JM (List (Int × Int)) := do
 /-- `construct_ssa!(ci, ir, sv, domtree, defuses, 𝕃ₒ)` up to the `domsort_ssa!` call, with
 `ci.code === ir.stmts.stmt`: the IR it hands to `domsort_ssa!`.
 
-Julia source: Compiler/src/ssair/slot2ssa.jl:550-882 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
-(the body is quoted in parts in the docstrings of the helpers above; the setup is)
+The docstrings of the helpers above quote the rest of the body. The setup:
+
+Julia source: Compiler/src/ssair/slot2ssa.jl:553-574 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
     code = ir.stmts.stmt
     cfg = ir.cfg
@@ -2000,7 +2139,9 @@ Julia source: Compiler/src/ssair/slot2ssa.jl:550-882 @ f755f49a9e41380d7da126b3c
         new_phic_nodes[leave_block] = NewPhiCNode2[]
     end
 ```
-and after the IDF loop (lines 659-668)
+After the IDF loop:
+
+Julia source: Compiler/src/ssair/slot2ssa.jl:664-673 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
     # Perform SSA renaming
     initial_incoming_vals = Pair{Any, Any}[
@@ -2013,7 +2154,9 @@ and after the IDF loop (lines 659-668)
     worklist = Tuple{Int, Int, Vector{Pair{Any, Any}}}[(1, 0, initial_incoming_vals)]
     visited = BitSet()
 ```
-then the renaming walk (`renameLoop`), the deletion of unreachable code (lines 822-831)
+Then the renaming walk (`renameLoop`) and the deletion of unreachable code:
+
+Julia source: Compiler/src/ssair/slot2ssa.jl:846-854 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
     for bb in setdiff(BitSet(1:length(cfg.blocks)), visited)
         for idx in cfg.blocks[bb].stmts
@@ -2025,7 +2168,9 @@ then the renaming walk (`renameLoop`), the deletion of unreachable code (lines 8
         end
     end
 ```
-the conversion (lines 832-867, `convertStmt` per statement), the renumbering
+Then the conversion (`convertStmt` per statement) and the renumbering:
+
+Julia source: Compiler/src/ssair/slot2ssa.jl:894-904 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
     for i in 1:nstmts
         local node = ir.stmts[i]
@@ -2039,7 +2184,7 @@ the conversion (lines 832-867, `convertStmt` per statement), the renumbering
     @zone "CC: DOMSORT" ir = domsort_ssa!(ir, domtree)
     return ir
 ```
-with `ssavalmap = fill(SSAValue(-1), length(ssavaluetypes) + 1)` and
+Here `ssavalmap = fill(SSAValue(-1), length(ssavaluetypes) + 1)` and
 `length(ssavaluetypes) == length(code)`. The `@assert isempty(ir.stmts.type)` holds for the
 `ir` that `convert_to_ircode!` makes. `defuses` is `scan_slot_def_use(nargs, ci, code)`, as
 `slot2reg` (Compiler/src/optimize.jl:1822-1831) passes it, and `domtree` is

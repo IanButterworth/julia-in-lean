@@ -51,8 +51,9 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.ssair.EscapeAnalysis.SqsubRespectsEq
   theorem: JuliaLean.Proofs.Compiler.src.ssair.EscapeAnalysis.sqsubRespectsEq_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
   output: |
-    x == ⊥: true; x === ⊥: false; x ⊑ₑ ⊥: false; ⊥ ⊑ₑ x: true
-    REPRODUCED compiler-escape-sqsub-respects-eq
+    x == ⊥: true; x === ⊥: false; x ⊑ₑ ⊥: true; ⊥ ⊑ₑ x: true
+    NOT REPRODUCED compiler-escape-sqsub-respects-eq
+  proof: "JuliaLean.Proofs.Compiler.src.ssair.EscapeAnalysis.sqsubRespectsEq_proven"

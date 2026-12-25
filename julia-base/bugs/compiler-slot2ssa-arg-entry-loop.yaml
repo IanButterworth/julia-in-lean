@@ -96,10 +96,10 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.ssair.slot2ssa.ConstructSemAll
   theorem: JuliaLean.Proofs.Compiler.src.ssair.slot2ssa.constructSemAll_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
   reproduced: true
   output: |
-    1.15.0-DEV.184 f755f49a9e41380d7da126b3c1db9fe7f83dd027
+    1.15.0-DEV.1444 fde6b21ac586989298989da029d63d1825c4ae6a
     argloop(0) = 1 (expected 4)
     argloop(0) with --compile=min = 4
     block 1 of code_ircode: Any[:(Base.add_int(_2, 1)), :(Base.getfield(Main.CNT, :x)), :(Base.add_int(%2, 1)), :(Base.setfield!(Main.CNT, :x, %3)), :(Base.getfield(Main.CNT, :x)), :(Base.slt_int(%5, 4)), :(goto %3 if not %6)]

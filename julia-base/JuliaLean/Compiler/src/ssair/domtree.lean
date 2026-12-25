@@ -2,7 +2,7 @@ import JuliaLean.Compiler.src.ssair.ir
 
 /-!
 Source-mirrored model of `Compiler/src/ssair/domtree.jl` at
-f755f49a9e41380d7da126b3c1db9fe7f83dd027: the DFS numbering, Semi-NCA (`SNCA!`), the
+fde6b21ac586989298989da029d63d1825c4ae6a: the DFS numbering, Semi-NCA (`SNCA!`), the
 dominator and post-dominator trees, the dynamic edge insertion and deletion updates (DSNCA),
 `rename_nodes!`, `dominates`, `postdominates`, `dominated`, `nearest_common_dominator` and the
 reference `naive_idoms`.
@@ -350,7 +350,7 @@ structure DomTreeCache where
 
 /-- `DomTreeCache()`
 
-Julia source: Compiler/src/ssair/domtree.jl:257 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/ssair/domtree.jl:257-257 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 DomTreeCache() = DomTreeCache(PreNumber[], PreNumber[], Tuple{Int, Int}[])
 ```
@@ -760,7 +760,7 @@ def constructPostdomtree (blocks : Blocks) : JM GenericDomTree :=
 
 /-- `bb_unreachable(domtree::DomTree, bb)`
 
-Julia source: Compiler/src/ssair/domtree.jl:670 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/ssair/domtree.jl:643-643 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 bb_unreachable(domtree::DomTree, bb::BBNumber) = bb != 1 && domtree.dfs_tree.to_pre[bb] == 0
 ```
@@ -770,7 +770,7 @@ def bbUnreachable (domtree : GenericDomTree) (bb : Int) : JM Bool :=
 
 /-- `is_parent(dfs_tree, x, y)`
 
-Julia source: Compiler/src/ssair/domtree.jl:544-548 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/ssair/domtree.jl:545-549 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function is_parent(dfs_tree::DFSTree, x::BBNumber, y::BBNumber)
     x_pre = dfs_tree.to_pre[x]
@@ -783,51 +783,6 @@ def isParent (D : DFSTree) (x y : Int) : JM Bool := do
   let xPre ← aget D.toPre x
   let yPre ← aget D.toPre y
   return xPre == (← aget D.toParentPre yPre)
-
-/-- The loop of `on_semidominator_path` (Compiler/src/ssair/domtree.jl:566-571). -/
-def semiPathLoop (state : Array SNCAData) (semiY : Int) : Nat → Int → JM Bool
-  | 0, _ => outOfBudget
-  | fuel + 1, cur =>
-    if cur >= semiY then
-      if semiY == cur then pure true
-      else do semiPathLoop state semiY fuel (← aget state cur).semi
-    else pure false
-
-/-- `on_semidominator_path(domtree, x, y)`
-
-Julia source: Compiler/src/ssair/domtree.jl:550-573 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
-```julia
-"""
-Check if x is on some semidominator path from the semidominator of y to y,
-assuming there is an edge from x to y.
-"""
-function on_semidominator_path(domtree::DomTree, x::BBNumber, y::BBNumber)
-    x_pre = domtree.dfs_tree.to_pre[x]
-    y_pre = domtree.dfs_tree.to_pre[y]
-
-    semi_y = domtree.snca_state[y_pre].semi
-    current_block = x_pre
-
-    # Follow the semidominators of `x` up the DFS tree to see if we ever reach
-    # the semidominator of `y`. If so, `x` is on a semidominator path between
-    # `y` and its semidominator. We can stop if the preorder number of the
-    # semidominators becomes less than that of the semidominator of `y`,
-    # because it can only decrease further.
-    while current_block >= semi_y
-        if semi_y == current_block
-            return true
-        end
-        current_block = domtree.snca_state[current_block].semi
-    end
-    return false
-end
-```
--/
-def onSemidominatorPath (domtree : GenericDomTree) (x y : Int) : JM Bool := do
-  let xPre ← aget domtree.dfsTree.toPre x
-  let yPre ← aget domtree.dfsTree.toPre y
-  let semiY := (← aget domtree.sncaState yPre).semi
-  semiPathLoop domtree.sncaState semiY (domtree.sncaState.size + 2) xPre
 
 /-- `domtree_insert_edge!(domtree, blocks, from, to; cache)`
 
@@ -873,155 +828,6 @@ def domtreeInsertEdge! (domtree : GenericDomTree) (blocks : Blocks) (frm to : In
   else
     updateDomtree! blocks domtree false toPre
 
-/-- `domtree_delete_edge!(domtree, blocks, from, to; cache)`
-
-Julia source: Compiler/src/ssair/domtree.jl:515-541 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
-```julia
-"Given updated blocks, update the given dominator tree with a deleted edge."
-function domtree_delete_edge!(domtree::DomTree, blocks::Vector{BasicBlock},
-                              from::BBNumber, to::BBNumber; cache::DomTreeCache=DomTreeCache())
-    # `from` is unreachable, so `from` and `to` aren't in domtree
-    if bb_unreachable(domtree, from)
-        return domtree
-    end
-
-    # Implements Section 3.1 of [GI16]
-    if is_parent(domtree.dfs_tree, from, to)
-        # The `from` block is the parent of the `to` block in the DFS tree, so
-        # deleting the edge invalidates the DFS tree, so start from scratch
-        update_domtree!(blocks, domtree, true, 0; cache)
-    elseif on_semidominator_path(domtree, from, to)
-        # Recompute semidominators for blocks with preorder number up to that
-        # of `to` block. [...]
-        to_pre = domtree.dfs_tree.to_pre[to]
-        update_domtree!(blocks, domtree, false, to_pre; cache)
-    end
-    # Otherwise, dominator tree is not affected
-
-    return domtree
-end
-```
--/
-def domtreeDeleteEdge! (domtree : GenericDomTree) (blocks : Blocks) (frm to : Int) :
-    JM GenericDomTree := do
-  if ← bbUnreachable domtree frm then return domtree
-  if ← isParent domtree.dfsTree frm to then
-    updateDomtree! blocks domtree true 0
-  else if ← onSemidominatorPath domtree frm to then
-    let toPre ← aget domtree.dfsTree.toPre to
-    updateDomtree! blocks domtree false toPre
-  else pure domtree
-
-/-- `rename_nodes!(D::DFSTree, rename_bb)`
-
-Julia source: Compiler/src/ssair/domtree.jl:605-635 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
-```julia
-function rename_nodes!(D::DFSTree, rename_bb::Vector{BBNumber})
-    n_blocks = length(D.to_pre)
-    n_reachable_blocks = length(D.from_pre)
-
-    old_to_pre = copy(D.to_pre)
-    old_from_pre = copy(D.from_pre)
-    old_to_post = copy(D.to_post)
-    old_from_post = copy(D.from_post)
-    max_new_bb = 0
-    for (old_bb, new_bb) in enumerate(rename_bb)
-        if new_bb != -1
-            D.to_pre[new_bb] = old_to_pre[old_bb]
-            D.from_pre[old_to_pre[old_bb]] = new_bb
-            D.to_post[new_bb] = old_to_post[old_bb]
-            D.from_post[old_to_post[old_bb]] = new_bb
-
-            # Keep track of highest BB number to resize arrays with
-            if new_bb > max_new_bb
-                max_new_bb = new_bb
-            end
-        end
-    end
-    resize!(D.to_pre, max_new_bb)
-    resize!(D.to_post, max_new_bb)
-    # `to_parent_pre` should be unchanged
-    return D
-end
-```
-The unused `n_blocks`, `n_reachable_blocks`, `old_from_pre` and `old_from_post` are left out. -/
-def renameNodesDFS! (D : DFSTree) (renameBB : Array Int) : JM DFSTree := do
-  let oldToPre := D.toPre
-  let oldToPost := D.toPost
-  let (D, maxNewBB) ← (irange 1 renameBB.size).foldlM (fun (acc : DFSTree × Int) oldBB => do
-    let (D, maxNewBB) := acc
-    let newBB ← aget renameBB oldBB
-    if newBB != -1 then
-      let toPre ← aset D.toPre newBB (← aget oldToPre oldBB)
-      let fromPre ← aset D.fromPre (← aget oldToPre oldBB) newBB
-      let toPost ← aset D.toPost newBB (← aget oldToPost oldBB)
-      let fromPost ← aset D.fromPost (← aget oldToPost oldBB) newBB
-      pure ({ D with toPre, fromPre, toPost, fromPost }, if newBB > maxNewBB then newBB else maxNewBB)
-    else pure (D, maxNewBB)) (D, 0)
-  pure { D with toPre := ssair.resize D.toPre maxNewBB.toNat 0,
-                toPost := ssair.resize D.toPost maxNewBB.toNat 0 }
-
-/-- `rename_nodes!(domtree::DomTree, rename_bb)`
-
-Julia source: Compiler/src/ssair/domtree.jl:575-603 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
-```julia
-function rename_nodes!(domtree::DomTree, rename_bb::Vector{BBNumber})
-    # Rename DFS tree
-    rename_nodes!(domtree.dfs_tree, rename_bb)
-
-    # `snca_state` is indexed by preorder number, so should be unchanged
-
-    # Rename `idoms_bb` and `nodes`
-    old_idoms_bb = copy(domtree.idoms_bb)
-    old_nodes = copy(domtree.nodes)
-    for (old_bb, new_bb) in enumerate(rename_bb)
-        if new_bb != -1
-            domtree.idoms_bb[new_bb] = (new_bb == 1) ?
-                0 : rename_bb[old_idoms_bb[old_bb]]
-            domtree.nodes[new_bb] = old_nodes[old_bb]
-            map!(i -> rename_bb[i],
-                 domtree.nodes[new_bb].children,
-                 domtree.nodes[new_bb].children)
-        end
-    end
-
-    # length of `to_pre` after renaming DFS tree is new number of basic blocks
-    resize!(domtree.idoms_bb, length(domtree.dfs_tree.to_pre))
-    resize!(domtree.nodes, length(domtree.dfs_tree.to_pre))
-    return domtree
-end
-```
-`old_nodes` is a shallow copy, so the children vector of `old_nodes[old_bb]` is also the one
-of `domtree.nodes[old_bb]`. The `map!` renames that vector in place, so a slot `old_bb` that no
-block is renamed to ends up with the renamed children too; the last step mirrors that. See the
-module docstring for the sharing that remains after the call. -/
-def renameNodes! (domtree : GenericDomTree) (renameBB : Array Int) : JM GenericDomTree := do
-  let D ← renameNodesDFS! domtree.dfsTree renameBB
-  let oldIdoms := domtree.idomsBB
-  let oldNodes := domtree.nodes
-  let (idomsBB, nodes, written) ← (irange 1 renameBB.size).foldlM
-    (fun (acc : Array Int × Array DomTreeNode × List Int) oldBB => do
-      let (idomsBB, nodes, written) := acc
-      let newBB ← aget renameBB oldBB
-      if newBB != -1 then
-        let idom ← if newBB == 1 then pure 0 else aget renameBB (← aget oldIdoms oldBB)
-        let idomsBB ← aset idomsBB newBB idom
-        let old ← aget oldNodes oldBB
-        let nodes ← aset nodes newBB old
-        let children ← old.children.mapM (aget renameBB)
-        let nodes ← aset nodes newBB { old with children }
-        pure (idomsBB, nodes, newBB :: written)
-      else pure (idomsBB, nodes, written)) (domtree.idomsBB, domtree.nodes, [])
-  -- A kept block's own slot that nothing overwrote still holds its (now renamed) vector.
-  let nodes ← (irange 1 renameBB.size).foldlM (fun nodes oldBB => do
-      if (← aget renameBB oldBB) != -1 && !written.contains oldBB then
-        let old ← aget oldNodes oldBB
-        aset nodes oldBB { old with children := ← old.children.mapM (aget renameBB) }
-      else pure nodes) nodes
-  let n := D.toPre.size
-  pure { domtree with dfsTree := D, idomsBB := ssair.resize idomsBB n 0,
-                      nodes := ssair.resize nodes n DomTreeNode.new }
-
 /-- `_dominates(domtree, bb1, bb2)`; `dominates` and `postdominates` are this function.
 
 Julia source: Compiler/src/ssair/domtree.jl:618-641 @ fde6b21ac586989298989da029d63d1825c4ae6a
@@ -1052,6 +858,162 @@ def dominates (domtree : GenericDomTree) (bb1 bb2 : Int) : JM Bool := do
   let bb2 ← (irange targetLevel (sourceLevel - 1)).foldlM
     (fun bb2 _ => aget domtree.idomsBB bb2) bb2
   return bb1 == bb2
+
+/-- `domtree_delete_edge!(domtree, blocks, from, to; cache)`
+
+Julia source: Compiler/src/ssair/domtree.jl:515-542 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+"Given updated blocks, update the given dominator tree with a deleted edge."
+function domtree_delete_edge!(domtree::DomTree, blocks::Vector{BasicBlock},
+                              from::BBNumber, to::BBNumber; cache::DomTreeCache=DomTreeCache())
+    # `from` is unreachable, so `from` and `to` aren't in domtree
+    if bb_unreachable(domtree, from)
+        return domtree
+    end
+
+    # Based on Section 3.1 of [GI16]
+    if is_parent(domtree.dfs_tree, from, to)
+        # The `from` block is the parent of the `to` block in the DFS tree, so
+        # deleting the edge invalidates the DFS tree, so start from scratch
+        update_domtree!(blocks, domtree, true, 0; cache)
+    elseif !dominates(domtree, to, from)
+        # Recompute semidominators for blocks with preorder number up to that
+        # of `to` block. Semidominators for blocks with preorder number greater
+        # than that of `to` aren't affected because no semidominator path to
+        # the block can pass through the `to` block (the preorder number of
+        # `to` would be lower than those of these blocks, and `to` is not their
+        # parent in the DFS tree).
+        to_pre = domtree.dfs_tree.to_pre[to]
+        update_domtree!(blocks, domtree, false, to_pre; cache)
+    end
+    # Otherwise, any path through this edge has already passed through `to`, so
+    # dominator tree is not affected
+
+    return domtree
+end
+```
+-/
+def domtreeDeleteEdge! (domtree : GenericDomTree) (blocks : Blocks) (frm to : Int) :
+    JM GenericDomTree := do
+  if ← bbUnreachable domtree frm then return domtree
+  if ← isParent domtree.dfsTree frm to then
+    updateDomtree! blocks domtree true 0
+  else if !(← dominates domtree to frm) then
+    let toPre ← aget domtree.dfsTree.toPre to
+    updateDomtree! blocks domtree false toPre
+  else pure domtree
+
+/-- `rename_nodes!(D::DFSTree, rename_bb)`
+
+Julia source: Compiler/src/ssair/domtree.jl:585-608 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+function rename_nodes!(D::DFSTree, rename_bb::Vector{BBNumber})
+    old_to_pre = copy(D.to_pre)
+    old_to_post = copy(D.to_post)
+    max_new_bb = 0
+    for (old_bb, new_bb) in enumerate(rename_bb)
+        if new_bb != -1
+            D.to_pre[new_bb] = old_to_pre[old_bb]
+            D.to_post[new_bb] = old_to_post[old_bb]
+            if old_to_pre[old_bb] != 0
+                D.from_pre[old_to_pre[old_bb]] = new_bb
+                D.from_post[old_to_post[old_bb]] = new_bb
+            end
+
+            # Keep track of highest BB number to resize arrays with
+            if new_bb > max_new_bb
+                max_new_bb = new_bb
+            end
+        end
+    end
+    resize!(D.to_pre, max_new_bb)
+    resize!(D.to_post, max_new_bb)
+    # `to_parent_pre` should be unchanged
+    return D
+end
+```
+-/
+def renameNodesDFS! (D : DFSTree) (renameBB : Array Int) : JM DFSTree := do
+  let oldToPre := D.toPre
+  let oldToPost := D.toPost
+  let (D, maxNewBB) ← (irange 1 renameBB.size).foldlM (fun (acc : DFSTree × Int) oldBB => do
+    let (D, maxNewBB) := acc
+    let newBB ← aget renameBB oldBB
+    if newBB != -1 then
+      let toPre ← aset D.toPre newBB (← aget oldToPre oldBB)
+      let toPost ← aset D.toPost newBB (← aget oldToPost oldBB)
+      let D := { D with toPre, toPost }
+      let D ← if (← aget oldToPre oldBB) != 0 then do
+          let fromPre ← aset D.fromPre (← aget oldToPre oldBB) newBB
+          let fromPost ← aset D.fromPost (← aget oldToPost oldBB) newBB
+          pure { D with fromPre, fromPost }
+        else pure D
+      pure (D, if newBB > maxNewBB then newBB else maxNewBB)
+    else pure (D, maxNewBB)) (D, 0)
+  pure { D with toPre := ssair.resize D.toPre maxNewBB.toNat 0,
+                toPost := ssair.resize D.toPost maxNewBB.toNat 0 }
+
+/-- `rename_nodes!(domtree::DomTree, rename_bb)`
+
+Julia source: Compiler/src/ssair/domtree.jl:555-579 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+function rename_nodes!(domtree::DomTree, rename_bb::Vector{BBNumber})
+    # Rename DFS tree
+    rename_nodes!(domtree.dfs_tree, rename_bb)
+
+    # `snca_state` is indexed by preorder number, so should be unchanged
+
+    # Rename `idoms_bb` and `nodes`
+    old_idoms_bb = copy(domtree.idoms_bb)
+    old_nodes = copy(domtree.nodes)
+    for (old_bb, new_bb) in enumerate(rename_bb)
+        if new_bb != -1
+            old_idom = old_idoms_bb[old_bb]
+            domtree.idoms_bb[new_bb] = old_idom == 0 ? 0 : rename_bb[old_idom]
+            domtree.nodes[new_bb] = old_nodes[old_bb]
+            map!(i -> rename_bb[i],
+                 domtree.nodes[new_bb].children,
+                 domtree.nodes[new_bb].children)
+        end
+    end
+
+    # length of `to_pre` after renaming DFS tree is new number of basic blocks
+    resize!(domtree.idoms_bb, length(domtree.dfs_tree.to_pre))
+    resize!(domtree.nodes, length(domtree.dfs_tree.to_pre))
+    return domtree
+end
+```
+`old_nodes` is a shallow copy, so the children vector of `old_nodes[old_bb]` is also the one
+of `domtree.nodes[old_bb]`. The `map!` renames that vector in place, so a slot `old_bb` that no
+block is renamed to ends up with the renamed children too; the last step mirrors that. See the
+module docstring for the sharing that remains after the call. -/
+def renameNodes! (domtree : GenericDomTree) (renameBB : Array Int) : JM GenericDomTree := do
+  let D ← renameNodesDFS! domtree.dfsTree renameBB
+  let oldIdoms := domtree.idomsBB
+  let oldNodes := domtree.nodes
+  let (idomsBB, nodes, written) ← (irange 1 renameBB.size).foldlM
+    (fun (acc : Array Int × Array DomTreeNode × List Int) oldBB => do
+      let (idomsBB, nodes, written) := acc
+      let newBB ← aget renameBB oldBB
+      if newBB != -1 then
+        let oldIdom ← aget oldIdoms oldBB
+        let idom ← if oldIdom == 0 then pure 0 else aget renameBB oldIdom
+        let idomsBB ← aset idomsBB newBB idom
+        let old ← aget oldNodes oldBB
+        let nodes ← aset nodes newBB old
+        let children ← old.children.mapM (aget renameBB)
+        let nodes ← aset nodes newBB { old with children }
+        pure (idomsBB, nodes, newBB :: written)
+      else pure (idomsBB, nodes, written)) (domtree.idomsBB, domtree.nodes, [])
+  -- A kept block's own slot that nothing overwrote still holds its (now renamed) vector.
+  let nodes ← (irange 1 renameBB.size).foldlM (fun nodes oldBB => do
+      if (← aget renameBB oldBB) != -1 && !written.contains oldBB then
+        let old ← aget oldNodes oldBB
+        aset nodes oldBB { old with children := ← old.children.mapM (aget renameBB) }
+      else pure nodes) nodes
+  let n := D.toPre.size
+  pure { domtree with dfsTree := D, idomsBB := ssair.resize idomsBB n 0,
+                      nodes := ssair.resize nodes n DomTreeNode.new }
 
 /-- The `iterate` loop over `DominatedBlocks`, collected. -/
 def dominatedLoop (domtree : GenericDomTree) : Nat → Array Int → Array Int → JM (Array Int)
@@ -1108,7 +1070,7 @@ def ncdLoop (idoms : Array Int) : Nat → Int → Int → JM (Int × Int)
 
 /-- `nearest_common_dominator(domtree, a, b)`
 
-Julia source: Compiler/src/ssair/domtree.jl:667-692 @ fde6b21ac586989298989da029d63d1825c4ae6a
+Julia source: Compiler/src/ssair/domtree.jl:672-692 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function nearest_common_dominator(domtree::GenericDomTree, a::BBNumber, b::BBNumber)
     a == 0 && return a
