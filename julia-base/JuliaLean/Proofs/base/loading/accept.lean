@@ -357,7 +357,7 @@ def IncludeDependencyRecord : Prop :=
     include_mtime_recorded minusOneMtime = false
 
 /-- `_cacheflag_to_uint8` packs the flags as the `OOICCDDP` layout of the `CacheFlags` comment
-(base/loading.jl:1955): pkgimages in bit 0, debug level in bits 1-2, bounds checking in bits 3-4,
+(base/loading.jl:2071): pkgimages in bit 0, debug level in bits 1-2, bounds checking in bits 3-4,
 inlining in bit 5 and optimization level in bits 6-7, for fields in `0:3`. -/
 def CacheFlagsByteLayout : Prop :=
   ∀ (X Y E D CI CF V : Type) (o : LOps X Y E D CI CF V) (cov : CoverageOps o) (err : LErr E),
@@ -564,31 +564,31 @@ def acceptEntries : List Entry := [
   { id := "compiler-loading-any-includes-stale-precise", juliaFile := "base/loading.jl"
     juliaFns := ["any_includes_stale(includes::Vector{CacheHeaderIncludes}, cachefile::String, reasons)"]
     statement := "any_includes_stale always returns, and returns false, on unchanged include dependencies: same recorded mtime (mtime-tracked), or same size and content hash (content-tracked)."
-    source := "base/loading.jl:4802-4857 (identical inputs must not be reported stale)"
+    source := "base/loading.jl:5145-5205 (identical inputs must not be reported stale)"
     status := .proven, prop := ``AnyIncludesStalePrecise, thm := some ``anyIncludesStalePrecise_proven
     notes := "OkRun: every run returns normally, so a version that throws or loops on unchanged includes fails it. File-system callees are pure functions of the path and in_package_store returns." },
   { id := "compiler-loading-include-dependency-record", juliaFile := "base/loading.jl"
     juliaFns := ["_include_dependency!(dep_list, track_dependencies, mod, _path, track_content, path_may_be_dir)"]
     statement := "_include_dependency! resolves the path against the current source file, records (mod, path, filesize, CRC of the file or of join(readdir(dir)), -1.0) with track_content and (mod, path, 0, 0, mtime) without, under require_lock, while tracking; otherwise it records nothing and throws SystemError for a missing file or unreadable path. The -1.0 sentinel is not a recorded mtime, so the checker compares size and hash."
-    source := "base/loading.jl:2682-2709, 4822 (ftime_req >= 0.0)"
+    source := "base/loading.jl:2937-2964, 4822 (ftime_req >= 0.0)"
     status := .proven, prop := ``IncludeDependencyRecord, thm := some ``includeDependencyRecord_proven
     notes := "The model stats the path once before hashing; the source hashes first and then calls filesize(path) and mtime(path), which stat again. The two differ only if the file changes during the call." },
   { id := "compiler-loading-cacheflags-byte-layout", juliaFile := "base/loading.jl"
     juliaFns := ["_cacheflag_to_uint8(cf::CacheFlags)"]
     statement := "For fields in 0:3, _cacheflag_to_uint8 returns pkgimages + 2*debug_level + 8*check_bounds + 32*inline + 64*opt_level, the OOICCDDP layout of the CacheFlags comment."
-    source := "base/loading.jl:1955, 2012-2020"
+    source := "base/loading.jl:2071, 2012-2020"
     status := .proven, prop := ``CacheFlagsByteLayout, thm := some ``cacheFlagsByteLayout_proven },
   { id := "compiler-loading-stale-cachefile-accepts", juliaFile := "base/loading.jl"
     juliaFns := ["stale_cachefile(modkey::PkgId, build_id::UInt128, modspec::PkgLoadSpec, cachefile::String)",
       "isvalid_cache_header(f::IOStream)", "_cacheflag_to_uint8(cf::CacheFlags)"]
     statement := "When every check passes (header, flags, coverage, package id, build id, syntax version, pkgimage, each required module loaded at its recorded identity and build id or locatable, no pinned concrete dependency, source path, package identities, includes, checksums, preferences), stale_cachefile always returns a fresh verdict."
-    source := "base/loading.jl:4919-5139 (a cache whose recorded inputs all match is not reported stale)"
+    source := "base/loading.jl:5270-5495 (a cache whose recorded inputs all match is not reported stale)"
     status := .proven, prop := ``StaleCachefileAccepts, thm := some ``staleCachefileAccepts_proven
     notes := "OkRun: the always-stale and always-throwing functions fail it. Callees that are model functions with their own rows (parse_cache_header, match_cache_coverage, check_clone_targets, any_includes_stale, checksums_invalid_io, stale_prefs, maybe_root_module, maybe_loaded_precompile) are hypotheses. Not covered: a pinned concrete dependency (the loop is assumed empty), a source path accepted only after fixup_stdlib_path, a dependency already in loaded_precompiles with stalecheck=false, and a coverage mismatch accepted as a plain cache." },
   { id := "compiler-loading-stale-cachefile-modspec-accepts", juliaFile := "base/loading.jl"
     juliaFns := ["stale_cachefile(modspec::PkgLoadSpec, cachefile::String)"]
     statement := "stale_cachefile(modspec, cachefile) accepts every cache that passes the checks whatever package and build id it holds, with stalecheck on and the given flags or CacheFlags(): it forwards PkgId(\"\") and UInt128(0)."
-    source := "base/loading.jl:4916-4918, 5004 (modkey != PkgId(\"\")), 5010 (build_id != UInt128(0))"
+    source := "base/loading.jl:5267-5269, 5004 (modkey != PkgId(\"\")), 5010 (build_id != UInt128(0))"
     status := .proven, prop := ``StaleCachefileModspecAccepts, thm := some ``staleCachefileModspecAccepts_proven
     notes := "Derived from compiler-loading-stale-cachefile-accepts with no package-id or build-id hypothesis; PkgId(\"\") is now the concrete ⟨none, \"\"⟩ in the model rather than an abstract operation." }
 ]

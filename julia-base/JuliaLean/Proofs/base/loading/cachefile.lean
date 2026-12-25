@@ -620,7 +620,7 @@ theorem withLock_pure_run (o : LOps X Y E D CI CF V) {α : Type} (a : α) (s : W
     MonadStateOf.modifyGet, StateT.modifyGet, pure, StateT.pure, ExceptT.pure, Option.bind]
 
 /-- `maybe_loaded_precompile` returns a module of `loaded_precompiles[key]` whose build id is the
-requested one, and it returns one whenever such a module exists (base/loading.jl:3041-3049). -/
+requested one, and it returns one whenever such a module exists (base/loading.jl:3308-3316). -/
 theorem maybeLoaded_loop (o : LOps X Y E D CI CF V) {Mod : Type} (ops : ModuleRegistryOps o Mod)
     (w : Mod → JInt .u64 × JInt .u64) (hw : ∀ m, ops.moduleBuildIdWords m = pure (w m)) (buildid : JInt .u128) :
     ∀ mods : List Mod, maybeLoadedPrecompileLoop o ops buildid mods =
@@ -669,7 +669,7 @@ theorem cacheflag_chain (o : LOps X Y E D CI CF V) (cov : CoverageOps o) (err : 
 abbrev flagsOf (b : Bool) (d c : Fin 4) (i : Bool) (p : Fin 4) : CacheFlags :=
   CacheFlags.mk b (JInt.wrap .i64 d.val) (JInt.wrap .i64 c.val) i (JInt.wrap .i64 p.val) (JInt.wrap .i64 0) none
 
-/-- The byte layout `OOICCDDP` of the `CacheFlags` comment (base/loading.jl:1955), as arithmetic. -/
+/-- The byte layout `OOICCDDP` of the `CacheFlags` comment (base/loading.jl:2071), as arithmetic. -/
 def layoutByte (b : Bool) (d c : Fin 4) (i : Bool) (p : Fin 4) : Int :=
   (if b then 1 else 0) + 2 * d.val + 8 * c.val + 32 * (if i then 1 else 0) + 64 * p.val
 
@@ -971,7 +971,7 @@ def entries : List Entry := [
   { id := "compiler-loading-any-includes-stale-sound", juliaFile := "base/loading.jl"
     juliaFns := ["any_includes_stale(includes::Vector{CacheHeaderIncludes}, cachefile::String, reasons)"]
     statement := "any_includes_stale reports a cache fresh only if every include dependency is resolved and either is a relocated stdlib file that startswith(Sys.STDLIB) accepted, or exists with an mtime within the tolerance (mtime-tracked), or has the recorded size and either the recorded content hash or is read-only and accepted by in_package_store (content-tracked)."
-    source := "base/loading.jl:4802-4851 (never accept a stale cache)"
+    source := "base/loading.jl:5145-5199 (never accept a stale cache)"
     status := .proven, prop := ``AnyIncludesStaleSound, thm := some ``anyIncludesStaleSound_proven
     notes := "File-system callees are pure functions of the path. startswith and in_package_store are left to the model; the statement carries over whatever they guarantee when they answer true (Pre, InStore). The stdlib exemption accepts a relocated stdlib file without checking its content, as the code does." },
   { id := "compiler-loading-stale-cachefile-rejects", juliaFile := "base/loading.jl"
@@ -984,28 +984,28 @@ def entries : List Entry := [
   { id := "compiler-loading-stale-cachefile-buildid", juliaFile := "base/loading.jl"
     juliaFns := ["stale_cachefile(modkey::PkgId, build_id::UInt128, modspec::PkgLoadSpec, cachefile::String)"]
     statement := "A fresh verdict of stale_cachefile carries the requested build id whenever a nonzero build id was requested."
-    source := "base/loading.jl:5065-5073"
+    source := "base/loading.jl:5421-5429"
     status := .proven, prop := ``StaleCachefileBuildId, thm := some ``staleCachefileBuildId_proven },
   { id := "compiler-loading-cacheflags-roundtrip", juliaFile := "base/loading.jl"
     juliaFns := ["_cacheflag_to_uint8(cf::CacheFlags)", "CacheFlags(f::UInt8, coverage::Integer)"]
     statement := "CacheFlags(_cacheflag_to_uint8(cf), coverage) recovers use_pkgimages, debug_level, check_bounds, inline and opt_level for fields in 0:3, so the flags the header parser reads are the ones the writer encoded."
-    source := "base/loading.jl:1971-1978, 2012-2020 (header parsing inverts the writer)"
+    source := "base/loading.jl:2087-2094, 2012-2020 (header parsing inverts the writer)"
     status := .proven, prop := ``CacheFlagsRoundTrip, thm := some ``cacheFlagsRoundTrip_proven },
   { id := "compiler-loading-maybe-loaded-precompile", juliaFile := "base/loading.jl"
     juliaFns := ["maybe_loaded_precompile(key::PkgId, buildid::UInt128)"]
     statement := "maybe_loaded_precompile always returns, without changing the state, the first module of loaded_precompiles[key] whose build id is the requested one, and nothing when there is none."
-    source := "base/loading.jl:3041-3049; the @assert at base/loading.jl:5084 relies on it"
+    source := "base/loading.jl:3308-3316; the @assert at base/loading.jl:5440 relies on it"
     status := .proven, prop := ``MaybeLoadedPrecompileSpec, thm := some ``maybeLoadedPrecompileSpec_proven },
   { id := "compiler-loading-object-build-id", juliaFile := "base/loading.jl"
     juliaFns := ["object_build_id(obj)"]
     statement := "object_build_id returns nothing when the object has no top module and that module's build id otherwise."
-    source := "base/loading.jl:4025-4031"
+    source := "base/loading.jl:4306-4312"
     status := .proven, prop := ``ObjectBuildIdSpec, thm := some ``objectBuildIdSpec_proven },
   { id := "compiler-loading-dir-include-size", juliaFile := "base/loading.jl"
     juliaFns := ["any_includes_stale(includes::Vector{CacheHeaderIncludes}, cachefile::String, reasons)",
       "_include_dependency!(dep_list, track_dependencies, mod, _path, track_content, path_may_be_dir)"]
     statement := "A content-tracked directory include whose content (join(readdir(dir))) is unchanged is not stale."
-    source := "base/loading.jl:2766-2772 (include_dependency docstring: the content of a directory equals join(readdir(path)))"
+    source := "base/loading.jl:3021-3027 (include_dependency docstring: the content of a directory equals join(readdir(path)))"
     status := .refuted, prop := ``DirectoryIncludeContentOnly, thm := some ``directoryIncludeContentOnly_refuted
     issue := "none found (queries: include_dependency directory size; include_dependency directory recompile; fsize_changed; PRs include_dependency directory)"
     notes := "The directory's st_size is recorded and compared before the listing hash. ext4 never shrinks a directory, and sizes differ between file systems, so the same listing can be rejected with :fsize_changed. Reproduced on pinned, nightly and 1.13.3 (repro/compiler-loading-dir-include-size.jl)." }
