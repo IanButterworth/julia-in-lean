@@ -6,20 +6,20 @@ Properties of `Compiler/src/ssair/EscapeAnalysis.jl` (the `EscapeInfo` lattice, 
 queries, the `ignore_*` constructors and the interprocedural summaries). The model is
 `JuliaLean/Compiler/src/ssair/EscapeAnalysis.lean`.
 
-What the optimizer reads at f755f49a9e41: `has_no_escape` and `getaliases` on the result of
+What the optimizer reads at fde6b21ac586: `has_no_escape` and `getaliases` on the result of
 `analyze_escapes` for finalizer inlining (`Compiler/src/ssair/passes.jl:1873-1878`), and
 `has_no_escape(ignore_argescape(x))` for the `:effect_free` refinement
 (`Compiler/src/optimize.jl:853-874`); the `ArgEscapeCache` summaries feed `escape_invoke!` in
-callers. Every change the fixed point makes is a `⊔ₑ` (`_propagate_escape_change!`, line 734),
+callers. Every change the fixed point makes is a `⊔ₑ` (`propagate_escape_change!`, line 722),
 so the soundness facts these uses rely on are: each query is monotone along `⊔ₑ` (a join never
 reports less escape than either argument) and along `⊑ₑ`. Those are proven below for every
 `EscapeInfo` and heap, with no precondition. Each query is also pinned exactly: by its value on
 every constructor, by an exact join law where one holds, and, for the `Liveness` queries, by
 the effect of an in-place `push!`. `⊔ₑ` is described field by field (`compiler-escape-join-exact`)
 and `==` exactly (`compiler-escape-eq-sets`); from these the join is commutative, idempotent and
-absorbing up to `==`, and an upper bound in `⊑ₑ` apart from the zero-field case. The order `⊑ₑ` itself breaks its own laws (it is
-not transitive, it disagrees with `⊔ₑ`, it is not an upper-bound order for `⊔ₑ`, and its `⊥`
-fast path disagrees with `==`); `⊑ₑ` is reached in the analysis only through `has_all_escape`
+absorbing up to `==`, and an upper bound in `⊑ₑ` apart from the zero-field case. The order `⊑ₑ`
+is reflexive and respects `==`, but it is not transitive, it disagrees with `⊔ₑ` and it is not an
+upper-bound order for `⊔ₑ`; `⊑ₑ` is reached in the analysis only through `has_all_escape`
 (`⊤ ⊑ₑ x`), which stops at the fast path, so these have no effect on the optimizer.
 
 Sections: helper lemmas on the set and heap encodings; `⊑ₑ` and `⊔ₑ` case lemmas; the query
@@ -96,7 +96,7 @@ theorem join_slow (h : Heap) (x y : EscapeInfo) (ht : (isTop x || isTop y) = fal
 
 theorem sqsub_true (h : Heap) (x y : EscapeInfo) (H : sqsub h x y = .ok true) :
     isTop y = true ∨ (isTop x = false ∧ isBot x = true) ∨
-    (isTop y = false ∧ isTop x = false ∧ isBot y = false ∧
+    (isTop y = false ∧ isTop x = false ∧
      (x.analyzed = true → y.analyzed = true) ∧ (x.returnEscape = true → y.returnEscape = true) ∧
      (x.thrown = .top → y.thrown = .top) ∧
      (y.thrown ≠ .top → IntSet.subset x.thrown.elems y.thrown.elems = true) ∧
@@ -112,18 +112,15 @@ theorem sqsub_true (h : Heap) (x y : EscapeInfo) (H : sqsub h x y = .ok true) :
   by_cases t3 : isBot x = true
   · exact Or.inr (Or.inl ⟨by simpa using t2, t3⟩)
   simp only [t3] at H
-  by_cases t4 : isBot y = true
-  · simp [t4, pure, Except.pure] at H
-  simp only [t4] at H
   right; right
-  simp at t1 t2 t3 t4
-  refine ⟨by simpa using t1, by simpa using t2, by simpa using t4, ?_⟩
+  simp at t1 t2 t3
+  refine ⟨by simpa using t1, by simpa using t2, ?_⟩
   revert H
   cases x with | mk xa xr xt xal xl =>
   cases y with | mk ya yr yt yal yl =>
   simp only
   intro H
-  simp only [isTop, isBot, Bool.and_eq_false_iff] at t1 t2 t3 t4
+  simp only [isTop, isBot, Bool.and_eq_false_iff] at t1 t2 t3
   cases xal <;> cases yal <;> simp only at H
   all_goals refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals (intro A; apply Classical.byContradiction; intro B; try simp at B)
@@ -165,7 +162,7 @@ theorem get_top_memm1 (h : Heap) : (h.get .top).mem (-1) = true := by
 /-- Monotonicity of has_no_escape along ⊑ₑ. -/
 theorem noEscape_sqsub (h : Heap) (x y : EscapeInfo) (H : sqsub h x y = .ok true)
     (hy : hasNoEscape h y = true) : hasNoEscape h x = true := by
-  rcases sqsub_true h x y H with t | ⟨_, b⟩ | ⟨_, _, _, _, hr, ht1, ht2, hl1, hl2⟩
+  rcases sqsub_true h x y H with t | ⟨_, b⟩ | ⟨_, _, _, hr, ht1, ht2, hl1, hl2⟩
   · have := isTop_fields t; simp [hasNoEscape, this.2.1] at hy
   · have := isBot_fields b; simp [hasNoEscape, this.2.1, this.2.2.1, this.2.2.2.2, TSet.elems, Heap.get, IntSet.mem]
   · simp only [hasNoEscape, Bool.and_eq_true, Bool.not_eq_true'] at hy ⊢
@@ -186,7 +183,7 @@ theorem noEscape_sqsub (h : Heap) (x y : EscapeInfo) (H : sqsub h x y = .ok true
 
 theorem argEscape_sqsub (h : Heap) (x y : EscapeInfo) (H : sqsub h x y = .ok true)
     (hx : hasArgEscape h x = true) : hasArgEscape h y = true := by
-  rcases sqsub_true h x y H with t | ⟨_, b⟩ | ⟨_, _, _, _, _, _, _, hl1, hl2⟩
+  rcases sqsub_true h x y H with t | ⟨_, b⟩ | ⟨_, _, _, _, _, _, hl1, hl2⟩
   · simp [hasArgEscape, (isTop_fields t).2.2.2.2, get_top_mem0]
   · simp [hasArgEscape, (isBot_fields b).2.2.2.2, Heap.get, IntSet.mem] at hx
   · unfold hasArgEscape at *
@@ -196,14 +193,14 @@ theorem argEscape_sqsub (h : Heap) (x y : EscapeInfo) (H : sqsub h x y = .ok tru
 
 theorem returnEscape_sqsub (h : Heap) (x y : EscapeInfo) (H : sqsub h x y = .ok true)
     (hx : hasReturnEscape x = true) : hasReturnEscape y = true := by
-  rcases sqsub_true h x y H with t | ⟨_, b⟩ | ⟨_, _, _, _, hr, _⟩
+  rcases sqsub_true h x y H with t | ⟨_, b⟩ | ⟨_, _, _, hr, _⟩
   · simp [hasReturnEscape, (isTop_fields t).2.1]
   · simp [hasReturnEscape, (isBot_fields b).2.1] at hx
   · exact hr hx
 
 theorem returnEscapeAt_sqsub (h : Heap) (x y : EscapeInfo) (pc : Int) (H : sqsub h x y = .ok true)
     (hx : hasReturnEscapeAt h x pc = true) : hasReturnEscapeAt h y pc = true := by
-  rcases sqsub_true h x y H with t | ⟨_, b⟩ | ⟨_, _, _, _, hr, _, _, hl1, hl2⟩
+  rcases sqsub_true h x y H with t | ⟨_, b⟩ | ⟨_, _, _, hr, _, _, hl1, hl2⟩
   · simp [hasReturnEscapeAt, (isTop_fields t).2.1, (isTop_fields t).2.2.2.2, get_top_memm1]
   · simp [hasReturnEscapeAt, (isBot_fields b).2.1] at hx
   · simp only [hasReturnEscapeAt, Bool.and_eq_true, Bool.or_eq_true] at hx ⊢
@@ -216,7 +213,7 @@ theorem returnEscapeAt_sqsub (h : Heap) (x y : EscapeInfo) (pc : Int) (H : sqsub
 
 theorem thrownEscape_sqsub (h : Heap) (x y : EscapeInfo) (H : sqsub h x y = .ok true)
     (hx : hasThrownEscape x = true) : hasThrownEscape y = true := by
-  rcases sqsub_true h x y H with t | ⟨_, b⟩ | ⟨_, _, _, _, _, ht1, ht2, _⟩
+  rcases sqsub_true h x y H with t | ⟨_, b⟩ | ⟨_, _, _, _, ht1, ht2, _⟩
   · simp [hasThrownEscape, (isTop_fields t).2.2.1, TSet.elems]
   · simp [hasThrownEscape, (isBot_fields b).2.2.1, TSet.elems] at hx
   · unfold hasThrownEscape at *
@@ -233,7 +230,7 @@ theorem thrownEscape_sqsub (h : Heap) (x y : EscapeInfo) (H : sqsub h x y = .ok 
 
 theorem thrownEscapeAt_sqsub (h : Heap) (x y : EscapeInfo) (pc : Int) (H : sqsub h x y = .ok true)
     (hx : hasThrownEscapeAt x pc = true) : hasThrownEscapeAt y pc = true := by
-  rcases sqsub_true h x y H with t | ⟨_, b⟩ | ⟨_, _, _, _, _, ht1, ht2, _⟩
+  rcases sqsub_true h x y H with t | ⟨_, b⟩ | ⟨_, _, _, _, ht1, ht2, _⟩
   · simp [hasThrownEscapeAt, (isTop_fields t).2.2.1, elems_top_mem]
   · simp [hasThrownEscapeAt, (isBot_fields b).2.2.1, TSet.elems, IntSet.mem] at hx
   · simp only [hasThrownEscapeAt, Bool.or_eq_true] at hx ⊢
@@ -463,16 +460,6 @@ theorem ignoreArgescape_spec (h : Heap) (x : EscapeInfo) :
   · simp [ignoreArgescape, hasNoEscape, get_alloc_new, erase_mem]
   · have hb : (pc != 0) = true := by simpa using hpc
     simp [ignoreArgescape, hasReturnEscapeAt, get_alloc_new, erase_mem, hb]
-
-theorem ignoreThrownescapes_spec (h : Heap) (x : EscapeInfo) :
-    hasThrownEscape (ignoreThrownescapes x) = false ∧
-    (∀ pc, hasThrownEscapeAt (ignoreThrownescapes x) pc = false) ∧
-    hasNoEscape h (ignoreThrownescapes x) = (!x.returnEscape && !(h.get x.live).mem 0) ∧
-    hasReturnEscape (ignoreThrownescapes x) = hasReturnEscape x ∧
-    hasArgEscape h (ignoreThrownescapes x) = hasArgEscape h x ∧
-    (∀ pc, hasReturnEscapeAt h (ignoreThrownescapes x) pc = hasReturnEscapeAt h x pc) := by
-  refine ⟨rfl, fun _ => rfl, ?_, rfl, rfl, fun _ => rfl⟩
-  simp [hasNoEscape, ignoreThrownescapes, TSet.elems]
 
 theorem ignoreLiveness_spec (h : Heap) (x : EscapeInfo) :
     hasArgEscape h (ignoreLiveness x) = false ∧
@@ -1080,7 +1067,7 @@ theorem aget_last (xs : List AInfo) (hne : xs ≠ []) :
   simp [pure, Except.pure]
 
 theorem sqsub_of (h : Heap) (x y : EscapeInfo) (t1 : isTop y = false) (t2 : isTop x = false)
-    (t3 : isBot x = false) (t4 : isBot y = false)
+    (t3 : isBot x = false)
     (ha : x.analyzed = true → y.analyzed = true) (hr : x.returnEscape = true → y.returnEscape = true)
     (ht : x.thrown = .top → y.thrown = .top)
     (ht2 : x.thrown ≠ .top → y.thrown ≠ .top → IntSet.subset x.thrown.elems y.thrown.elems = true)
@@ -1089,7 +1076,7 @@ theorem sqsub_of (h : Heap) (x y : EscapeInfo) (t1 : isTop y = false) (t2 : isTo
     (hl2 : x.live ≠ .top → y.live ≠ .top → IntSet.subset (h.get x.live) (h.get y.live) = true) :
     sqsub h x y = .ok true := by
   unfold sqsub
-  simp only [t1, t2, t3, t4, Bool.false_eq_true, ite_false]
+  simp only [t1, t2, t3, Bool.false_eq_true, ite_false]
   have L : (if (x.live == LRef.top) = true then (if (y.live != LRef.top) = true then pure false else pure true)
       else if (y.live != LRef.top) = true then
         (if (!(h.get x.live).subset (h.get y.live)) = true then pure false else pure true)
@@ -1232,7 +1219,7 @@ theorem alias_le_right (xa ya r : AliasInfo) (H : AliasExact xa ya r) (hne : ya 
 
 theorem le_join (h h' : Heap) (z j : EscapeInfo) (hz : RefOk h z.live)
     (hh : ∀ r, RefOk h r → RefOk h' r ∧ h'.get r = h.get r)
-    (tz : isTop z = false) (bz : isBot z = false) (bj : isBot j = false)
+    (tz : isTop z = false) (bz : isBot z = false)
     (ha : z.analyzed = true → j.analyzed = true) (hr : z.returnEscape = true → j.returnEscape = true)
     (ht : z.thrown = .top → j.thrown = .top)
     (ht2 : j.thrown ≠ .top → ∀ k, z.thrown.elems.mem k = true → j.thrown.elems.mem k = true)
@@ -1241,7 +1228,7 @@ theorem le_join (h h' : Heap) (z j : EscapeInfo) (hz : RefOk h z.live)
     (hl2 : j.live ≠ .top → ∀ k, (h.get z.live).mem k = true → (h'.get j.live).mem k = true) :
     sqsub h' z j = .ok true := by
   cases tj : isTop j
-  · apply sqsub_of h' z j tj tz bz bj ha hr ht (fun _ c => ?_) hal hl (fun _ c => ?_)
+  · apply sqsub_of h' z j tj tz bz ha hr ht (fun _ c => ?_) hal hl (fun _ c => ?_)
     · rw [intset_subset]; exact ht2 c
     · rw [intset_subset, (hh _ hz).2]; exact hl2 c
   · exact sqsub_top_right _ _ _ tj
@@ -1348,53 +1335,51 @@ theorem returnEscapeAt_push (h : Heap) (x : EscapeInfo) (n : Nat) (hl : x.live =
 theorem hasNoEscape_values (h : Heap) (p : Int) :
     hasNoEscape h noEscape = true ∧ hasNoEscape h notAnalyzed = true ∧ hasNoEscape h argEscape = false ∧
     hasNoEscape (returnEscapeAt h p).2 (returnEscapeAt h p).1 = false ∧
-    hasNoEscape h allReturnEscape = false ∧ hasNoEscape h (thrownEscapeAt p) = false ∧
+    hasNoEscape h (thrownEscapeAt p) = false ∧
     hasNoEscape h allEscape = false := by
-  refine ⟨rfl, rfl, rfl, ?_, rfl, ?_, rfl⟩
+  refine ⟨rfl, rfl, rfl, ?_, ?_, rfl⟩
   · simp [hasNoEscape, (returnEscapeAt_fields h p).1]
   · simp [hasNoEscape, thrownEscapeAt, TSet.elems]
 
 theorem hasArgEscape_values (h : Heap) (p : Int) :
     hasArgEscape h noEscape = false ∧ hasArgEscape h notAnalyzed = false ∧ hasArgEscape h argEscape = true ∧
     hasArgEscape (returnEscapeAt h p).2 (returnEscapeAt h p).1 = decide (p = 0) ∧
-    hasArgEscape h allReturnEscape = true ∧ hasArgEscape h (thrownEscapeAt p) = false ∧
+    hasArgEscape h (thrownEscapeAt p) = false ∧
     hasArgEscape h allEscape = true := by
-  refine ⟨rfl, rfl, rfl, ?_, rfl, rfl, rfl⟩
+  refine ⟨rfl, rfl, rfl, ?_, rfl, rfl⟩
   rw [hasArgEscape, (returnEscapeAt_fields h p).2.2.2, mem_single]
   simp [eq_comm]
 
 theorem hasReturnEscape_values (h : Heap) (p : Int) :
     hasReturnEscape noEscape = false ∧ hasReturnEscape notAnalyzed = false ∧ hasReturnEscape argEscape = false ∧
-    hasReturnEscape (returnEscapeAt h p).1 = true ∧ hasReturnEscape allReturnEscape = true ∧
+    hasReturnEscape (returnEscapeAt h p).1 = true ∧
     hasReturnEscape (thrownEscapeAt p) = false ∧ hasReturnEscape allEscape = true :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem hasReturnEscapeAt_values (h : Heap) (p pc : Int) :
     hasReturnEscapeAt h noEscape pc = false ∧ hasReturnEscapeAt h notAnalyzed pc = false ∧
     hasReturnEscapeAt h argEscape pc = false ∧
     hasReturnEscapeAt (returnEscapeAt h p).2 (returnEscapeAt h p).1 pc = (decide (p = -1) || decide (p = pc)) ∧
-    hasReturnEscapeAt h allReturnEscape pc = true ∧ hasReturnEscapeAt h (thrownEscapeAt p) pc = false ∧
+    hasReturnEscapeAt h (thrownEscapeAt p) pc = false ∧
     hasReturnEscapeAt h allEscape pc = true := by
-  refine ⟨rfl, rfl, rfl, ?_, ?_, rfl, ?_⟩
+  refine ⟨rfl, rfl, rfl, ?_, rfl, ?_⟩
   · rw [hasReturnEscapeAt, (returnEscapeAt_fields h p).2.2.2, mem_single, mem_single,
       (returnEscapeAt_fields h p).1]
     simp [eq_comm]
-  · simp [hasReturnEscapeAt, allReturnEscape, get_top_memm1]
   · simp [hasReturnEscapeAt, allEscape, get_top_memm1]
 
 theorem hasThrownEscape_values (h : Heap) (p : Int) :
     hasThrownEscape noEscape = false ∧ hasThrownEscape notAnalyzed = false ∧ hasThrownEscape argEscape = false ∧
-    hasThrownEscape (returnEscapeAt h p).1 = false ∧ hasThrownEscape allReturnEscape = false ∧
+    hasThrownEscape (returnEscapeAt h p).1 = false ∧
     hasThrownEscape (thrownEscapeAt p) = true ∧ hasThrownEscape allEscape = true :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem hasThrownEscapeAt_values (h : Heap) (p pc : Int) :
     hasThrownEscapeAt noEscape pc = false ∧ hasThrownEscapeAt notAnalyzed pc = false ∧
     hasThrownEscapeAt argEscape pc = false ∧ hasThrownEscapeAt (returnEscapeAt h p).1 pc = false ∧
-    hasThrownEscapeAt allReturnEscape pc = false ∧
     hasThrownEscapeAt (thrownEscapeAt p) pc = (decide (p = -1) || decide (p = pc)) ∧
     hasThrownEscapeAt allEscape pc = true := by
-  refine ⟨rfl, rfl, rfl, rfl, rfl, ?_, ?_⟩
+  refine ⟨rfl, rfl, rfl, rfl, ?_, ?_⟩
   · simp [hasThrownEscapeAt, thrownEscapeAt, TSet.elems, mem_single, eq_comm]
   · simp [hasThrownEscapeAt, allEscape, elems_top_mem]
 
@@ -1537,6 +1522,36 @@ theorem eqE_iff (h : Heap) (x y : EscapeInfo) :
   · rintro ⟨ha, hr, ht, ht2, hal, hl, hl2⟩
     exact eqE_of h x y ha hr ht ht2 hal hl hl2
 
+/-! ## `⊑ₑ` respects `==` -/
+
+def SqsubRespectsEq : Prop :=
+  ∀ (h : Heap) (x y : EscapeInfo), eqE h x y = true → sqsub h x y = .ok true
+
+theorem sqsubRespectsEq_proven : SqsubRespectsEq := by
+  intro h x y H
+  obtain ⟨ha, hr, ht, ht2, hal, hl, hl2⟩ := (eqE_iff h x y).1 H
+  cases ty : isTop y
+  · cases bx : isBot x
+    · have tx : isTop x = false := by
+        cases c : isTop x
+        · rfl
+        · obtain ⟨a, r, t, al, l⟩ := isTop_fields c
+          rw [al] at hal
+          have ya : y.alias = .bool true := by
+            revert hal; cases y.alias <;> simp [AliasEquiv]
+          simp [isTop, ← ha, ← hr, ht.1 t, hl.1 l, a, r, ya] at ty
+      refine sqsub_of h x y ty tx bx (fun a => ha ▸ a) (fun a => hr ▸ a) ht.1 (fun c _ => ?_) ?_ hl.1
+        (fun c _ => ?_)
+      · rw [intset_subset]; exact fun k => (ht2 c k).1
+      · revert hal
+        cases x.alias <;> cases y.alias <;> simp only [AliasEquiv, AliasLe, false_implies]
+        · rintro rfl b; rw [b]
+        · exact fun e => ⟨Nat.le_of_eq e.1, fun i k => (e.2 i k).1⟩
+        · exact fun e k => (e k).1
+      · rw [intset_subset]; exact fun k => (hl2 c k).1
+    · exact sqsub_bot_left _ _ _ bx
+  · exact sqsub_top_right _ _ _ ty
+
 /-! ## Refutations -/
 
 def infoA (a : AliasInfo) : EscapeInfo := { noEscape with alias := a }
@@ -1572,17 +1587,6 @@ theorem joinUpperBound_refuted : ¬ JoinUpperBound := by
       (join {} (infoA (.indexable [])) (infoA (.unindexable []))).1 = .error "julia:BoundsError" := by rfl
   rw [e] at this; cases this
 
-def SqsubRespectsEq : Prop :=
-  ∀ (h : Heap) (x y : EscapeInfo), eqE h x y = true → sqsub h x y = .ok true
-
-theorem sqsubRespectsEq_refuted : ¬ SqsubRespectsEq := by
-  intro H
-  have := H (ignoreArgescape {} notAnalyzed).2 (ignoreArgescape {} notAnalyzed).1 notAnalyzed (by rfl)
-  have e : sqsub (ignoreArgescape {} notAnalyzed).2 (ignoreArgescape {} notAnalyzed).1 notAnalyzed
-      = .ok false := by rfl
-  rw [e] at this; cases this
-
-
 /-! ## Registry statements -/
 
 /-- `has_no_escape` is antitone along `⊑ₑ`; on a join it is exactly "neither argument escapes";
@@ -1600,7 +1604,7 @@ def HasNoEscapeMonotone : Prop :=
   (∀ (h : Heap) (p : Int),
     hasNoEscape h noEscape = true ∧ hasNoEscape h notAnalyzed = true ∧ hasNoEscape h argEscape = false ∧
     hasNoEscape (returnEscapeAt h p).2 (returnEscapeAt h p).1 = false ∧
-    hasNoEscape h allReturnEscape = false ∧ hasNoEscape h (thrownEscapeAt p) = false ∧
+    hasNoEscape h (thrownEscapeAt p) = false ∧
     hasNoEscape h allEscape = false)
 
 theorem hasNoEscapeMonotone_proven : HasNoEscapeMonotone :=
@@ -1621,7 +1625,7 @@ def HasArgEscapeMonotone : Prop :=
   (∀ (h : Heap) (p : Int),
     hasArgEscape h noEscape = false ∧ hasArgEscape h notAnalyzed = false ∧ hasArgEscape h argEscape = true ∧
     hasArgEscape (returnEscapeAt h p).2 (returnEscapeAt h p).1 = decide (p = 0) ∧
-    hasArgEscape h allReturnEscape = true ∧ hasArgEscape h (thrownEscapeAt p) = false ∧
+    hasArgEscape h (thrownEscapeAt p) = false ∧
     hasArgEscape h allEscape = true)
 
 theorem hasArgEscapeMonotone_proven : HasArgEscapeMonotone :=
@@ -1639,7 +1643,7 @@ def HasReturnEscapeMonotone : Prop :=
       hasReturnEscape (join h x y).1 = (hasReturnEscape x || hasReturnEscape y)) ∧
   (∀ (h : Heap) (p : Int),
     hasReturnEscape noEscape = false ∧ hasReturnEscape notAnalyzed = false ∧ hasReturnEscape argEscape = false ∧
-    hasReturnEscape (returnEscapeAt h p).1 = true ∧ hasReturnEscape allReturnEscape = true ∧
+    hasReturnEscape (returnEscapeAt h p).1 = true ∧
     hasReturnEscape (thrownEscapeAt p) = false ∧ hasReturnEscape allEscape = true)
 
 theorem hasReturnEscapeMonotone_proven : HasReturnEscapeMonotone :=
@@ -1661,7 +1665,7 @@ def HasReturnEscapeAtMonotone : Prop :=
     hasReturnEscapeAt h noEscape pc = false ∧ hasReturnEscapeAt h notAnalyzed pc = false ∧
     hasReturnEscapeAt h argEscape pc = false ∧
     hasReturnEscapeAt (returnEscapeAt h p).2 (returnEscapeAt h p).1 pc = (decide (p = -1) || decide (p = pc)) ∧
-    hasReturnEscapeAt h allReturnEscape pc = true ∧ hasReturnEscapeAt h (thrownEscapeAt p) pc = false ∧
+    hasReturnEscapeAt h (thrownEscapeAt p) pc = false ∧
     hasReturnEscapeAt h allEscape pc = true)
 
 theorem hasReturnEscapeAtMonotone_proven : HasReturnEscapeAtMonotone :=
@@ -1679,7 +1683,7 @@ def HasThrownEscapeMonotone : Prop :=
       hasThrownEscape (join h x y).1 = (hasThrownEscape x || hasThrownEscape y)) ∧
   (∀ (h : Heap) (p : Int),
     hasThrownEscape noEscape = false ∧ hasThrownEscape notAnalyzed = false ∧ hasThrownEscape argEscape = false ∧
-    hasThrownEscape (returnEscapeAt h p).1 = false ∧ hasThrownEscape allReturnEscape = false ∧
+    hasThrownEscape (returnEscapeAt h p).1 = false ∧
     hasThrownEscape (thrownEscapeAt p) = true ∧ hasThrownEscape allEscape = true)
 
 theorem hasThrownEscapeMonotone_proven : HasThrownEscapeMonotone :=
@@ -1700,7 +1704,6 @@ def HasThrownEscapeAtMonotone : Prop :=
   (∀ (h : Heap) (p pc : Int),
     hasThrownEscapeAt noEscape pc = false ∧ hasThrownEscapeAt notAnalyzed pc = false ∧
     hasThrownEscapeAt argEscape pc = false ∧ hasThrownEscapeAt (returnEscapeAt h p).1 pc = false ∧
-    hasThrownEscapeAt allReturnEscape pc = false ∧
     hasThrownEscapeAt (thrownEscapeAt p) pc = (decide (p = -1) || decide (p = pc)) ∧
     hasThrownEscapeAt allEscape pc = true)
 
@@ -1742,17 +1745,6 @@ theorem ignoreArgescapeSpec_proven : IgnoreArgescapeSpec := fun h x =>
   ⟨(ignoreArgescape_spec h x).1, (ignoreArgescape_spec h x).2.1, (ignoreArgescape_spec h x).2.2.1,
     (ignoreArgescape_spec h x).2.2.2.1, (ignoreArgescape_spec h x).2.2.2.2.1,
     (ignoreArgescape_spec h x).2.2.2.2.2, ignoreArgescape_exact h x⟩
-
-def IgnoreThrownescapesSpec : Prop :=
-  ∀ (h : Heap) (x : EscapeInfo),
-    hasThrownEscape (ignoreThrownescapes x) = false ∧
-    (∀ pc, hasThrownEscapeAt (ignoreThrownescapes x) pc = false) ∧
-    hasNoEscape h (ignoreThrownescapes x) = (!x.returnEscape && !(h.get x.live).mem 0) ∧
-    hasReturnEscape (ignoreThrownescapes x) = hasReturnEscape x ∧
-    hasArgEscape h (ignoreThrownescapes x) = hasArgEscape h x ∧
-    (∀ pc, hasReturnEscapeAt h (ignoreThrownescapes x) pc = hasReturnEscapeAt h x pc)
-
-theorem ignoreThrownescapesSpec_proven : IgnoreThrownescapesSpec := ignoreThrownescapes_spec
 
 def IgnoreLivenessSpec : Prop :=
   ∀ (h : Heap) (x : EscapeInfo),
@@ -1887,7 +1879,7 @@ def JoinIdempotent : Prop :=
   ∀ (h : Heap) (x : EscapeInfo), RefsOk h x → eqE (join h x x).2 (join h x x).1 x = true
 
 /-- Joining the same information again changes nothing (`==`), which the convergence test of
-`_propagate_escape_change!` needs to stop. -/
+`propagate_escape_change!` needs to stop. -/
 def JoinAbsorbs : Prop :=
   ∀ (h : Heap) (x y : EscapeInfo), RefsOk h x → RefsOk h y →
     eqE (join (join h x y).2 (join h x y).1 y).2 (join (join h x y).2 (join h x y).1 y).1
@@ -1968,19 +1960,8 @@ theorem joinUpperBoundNonempty_proven : JoinUpperBoundNonempty := by
   · rw [e]; exact ⟨sqsub_refl _ _, sqsub_bot_left _ _ _ by_⟩
   · have tx : isTop x = false := by simp at t; simp [t.1]
     have ty : isTop y = false := by simp at t; simp [t.2]
-    have bj : isBot (join h x y).1 = false := by
-      rw [e]
-      cases c : isBot (⟨x.analyzed || y.analyzed, x.returnEscape || y.returnEscape, jthrown x y,
-        mergeAliasInfo x.alias y.alias, (jlive h x y).1⟩ : EscapeInfo)
-      · rfl
-      · obtain ⟨a, r, th, al, l⟩ := isBot_fields c
-        simp only [Bool.or_eq_false_iff] at a r
-        have := (jthrown_bot x y th).1
-        have := (jlive_bot h x y l).1
-        have := (merge_false _ _ al).1
-        simp_all [isBot]
-    refine ⟨le_join h _ x _ hx hh tx bx bj ?_ ?_ ?_ ?_ (alias_le_left _ _ _ hal hnx) ?_ ?_,
-      le_join h _ y _ hy hh ty by_ bj ?_ ?_ ?_ ?_ (alias_le_right _ _ _ hal hny) ?_ ?_⟩
+    refine ⟨le_join h _ x _ hx hh tx bx ?_ ?_ ?_ ?_ (alias_le_left _ _ _ hal hnx) ?_ ?_,
+      le_join h _ y _ hy hh ty by_ ?_ ?_ ?_ ?_ (alias_le_right _ _ _ hal hny) ?_ ?_⟩
     · intro c; simp [ha, c]
     · intro c; simp [hr, c]
     · intro c; exact ht.2 (Or.inl c)
@@ -2002,34 +1983,34 @@ private def ea : String := "Compiler/src/ssair/EscapeAnalysis.jl"
 def entries : List Entry := [
   { id := "compiler-escape-has-no-escape-monotone", juliaFile := ea,
     juliaFns := ["has_no_escape(x::EscapeInfo)", "x::EscapeInfo ⊑ₑ y::EscapeInfo", "x::EscapeInfo ⊔ₑ y::EscapeInfo"],
-    statement := "For every heap and EscapeInfos x, y: if x ⊑ₑ y returns true and has_no_escape(y), then has_no_escape(x); has_no_escape(x ⊔ₑ y) == has_no_escape(x) && has_no_escape(y); has_no_escape(x) == !has_return_escape(x) && !has_thrown_escape(x) && !has_arg_escape(x); and it is true on NoEscape() and ⊥ and false on ArgEscape(), ReturnEscape(pc), AllReturnEscape(), ThrownEscape(pc) and ⊤.",
-    source := "invariant: every propagated change is a ⊔ₑ (Compiler/src/ssair/EscapeAnalysis.jl:734-743); finalizer inlining (passes.jl:1851) and the :effect_free refinement (optimize.jl:827-848) act on has_no_escape",
+    statement := "For every heap and EscapeInfos x, y: if x ⊑ₑ y returns true and has_no_escape(y), then has_no_escape(x); has_no_escape(x ⊔ₑ y) == has_no_escape(x) && has_no_escape(y); has_no_escape(x) == !has_return_escape(x) && !has_thrown_escape(x) && !has_arg_escape(x); and it is true on NoEscape() and ⊥ and false on ArgEscape(), ReturnEscape(pc), ThrownEscape(pc) and ⊤.",
+    source := "invariant: every propagated change is a ⊔ₑ (Compiler/src/ssair/EscapeAnalysis.jl:722-735); finalizer inlining (passes.jl:1876-1878) and the :effect_free refinement (optimize.jl:853-874) act on has_no_escape",
     status := .proven, prop := ``HasNoEscapeMonotone, thm := some ``hasNoEscapeMonotone_proven,
     notes := "No precondition on the heap. An unsound no-escape answer here would be a miscompile; none exists at the lattice level." },
   { id := "compiler-escape-has-arg-escape-monotone", juliaFile := ea,
     juliaFns := ["has_arg_escape(x::EscapeInfo)", "x::EscapeInfo ⊑ₑ y::EscapeInfo", "x::EscapeInfo ⊔ₑ y::EscapeInfo"],
-    statement := "has_arg_escape is monotone along ⊑ₑ (when it returns true); has_arg_escape(x ⊔ₑ y) == has_arg_escape(x) || has_arg_escape(y); after push!(x.Liveness, p) on a non-constant set it is has_arg_escape(x) || p == 0; and it is true on ArgEscape(), AllReturnEscape() and ⊤, false on NoEscape(), ⊥ and ThrownEscape(pc), and p == 0 on ReturnEscape(p).",
+    statement := "has_arg_escape is monotone along ⊑ₑ (when it returns true); has_arg_escape(x ⊔ₑ y) == has_arg_escape(x) || has_arg_escape(y); after push!(x.Liveness, p) on a non-constant set it is has_arg_escape(x) || p == 0; and it is true on ArgEscape() and ⊤, false on NoEscape(), ⊥ and ThrownEscape(pc), and p == 0 on ReturnEscape(p).",
     source := "invariant (lattice order, Compiler/src/ssair/EscapeAnalysis.jl:239-243)",
     status := .proven, prop := ``HasArgEscapeMonotone, thm := some ``hasArgEscapeMonotone_proven },
   { id := "compiler-escape-has-return-escape-monotone", juliaFile := ea,
     juliaFns := ["has_return_escape(x::EscapeInfo)", "x::EscapeInfo ⊑ₑ y::EscapeInfo", "x::EscapeInfo ⊔ₑ y::EscapeInfo"],
-    statement := "has_return_escape is monotone along ⊑ₑ (when it returns true); has_return_escape(x ⊔ₑ y) == has_return_escape(x) || has_return_escape(y); and it is true on ReturnEscape(pc), AllReturnEscape() and ⊤ and false on NoEscape(), ⊥, ArgEscape() and ThrownEscape(pc).",
+    statement := "has_return_escape is monotone along ⊑ₑ (when it returns true); has_return_escape(x ⊔ₑ y) == has_return_escape(x) || has_return_escape(y); and it is true on ReturnEscape(pc) and ⊤ and false on NoEscape(), ⊥, ArgEscape() and ThrownEscape(pc).",
     source := "invariant (lattice order, Compiler/src/ssair/EscapeAnalysis.jl:239-243)",
     status := .proven, prop := ``HasReturnEscapeMonotone, thm := some ``hasReturnEscapeMonotone_proven },
   { id := "compiler-escape-has-return-escape-at-monotone", juliaFile := ea,
     juliaFns := ["has_return_escape(x::EscapeInfo, pc::Int)", "x::EscapeInfo ⊑ₑ y::EscapeInfo", "x::EscapeInfo ⊔ₑ y::EscapeInfo"],
-    statement := "For every pc, has_return_escape(_, pc) is monotone along ⊑ₑ (when it returns true) and holds for x ⊔ₑ y whenever it holds for x or for y; it implies has_return_escape(x); after push!(x.Liveness, pc) on a non-constant set, has_return_escape(x, pc) == has_return_escape(x); on ReturnEscape(p) it is p == -1 || p == pc; it is true on AllReturnEscape() and ⊤ and false on NoEscape(), ⊥, ArgEscape() and ThrownEscape(p).",
+    statement := "For every pc, has_return_escape(_, pc) is monotone along ⊑ₑ (when it returns true) and holds for x ⊔ₑ y whenever it holds for x or for y; it implies has_return_escape(x); after push!(x.Liveness, pc) on a non-constant set, has_return_escape(x, pc) == has_return_escape(x); on ReturnEscape(p) it is p == -1 || p == pc; it is true on ⊤ and false on NoEscape(), ⊥, ArgEscape() and ThrownEscape(p).",
     source := "invariant (lattice order, Compiler/src/ssair/EscapeAnalysis.jl:239-243)",
     status := .proven, prop := ``HasReturnEscapeAtMonotone, thm := some ``hasReturnEscapeAtMonotone_proven },
   { id := "compiler-escape-has-thrown-escape-monotone", juliaFile := ea,
     juliaFns := ["has_thrown_escape(x::EscapeInfo)", "x::EscapeInfo ⊑ₑ y::EscapeInfo", "x::EscapeInfo ⊔ₑ y::EscapeInfo"],
-    statement := "has_thrown_escape is monotone along ⊑ₑ (when it returns true); has_thrown_escape(x ⊔ₑ y) == has_thrown_escape(x) || has_thrown_escape(y); and it is true on ThrownEscape(pc) and ⊤ and false on NoEscape(), ⊥, ArgEscape(), ReturnEscape(pc) and AllReturnEscape().",
+    statement := "has_thrown_escape is monotone along ⊑ₑ (when it returns true); has_thrown_escape(x ⊔ₑ y) == has_thrown_escape(x) || has_thrown_escape(y); and it is true on ThrownEscape(pc) and ⊤ and false on NoEscape(), ⊥, ArgEscape() and ReturnEscape(pc).",
     source := "invariant (lattice order, Compiler/src/ssair/EscapeAnalysis.jl:239-243)",
     status := .proven, prop := ``HasThrownEscapeMonotone, thm := some ``hasThrownEscapeMonotone_proven },
   { id := "compiler-escape-has-thrown-escape-at-monotone", juliaFile := ea,
     juliaFns := ["has_thrown_escape(x::EscapeInfo, pc::Int)", "x::EscapeInfo ⊑ₑ y::EscapeInfo", "x::EscapeInfo ⊔ₑ y::EscapeInfo"],
-    statement := "For every pc, has_thrown_escape(_, pc) is monotone along ⊑ₑ (when it returns true); has_thrown_escape(x ⊔ₑ y, pc) == has_thrown_escape(x, pc) || has_thrown_escape(y, pc); it implies has_thrown_escape(x); on ThrownEscape(p) it is p == -1 || p == pc; it is true on ⊤ and false on NoEscape(), ⊥, ArgEscape(), ReturnEscape(p) and AllReturnEscape().",
-    source := "invariant (lattice order, Compiler/src/ssair/EscapeAnalysis.jl:239-243); escape_exception! reads ThrownEscape (line 942)",
+    statement := "For every pc, has_thrown_escape(_, pc) is monotone along ⊑ₑ (when it returns true); has_thrown_escape(x ⊔ₑ y, pc) == has_thrown_escape(x, pc) || has_thrown_escape(y, pc); it implies has_thrown_escape(x); on ThrownEscape(p) it is p == -1 || p == pc; it is true on ⊤ and false on NoEscape(), ⊥, ArgEscape() and ReturnEscape(p).",
+    source := "invariant (lattice order, Compiler/src/ssair/EscapeAnalysis.jl:239-243); escape_exception! reads ThrownEscape (line 934)",
     status := .proven, prop := ``HasThrownEscapeAtMonotone, thm := some ``hasThrownEscapeAtMonotone_proven },
   { id := "compiler-escape-has-all-escape-monotone", juliaFile := ea,
     juliaFns := ["has_all_escape(x::EscapeInfo)", "AllEscape()", "x::EscapeInfo ⊑ₑ y::EscapeInfo", "x::EscapeInfo ⊔ₑ y::EscapeInfo"],
@@ -2042,12 +2023,6 @@ def entries : List Entry := [
     statement := "ignore_argescape(x) has no argument escape, has_no_escape of it is !x.ReturnEscape && isempty(x.ThrownEscape), and it keeps has_return_escape, has_thrown_escape, has_thrown_escape(_, pc) and has_return_escape(_, pc) for pc ≠ 0; it keeps Analyzed, ReturnEscape, ThrownEscape and AliasInfo; its Liveness holds exactly the elements of x.Liveness other than 0, in a newly allocated set, and no existing set (x.Liveness included) is changed.",
     source := "name and Compiler/src/optimize.jl:853-854 (has_no_escape(ignore_argescape(x)) decides :effect_free_if_argmem_only)",
     status := .proven, prop := ``IgnoreArgescapeSpec, thm := some ``ignoreArgescapeSpec_proven },
-  { id := "compiler-escape-ignore-thrownescapes", juliaFile := ea,
-    juliaFns := ["ignore_thrownescapes(x::EscapeInfo)"],
-    statement := "ignore_thrownescapes(x) has no thrown escape at any pc, its has_no_escape is !x.ReturnEscape && 0 ∉ x.Liveness, and the return and argument queries are unchanged.",
-    source := "name (Compiler/src/ssair/EscapeAnalysis.jl:160)",
-    status := .proven, prop := ``IgnoreThrownescapesSpec, thm := some ``ignoreThrownescapesSpec_proven,
-    notes := "Removed on current master (unused there)." },
   { id := "compiler-escape-ignore-liveness", juliaFile := ea,
     juliaFns := ["ignore_liveness(x::EscapeInfo)"],
     statement := "ignore_liveness(x) has no argument escape and no return escape at any pc; has_no_escape is !x.ReturnEscape && isempty(x.ThrownEscape); the other queries are unchanged; its Liveness is empty in every heap (so no later push! into a shared set reaches it), and Analyzed, ReturnEscape, ThrownEscape and AliasInfo are kept.",
@@ -2056,13 +2031,13 @@ def entries : List Entry := [
   { id := "compiler-escape-ignore-aliasinfo", juliaFile := ea,
     juliaFns := ["ignore_aliasinfo(x::EscapeInfo)"],
     statement := "ignore_aliasinfo(x) is never has_all_escape, and every other escape query gives the same answer as on x; its AliasInfo is the identity of merge_alias_info on both sides (so joining it never changes another value's alias information); and it keeps Analyzed, ReturnEscape, ThrownEscape and the same Liveness object.",
-    source := "name (Compiler/src/ssair/EscapeAnalysis.jl:159); used to pass an object's escapes to its fields (lines 1197, 1222, 1381)",
+    source := "name (Compiler/src/ssair/EscapeAnalysis.jl:159); used to pass an object's escapes to its fields (lines 1191, 1207, 1366, 1375)",
     status := .proven, prop := ``IgnoreAliasinfoSpec, thm := some ``ignoreAliasinfoSpec_proven },
   { id := "compiler-escape-interprocedural", juliaFile := ea,
     juliaFns := ["ArgEscapeInfo(x::EscapeInfo)", "has_no_escape(x::ArgEscapeInfo)", "has_all_escape(x::ArgEscapeInfo)",
       "has_return_escape(x::ArgEscapeInfo)", "has_thrown_escape(x::ArgEscapeInfo)", "from_interprocedural(argescape::ArgEscapeInfo, pc::Int)"],
     statement := "ArgEscapeInfo(x) has the all-escape bit exactly when x === ⊤, and otherwise the return and thrown bits of x; from_interprocedural(ArgEscapeInfo(x), pc) is ⊤ when x is, has a thrown escape at pc when x has any thrown escape, and otherwise is analyzed, not returned, unanalyzable (AliasInfo true), live exactly at pc in a newly allocated set (no existing set changes), and its ThrownEscape holds exactly pc when x has a thrown escape and nothing otherwise.",
-    source := "docstring of from_interprocedural (Compiler/src/ssair/EscapeAnalysis.jl:1017-1022) and escape_invoke! (lines 1008-1023)",
+    source := "docstring of from_interprocedural (Compiler/src/ssair/EscapeAnalysis.jl:1017-1022) and escape_invoke! (lines 958-1015)",
     status := .proven, prop := ``InterproceduralSpec, thm := some ``interproceduralSpec_proven },
   { id := "compiler-escape-sqsub-strict", juliaFile := ea,
     juliaFns := ["x::EscapeInfo ⊏ₑ y::EscapeInfo"],
@@ -2095,7 +2070,7 @@ def entries : List Entry := [
   { id := "compiler-escape-eq-sets", juliaFile := ea,
     juliaFns := ["x::EscapeInfo == y::EscapeInfo"],
     statement := "x == y returns true exactly when x and y have the same Analyzed and ReturnEscape, ThrownEscape is TOP in both or in neither (and then holds the same elements), AliasInfo is the same Bool or the same kind holding the same sets (field by field for IndexableFields, with the same number of fields), and Liveness is TOP in both or in neither (and then holds the same elements).",
-    source := "invariant (== is the lattice equality, Compiler/src/ssair/EscapeAnalysis.jl:184-185); _propagate_escape_change! tests `old ≠ new` (line 738)",
+    source := "invariant (== is the lattice equality, Compiler/src/ssair/EscapeAnalysis.jl:184-185); propagate_escape_change! tests `old ≠ new` (line 731)",
     status := .proven, prop := ``EqSpec, thm := some ``eqSpec_proven,
     notes := "The model leaves out the `x === y` fast path, which never changes the result." },
   { id := "compiler-escape-sqsub-transitive", juliaFile := ea,
@@ -2104,11 +2079,11 @@ def entries : List Entry := [
     source := "invariant (⊑ₑ is the partial order of the lattice, Compiler/src/ssair/EscapeAnalysis.jl:239-243)",
     status := .refuted, prop := ``SqsubTransitive, thm := some ``sqsubTransitive_refuted,
     issue := "none found (queries: EscapeAnalysis ⊑ₑ, EscapeAnalysis IndexableFields Unindexable, escape analysis lattice transitive, EscapeInfo BoundsError, EscapeAnalysis length(xinfos); issues and PRs)",
-    notes := "x = IndexableFields([{LocalUse(2)}]), y = IndexableFields([{LocalUse(2)}, {}]), z = Unindexable({}), on NoEscape. The IndexableFields/Unindexable case loops `for i = length(xinfos)` (line 278) and checks only the last field. P3: ⊑ₑ is only reached through has_all_escape, which stops at the fast path." },
+    notes := "x = IndexableFields([{LocalUse(2)}]), y = IndexableFields([{LocalUse(2)}, {}]), z = Unindexable({}), on NoEscape. The IndexableFields/Unindexable case loops `for i = length(xinfos)` (line 274) and checks only the last field. P3: ⊑ₑ is only reached through has_all_escape, which stops at the fast path." },
   { id := "compiler-escape-sqsub-join-agree", juliaFile := ea,
     juliaFns := ["x::EscapeInfo ⊑ₑ y::EscapeInfo", "x::EscapeInfo ⊔ₑ y::EscapeInfo"],
     statement := "⊑ₑ agrees with ⊔ₑ: x ⊑ₑ y implies x ⊔ₑ y == y.",
-    source := "invariant (lattice order and join, Compiler/src/ssair/EscapeAnalysis.jl:239-243, 318-322)",
+    source := "invariant (lattice order and join, Compiler/src/ssair/EscapeAnalysis.jl:239-243, 314-318)",
     status := .refuted, prop := ``SqsubJoinAgree, thm := some ``sqsubJoinAgree_refuted,
     issue := "none found (same queries as compiler-escape-sqsub-transitive)",
     notes := "x = IndexableFields([{LocalUse(2)}, {}]), y = Unindexable({}): x ⊑ₑ y, but x ⊔ₑ y = Unindexable({LocalUse(2)}). Same cause as compiler-escape-sqsub-transitive." },
@@ -2118,14 +2093,13 @@ def entries : List Entry := [
     source := "docstring Compiler/src/ssair/EscapeAnalysis.jl:314-318 (computes the join)",
     status := .refuted, prop := ``JoinUpperBound, thm := some ``joinUpperBound_refuted,
     issue := "none found (same queries as compiler-escape-sqsub-transitive)",
-    notes := "x = IndexableFields([]) (an object with no fields), y = Unindexable({}): x ⊑ₑ x ⊔ₑ y throws BoundsError (xinfos[0], line 279). The ordinary case is compiler-escape-join-upper-bound-nonempty." },
+    notes := "x = IndexableFields([]) (an object with no fields), y = Unindexable({}): x ⊑ₑ x ⊔ₑ y throws BoundsError (xinfos[0], line 275). The ordinary case is compiler-escape-join-upper-bound-nonempty." },
   { id := "compiler-escape-sqsub-respects-eq", juliaFile := ea,
     juliaFns := ["x::EscapeInfo ⊑ₑ y::EscapeInfo", "x::EscapeInfo == y::EscapeInfo", "ignore_argescape(x::EscapeInfo)", "NotAnalyzed()"],
     statement := "⊑ₑ respects ==: x == y implies x ⊑ₑ y.",
     source := "invariant (== is the lattice equality, Compiler/src/ssair/EscapeAnalysis.jl:184-185)",
-    status := .refuted, prop := ``SqsubRespectsEq, thm := some ``sqsubRespectsEq_refuted,
-    issue := "none found (queries: EscapeAnalysis ⊑ₑ, EscapeAnalysis ignore_argescape, EscapeInfo BoundsError; issues and PRs)",
-    notes := "x = ignore_argescape(⊥) has a fresh empty Liveness, so x == ⊥ but x !== ⊥, and the fast path `y === ⊥ && return false` (line 254) answers x ⊑ₑ ⊥ = false. P3: no consumer." },
+    status := .proven, prop := ``SqsubRespectsEq, thm := some ``sqsubRespectsEq_proven,
+    notes := "Refuted at f755f49a9e41, where a fast path answered x ⊑ₑ ⊥ = false for x = ignore_argescape(⊥), which is == ⊥ but not === ⊥. JuliaLang/julia#65308 removed that branch." },
   { id := "compiler-escape-join-commutative", juliaFile := ea,
     juliaFns := ["x::EscapeInfo ⊔ₑ y::EscapeInfo", "x::EscapeInfo == y::EscapeInfo"],
     statement := "x ⊔ₑ y == y ⊔ₑ x for EscapeInfos whose Liveness sets are allocated.",
@@ -2139,11 +2113,11 @@ def entries : List Entry := [
     status := .proven, prop := ``JoinIdempotent, thm := some ``joinIdempotent_proven,
     notes := "Proven from compiler-escape-join-exact and compiler-escape-eq-sets." },
   { id := "compiler-escape-join-absorbs", juliaFile := ea,
-    juliaFns := ["x::EscapeInfo ⊔ₑ y::EscapeInfo", "x::EscapeInfo == y::EscapeInfo", "_propagate_escape_change!(@specialize(op), estate::EscapeState, xidx::Int, info::EscapeInfo)"],
+    juliaFns := ["x::EscapeInfo ⊔ₑ y::EscapeInfo", "x::EscapeInfo == y::EscapeInfo", "propagate_escape_change!(@specialize(op), estate::EscapeState, change::EscapeChange)"],
     statement := "(x ⊔ₑ y) ⊔ₑ y == x ⊔ₑ y, so repeating a change is reported as no change and the fixed point can stop.",
     source := "invariant (termination of analyze_escapes, Compiler/src/ssair/EscapeAnalysis.jl:589-667)",
     status := .proven, prop := ``JoinAbsorbs, thm := some ``joinAbsorbs_proven,
-    notes := "Proven from compiler-escape-join-exact and compiler-escape-eq-sets. So the `old ≠ new` test in _propagate_escape_change! (line 738) reports a repeated change as no change." },
+    notes := "Proven from compiler-escape-join-exact and compiler-escape-eq-sets. So the `old ≠ new` test in propagate_escape_change! (line 731) reports a repeated change as no change." },
   { id := "compiler-escape-join-upper-bound-nonempty", juliaFile := ea,
     juliaFns := ["x::EscapeInfo ⊔ₑ y::EscapeInfo", "x::EscapeInfo ⊑ₑ y::EscapeInfo"],
     statement := "x ⊑ₑ x ⊔ₑ y and y ⊑ₑ x ⊔ₑ y when neither AliasInfo is an IndexableFields with zero fields.",
