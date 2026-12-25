@@ -1,23 +1,23 @@
-import JuliaLean.Proofs.Compiler.src.ssair.domtree.Props
+import JuliaLean.Proofs.Compiler.src.ssair.domtree.Fast
 
-/-! Exhaustive kernel evaluation of `ConstructDomtreeSmall` over `smallCFGs`, one
+/-! Exhaustive kernel evaluation (`fast_decide`) of `ConstructDomtreeSmall` over `smallCFGs`, one
 slice at a time so that each kernel check stays small. -/
 
 namespace JuliaLean.Proofs.Compiler.src.ssair.domtree
 
 open JuliaLean.Compiler.ssair
 
-theorem constructDomtree_12 : (smallCFGs12.all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by decide +kernel
-theorem constructDomtree_3_0 : ((slice3 []).all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by decide +kernel
-theorem constructDomtree_3_1 : ((slice3 [3]).all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by decide +kernel
-theorem constructDomtree_3_2 : ((slice3 [2]).all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by decide +kernel
-theorem constructDomtree_3_3 : ((slice3 [2, 3]).all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by decide +kernel
-theorem constructDomtree_3_4 : ((slice3 [1]).all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by decide +kernel
-theorem constructDomtree_3_5 : ((slice3 [1, 3]).all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by decide +kernel
-theorem constructDomtree_3_6 : ((slice3 [1, 2]).all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by decide +kernel
-theorem constructDomtree_3_7 : ((slice3 [1, 2, 3]).all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by decide +kernel
-theorem constructDomtree_lower : (lower3.all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by decide +kernel
-theorem constructDomtree_branch : (branchCFGs.all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by decide +kernel
+theorem constructDomtree_12 : (smallCFGs12.all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by fast_decide
+theorem constructDomtree_3_0 : ((slice3 []).all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by fast_decide
+theorem constructDomtree_3_1 : ((slice3 [3]).all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by fast_decide
+theorem constructDomtree_3_2 : ((slice3 [2]).all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by fast_decide
+theorem constructDomtree_3_3 : ((slice3 [2, 3]).all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by fast_decide
+theorem constructDomtree_3_4 : ((slice3 [1]).all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by fast_decide
+theorem constructDomtree_3_5 : ((slice3 [1, 3]).all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by fast_decide
+theorem constructDomtree_3_6 : ((slice3 [1, 2]).all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by fast_decide
+theorem constructDomtree_3_7 : ((slice3 [1, 2, 3]).all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by fast_decide
+theorem constructDomtree_lower : (lower3.all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by fast_decide
+theorem constructDomtree_branch : (branchCFGs.all fun c => constructOK (mkBlocks c.1 c.2) false) = true := by fast_decide
 
 theorem constructDomtreeSmall_proven : ConstructDomtreeSmall :=
   smallCFGs_of_slices (fun c => constructOK (mkBlocks c.1 c.2) false) constructDomtree_12
