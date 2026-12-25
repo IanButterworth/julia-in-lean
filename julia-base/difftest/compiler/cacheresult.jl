@@ -2,7 +2,7 @@
 # (JuliaLean/Compiler/src/inferenceresult.lean), of the result-caching decisions of
 # Compiler/src/typeinfer.jl (JuliaLean/Compiler/src/typeinfer.lean) and of `count_const_size` /
 # `is_inlineable_constant` (JuliaLean/Compiler/src/utilities.lean) against the pinned Julia
-# (f755f49a9e41380d7da126b3c1db9fe7f83dd027).
+# (fde6b21ac586989298989da029d63d1825c4ae6a).
 #
 # Run from julia-base, after `lake build compilerdiff`:
 #     $JULIA difftest/compiler/cacheresult.jl --cases 20000 --seed 1
@@ -76,6 +76,12 @@
 #   2026-11-10, review-fix pass (branch statements in inferenceresult/Exact.lean; model
 #   unchanged), pinned Julia 1.15.0-DEV.184 f755f49a9e:
 #   seed 4, 17000 cases: AGREE 17000/17000, 0 unmodelled (cr.rehit 1069)
+#   2026-12-24, after the port to master, compilerdiff at the fde6b21 model, Julia
+#   1.15.0-DEV.1444 fde6b21ac5:
+#   seed 1, 30000 cases: AGREE 30000/30000, 0 unmodelled (cr.rehit 1820)
+#   seed 2, 30000 cases: AGREE 30000/30000, 0 unmodelled (cr.rehit 1722)
+#   cr.rehit: about 1200 flagged keys were found again and 245 missed. Every missed key has a
+#   `Union{}`: the generator drew an argument type that is disjoint from the signature.
 
 include(joinpath(@__DIR__, "common.jl"))
 using .LatticeSer
@@ -538,7 +544,8 @@ function gen_case(g::Gen, s::Ser, id::Int, io::IO, W::UInt)
         c = rand_argtypes(g, rand(rng, 0:6))
         a = rand(rng) < 0.9 ? Any[rand(rng) < 0.5 ? twin(rng, x) : rand_arg(g) for x in c] : rand_argtypes(g)
         rand(rng) < 0.3 && length(a) < 7 && push!(a, rand_arg(g))
-        args = [jb(m.nospecializeinfer), string(Int(m.nospecialize)), string(Int(m.nargs)),
+        # The mask is -1 when every argument is `@nospecialize`d, so pass its 64-bit pattern.
+        args = [jb(m.nospecializeinfer), string(reinterpret(UInt64, Int64(m.nospecialize))), string(Int(m.nargs)),
                 selts(s, a), selts(s, c)]
         exp = expected(s, :elts, () -> checked(CC.get_nospecializeinfer_argtypes(a, c, m)))
     elseif r < 0.43

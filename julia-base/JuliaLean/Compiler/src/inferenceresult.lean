@@ -207,8 +207,8 @@ function get_nospecializeinfer_argtypes(argtypes::Vector{Any}, cache_argtypes::V
     return new_argtypes
 end
 ```
-The mask is a nonnegative `Int32` and `i_arg ≤ nargs - 1`, so the shifted bit is the mask's bit
-`i_arg - 1`. -/
+The mask is an `Int32`. It is -1 when every argument is `@nospecialize`d. `&` with the `Int`
+`1 << (i_arg - 1)` sign-extends it to 64 bits, so `nospecialize` here is that 64-bit pattern. -/
 def getNospecializeinferArgtypes (nospecializeinfer : Bool) (nospecialize : Nat) (nargs : Nat)
     (argtypes cacheArgtypes : List LElt) : CM (List LElt) := do
   if !(nospecializeinfer && nospecialize != 0) then return argtypes

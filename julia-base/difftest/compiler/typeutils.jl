@@ -1,6 +1,6 @@
 # Differential test of the Lean model of Compiler/src/typeutils.jl (JuliaLean/Compiler/src/typeutils.lean
 # and typeutils/lattice.lean) and of `is_union_split_eligible` (Compiler/src/abstractinterpretation.jl)
-# against the pinned Julia (f755f49a9e41380d7da126b3c1db9fe7f83dd027).
+# against the pinned Julia (fde6b21ac586989298989da029d63d1825c4ae6a).
 #
 # Run from julia-base, after `lake build compilerdiff`:
 #     $JULIA \
@@ -31,6 +31,10 @@
 #   `_switchtupleunion` and `min(3, ...)` in `typesubtract`, 644 cases disagreed (unionsplitcost
 #   209, switchtupleunion 182, switchtupleunionL 142, unionsplitcostSvec 76,
 #   isUnionSplitEligible 22, typesubtract 13).
+#   2026-12-24, after the port to master, compilerdiff at the fde6b21 model, Julia
+#   1.15.0-DEV.1444 fde6b21ac5:
+#   seed 1, 30000 cases: AGREE 30000/30000, 0 unmodelled
+#   seed 2, 30000 cases: AGREE 30000/30000, 0 unmodelled
 
 include(joinpath(@__DIR__, "common.jl"))
 using .LatticeSer

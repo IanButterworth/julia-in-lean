@@ -674,7 +674,7 @@ def nfieldsTfunc (n : Nat) (T : TEnv) (L : Lattice) (x : LElt) : CM LElt :=
     return .ty longType
 
 /-- The variable name `<:` in `Type{<:t}` gets from lowering in the pinned system image. -/
-def typeofTypevarName : String := "#s949"
+def typeofTypevarName : String := "#s961"
 
 /-- `typeof_concrete_vararg(t)`
 

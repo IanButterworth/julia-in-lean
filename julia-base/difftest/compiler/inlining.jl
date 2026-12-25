@@ -1,7 +1,7 @@
 # Differential test of the Lean models of the inlining cost model and statement flags
 # (JuliaLean/Compiler/src/optimize.lean) and of the inlining decision helpers
 # (JuliaLean/Compiler/src/ssair/inlining.lean) against the pinned Julia
-# (f755f49a9e41380d7da126b3c1db9fe7f83dd027).
+# (fde6b21ac586989298989da029d63d1825c4ae6a).
 #
 # Run from julia-base, after `lake build compilerdiff`:
 #     $JULIA difftest/compiler/inlining.jl --cases 50000 --seed 1
@@ -42,6 +42,10 @@
 #   decision models added): seed 4, 50000 cases: AGREE 50000/50000
 #   2026-11-10, after the review fixes (model unchanged; exact statements added, their Julia checks
 #   are in inlining_props.jl): seed 5, 50000 cases: AGREE 50000/50000
+#   2026-12-24, after the port to master, compilerdiff at the fde6b21 model, Julia
+#   1.15.0-DEV.1444 fde6b21ac5:
+#   seed 1, 30000 cases: AGREE 30000/30000 (pool 500 sources, 13728 statements)
+#   seed 2, 30000 cases: AGREE 30000/30000 (pool 502 sources, 14419 statements)
 #   Each run reaches every statement kind (the pool histogram it prints), the one-argument
 #   `typeassert` BoundsError (80-152 cases per cost op), and every `early_inline_special_case`
 #   and `handle_cases!` outcome. No case is unmodelled. A planted model change (backward-branch

@@ -1,5 +1,5 @@
 # Differential test of the Lean model of Compiler/src/typelimits.jl against the pinned Julia
-# (f755f49a9e41380d7da126b3c1db9fe7f83dd027).
+# (fde6b21ac586989298989da029d63d1825c4ae6a).
 #
 # Run from julia-base, after `lake build compilerdiff`:
 #     $JULIA \
@@ -25,6 +25,10 @@
 #   seed 3: `tuple_tail_elem` returned `Val`'s wrapper (variable `x`) where the model, and the
 #   same call in a fresh process, keep the input's alpha-equivalent `Val{T} where T`. The
 #   result depends on what earlier cases left in Julia's type caches; it is not modelled.
+#   2026-12-24, after the port to master, compilerdiff at the fde6b21 model, Julia
+#   1.15.0-DEV.1444 fde6b21ac5:
+#   seed 1, 30000 cases: AGREE 29997/29997, 3 unmodelled
+#   seed 2, 30000 cases: AGREE 29996/29996, 4 unmodelled
 
 include(joinpath(@__DIR__, "common.jl"))
 using .LatticeSer

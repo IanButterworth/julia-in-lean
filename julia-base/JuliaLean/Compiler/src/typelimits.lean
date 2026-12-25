@@ -703,8 +703,8 @@ def isDerivedTypeFromAny (n : Nat) (E : CEnv) (t : Val) (sources : List Val) (mi
 /-- The names of the `TypeVar`s that the lowered `Type{<:Type}` (line 128) and `Type{<:Qt}`
 (line 145) of `_limit_type_size` create; lowering fixes them when the pinned `Compiler` is built
 (observed on the pinned binary). -/
-def limitTypeVarNameType : String := "#s949"
-def limitTypeVarName : String := "#s948"
+def limitTypeVarNameType : String := "#s961"
+def limitTypeVarName : String := "#s960"
 
 /-- `Type{<:Q}`: a fresh `TypeVar` with upper bound `Q`, wrapped in `Type{}` and `where`. -/
 def typeLowerWrap (n : Nat) (E : CEnv) (Q : Val) (name : String := limitTypeVarName) : CM Val := do
