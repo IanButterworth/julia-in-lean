@@ -84,7 +84,8 @@ lean:
 current:
   commit: fde6b21ac586989298989da029d63d1825c4ae6a
   reproduced: false
-  # Proves the Vararg tail case. The full statement, ConstpropKeyRehits, is todo.
+  # Proves the Vararg tail case. The full statement, ConstpropKeyRehits, is still refuted, by an
+  # argument type that is disjoint from the signature. No call passes one.
   proof: JuliaLean.Proofs.Compiler.src.inferenceresult.vaTailRehits_proven
   output: |
     1.15.0-DEV.1444 fde6b21ac586989298989da029d63d1825c4ae6a

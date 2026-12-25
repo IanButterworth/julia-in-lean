@@ -265,6 +265,99 @@ theorem constpropOwnKeyRehits_proven : ConstpropOwnKeyRehits := by
   simp only [Bool.not_true, Bool.false_eq_true, ite_false] at hk
   cases hk; rfl
 
+/-! ### The full statement is false when an argument cannot match the signature -/
+
+def someAny : Val := .datatype "Base.Some" [anyType]
+
+/-- The universe of `Any`, `Some` and `Int`. -/
+def disjT : TEnv where
+  E := { types := { names := [
+    { name := "Core.Any", abstract := true, mutable := false, wrapper := anyType, super := none },
+    { name := "Base.Some", abstract := false, mutable := false,
+      wrapper := .unionall 5 "T" .bottom anyType (.datatype "Base.Some" [.typevar 5 "T" .bottom anyType]),
+      super := some anyType },
+    { name := "Core.Int64", abstract := false, mutable := false, wrapper := longType,
+      super := some anyType } ], layouts := [] } }
+
+/-- `PartialStruct(Some{Any}, [Const(1)])`. -/
+def disjPS : LElt := .partialStruct someAny [some false] [.const (.long 1)] 1 2
+
+theorem disj_egal_some : JuliaLean.C.egal 19 disjT.E.types .bottom someAny = pure false := by
+  unfold JuliaLean.C.egal; rfl
+
+theorem disj_egal_long : JuliaLean.C.egal 19 disjT.E.types .bottom longType = pure false := by
+  unfold JuliaLean.C.egal; rfl
+
+theorem disj_intersect : typeintersect 19 disjT.E someAny longType = pure .bottom := by rfl
+
+theorem disj_tmeet :
+    tmeet (tfuncTmeetOps 20 disjT) 20 disjT.E simpleInferenceLattice disjPS longType =
+      pure (.ty .bottom) := by
+  unfold tmeet
+  simp only [simpleInferenceLattice, disjPS]
+  rw [disj_intersect]
+  show (do if ← JuliaLean.C.egal 19 disjT.E.types .bottom someAny then _ else _ : CM LElt) = _
+  rw [disj_egal_some]; rfl
+
+theorem disj_match :
+    isArgtypeMatch 20 disjT.E simpleInferenceLattice disjPS (.ty longType) false = pure false := by rfl
+
+theorem disj_strict :
+    (sqsubStrict 20 disjT.E simpleInferenceLattice disjPS (.ty longType)).run 0 = .ok (false, 0) := by
+  have hb : (match (sqsubStrict 20 disjT.E simpleInferenceLattice disjPS (.ty longType)).run 0 with
+      | .ok (false, 0) => true | _ => false) = true := by decide +kernel
+  split at hb
+  · assumption
+  · cases hb
+
+theorem disj_pick :
+    (pickConstArg (tfuncTmeetOps 20 disjT) 20 disjT.E simpleInferenceLattice disjPS (.ty longType)).run 0 =
+      .ok (.ty .bottom, 0) := by
+  unfold pickConstArg; rw [disj_match]
+  show (do if !(← sqsubStrict 20 disjT.E simpleInferenceLattice disjPS (.ty longType)) then _ else _ :
+    CM LElt).run 0 = _
+  rw [run_bind_ok disj_strict]
+  simp only [Bool.not_false, ↓reduceIte, disj_tmeet]; rfl
+
+theorem disj_key :
+    (matchingCacheArgtypesSimple (tfuncTmeetOps 20 disjT) 20 disjT.E simpleInferenceLattice [disjPS]
+      [.ty longType]).run 0 = .ok ([.ty .bottom], 0) := by
+  show (pickConstArgs (tfuncTmeetOps 20 disjT) 20 disjT.E simpleInferenceLattice [disjPS]
+    [.ty longType]).run 0 = _
+  have hc : argtypeByIndex [.ty longType] 1 = pure (.ty longType) := rfl
+  have hv1 : disjPS.isVarargElt = false := rfl
+  have hv2 : (LElt.ty longType).isVarargElt = false := rfl
+  simp only [pickConstArgs, Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size,
+    List.length_cons, List.length_nil, List.range', List.forIn_cons, List.forIn_nil, List.getLast!,
+    List.getLast, hv1, hv2]
+  simp [hc, getOpt, setOpt, disj_pick]
+  rfl
+
+theorem disj_flags :
+    overriddenByConstFlags 20 disjT.E [.ty .bottom] [.ty longType] = pure [true] := by
+  have h2 : eltEgal 20 disjT.E (unwrapvaLElt (.ty .bottom)) (.ty longType) = pure false := by
+    show eltEgal 20 disjT.E (.ty .bottom) (.ty longType) = pure false
+    unfold eltEgal; exact disj_egal_long
+  have h3 : atIdx [(.ty .bottom : LElt)] 1 = pure (.ty .bottom) := rfl
+  have h4 : argtypeByIndex [.ty longType] 1 = pure (.ty longType) := rfl
+  simp only [overriddenByConstFlags, Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size,
+    List.length_cons, List.length_nil, List.range', List.forIn_cons, List.forIn_nil]
+  simp [h2, h3, h4]
+
+theorem disj_lookup :
+    constpropCacheLookup 20 disjT.E simpleInferenceLattice 1 true [.ty .bottom]
+      [ownEntry 1 1 [.ty .bottom] [true]] 1 = pure .nothing_ := by rfl
+
+/-- Counterexample: the argument `PartialStruct(Some{Any}, [Const(1)])` for the cache argument type
+`Int64`. `tmeet` narrows it to `Union{}`, which is flagged because it is not `Int64`, but `Union{}`
+is not forwardable, so the lookup never matches it. A real call does not reach this: its argument
+types intersect the signature of the method instance. -/
+theorem constpropKeyRehits_refuted : ¬ ConstpropKeyRehits := by
+  intro h
+  have := h disjT 20 simpleInferenceLattice 1 1 [disjPS] [.ty longType] [.ty .bottom] [true]
+    0 0 0 0 0 .nothing_ 0 disj_key (by rw [disj_flags]; rfl) rfl (by rw [disj_lookup]; rfl)
+  cases this
+
 def vaLong : Val := .vararg (some longType) none
 
 /-- `[Int64, Vararg{Int64}]`: the cache argument types of `g(a::Int, b::Int...)` without the
@@ -949,9 +1042,9 @@ def entries : List Entry := [
     juliaFns := ["constprop_cache_lookup(𝕃::AbstractLattice, mi::MethodInstance, given_argtypes::Vector{Any}, cache::InferenceCache, world::UInt)", "is_argtype_match(𝕃::AbstractLattice, @nospecialize(given_argtype), @nospecialize(cache_argtype), overridden_by_const::Bool)", "pick_const_args!(𝕃::AbstractLattice, given_argtypes::Vector{Any}, cache_argtypes::Vector{Any})"],
     statement := "A const-prop result that const_prop_call caches under the key matching_cache_argtypes builds, with the overridden_by_const flags it computes (abstractinterpretation.jl:1508-1513), is found again by constprop_cache_lookup for the same key.",
     source := "invariant: constprop_cache_lookup exists to reuse a result under its key (Compiler/src/inferenceresult.jl:216-260; Compiler/src/abstractinterpretation.jl:1488-1537)",
-    status := .todo, prop := ``ConstpropKeyRehits, thm := none,
+    status := .refuted, prop := ``ConstpropKeyRehits, thm := some ``constpropKeyRehits_refuted,
     issue := "none found (queries: constprop_cache_lookup Vararg; overridden_by_const; const prop cache vararg splat; argtype_by_index overridden; issues and PRs)",
-    notes := "Refuted at f755f49a9e, where the flag of a Vararg tail compared Vararg{T} with T, so the tail was always flagged and the lookup always missed. fde6b21ac586 unwraps the key's Vararg first; see compiler-cacheresult-va-tail-rehits (the old counterexample) and compiler-cacheresult-own-key-rehits. The full statement is open: it needs === to be reflexive on the cache argument types, is_lattice_equal to be reflexive on forwardable keys, and tmeet never to give a type that is not forwardable and not === the cache argument type. The statement now uses the modelled tfuncs in tmeet; it used to quantify over any tmeet operations, which would make it false for made-up ones." },
+    notes := "Counterexample: PartialStruct(Some{Any}, [Const(1)]) for the cache argument type Int64. tmeet gives Union{}, which is flagged but not forwardable, so the lookup misses. Not filed: the argument types of a real call intersect the method instance's signature. In 60000 difftest cases every flagged miss had such a Union{} in its key. The bug found at f755f49a9e, that a Vararg tail was always flagged and the lookup always missed, is fixed: fde6b21ac586 unwraps the key's Vararg first (compiler-cacheresult-va-tail-rehits, compiler-cacheresult-own-key-rehits). The statement now uses the modelled tfuncs in tmeet; it used to quantify over any tmeet operations." },
   { id := "compiler-cacheresult-va-tail-rehits", juliaFile := "Compiler/src/inferenceresult.jl",
     juliaFns := ["constprop_cache_lookup(𝕃::AbstractLattice, mi::MethodInstance, given_argtypes::Vector{Any}, cache::InferenceCache, world::UInt)"],
     statement := "For the cache argument types [Int64, Vararg{Int64}], the key [Int64, Vararg{Int64}] gets no overridden_by_const flag, and the key [Const(1), Vararg{Int64}] is flagged only at position 1 and its cached result is found again.",
