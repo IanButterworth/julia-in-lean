@@ -119,11 +119,12 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.ssair.slot2ssa.PhisUsed
   theorem: JuliaLean.Proofs.Compiler.src.ssair.slot2ssa.phisUsed_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
   output: |
-    1.15.0-DEV.184 f755f49a9e41380d7da126b3c1db9fe7f83dd027
-    loopcatch() = 1 (expected 4)
+    1.15.0-DEV.1444 fde6b21ac586989298989da029d63d1825c4ae6a
+    loopcatch() = 4 (expected 4)
     loopcatch() with --compile=min = 4
-    phi nodes construct_ssa! inserted but never used: Core.PhiNode[:(φ (%2 => %1, %5 => %20))]
-    REPRODUCED compiler-slot2ssa-catch-loop-header
+    phi nodes construct_ssa! inserted but never used: Any[]
+    NOT REPRODUCED compiler-slot2ssa-catch-loop-header
+  proof: "JuliaLean.Proofs.Compiler.src.ssair.slot2ssa.catchLoopSmall_proven and JuliaLean.Proofs.Compiler.src.ssair.slot2ssa.h3_phis_used (this input). PhisUsed itself stays refuted, by a harmless input that is not this bug"
