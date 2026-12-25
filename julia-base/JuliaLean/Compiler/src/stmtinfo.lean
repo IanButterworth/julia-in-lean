@@ -1088,14 +1088,17 @@ def materializeLoop (env : EdgeEnv) : Nat → Bool → List Edge → MState → 
       materializeLoop env fuel false rest
         { st with standalone := (k, false) :: st.standalone
                   edges := if seen then st.edges else st.edges ++ [edge] }
-    | .ty _ | .methodTable =>
-      match edge, rest with
-      | _, [] => jlThrow "AssertionError" "i < length(source)"
-      | .ty t, target :: rest' =>
+    | .ty t =>
+      match rest with
+      | [] => jlThrow "AssertionError" "i < length(source)"
+      | target :: rest' =>
         let (invokes, isNew) := recordInvokeEdge env st.invokes t target
         materializeLoop env fuel false rest'
           { st with invokes, edges := if isNew then st.edges ++ [edge, target] else st.edges }
-      | _, _ :: _ => throw "unmodelled: an invoke signature that is not a type"
+    | .methodTable =>
+      match rest with
+      | [] => jlThrow "AssertionError" "i < length(source)"
+      | _ :: _ => throw "unmodelled: an invoke signature that is not a type"
 
 /-- The first clean-up loop of `materialize_inference_edges`: an edge that was also seen without
 the possibly-ambiguous marker loses it. -/

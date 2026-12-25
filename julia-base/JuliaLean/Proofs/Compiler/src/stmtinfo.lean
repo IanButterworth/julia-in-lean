@@ -1,5 +1,6 @@
 import JuliaLean.Registry.Types
 import JuliaLean.Proofs.Compiler.src.stmtinfo.Items
+import JuliaLean.Proofs.Compiler.src.stmtinfo.Materialize
 import JuliaLean.Compiler.src.typeinfer.edges
 
 /-!
@@ -1514,5 +1515,62 @@ theorem backedgesKept_proven : BackedgesKept := by
   · exact hc.2.backedge _ _ hb
   · obtain ⟨-, -, -, rfl⟩ := hc; exact hb
   · obtain ⟨rfl, hc⟩ := hc; exact hc.backedge _ _ hb
+
+/-! ## Flattening the proofs -/
+
+/-- `materialize_inference_edges` gives an edge list with every item of the source and of the proofs
+reached from it, in the sense of `Kept`. -/
+def MaterializeKeeps : Prop :=
+  ∀ (env : EdgeEnv) (P : Nat → List Item) (fuel : Nat) (its : List Item) (es : List Edge),
+    (∀ a, env.tyEgal a a = true) → (∀ p, env.proofEdges p = encodeL (P p) ∧ ∀ i ∈ P p, SrcOk i) →
+    (∀ i ∈ its, SrcOk i) → materialize env fuel (encodeL its) = .ok es →
+    ∃ its', es = encodeL its' ∧ decode es = some its' ∧ ∀ i, InSource P its i → Kept env its' i
+
+theorem materializeKeeps_proven : MaterializeKeeps := by
+  intro env P fuel its es hr hP hok h
+  obtain ⟨its', rfl, h1, h2⟩ := materialize_kept env P hr hP fuel its es hok h
+  exact ⟨its', rfl, decode_encode its' h1, h2⟩
+
+/-- The item checks the dispatch edge to `c` over the whole signature of its method instance.
+`sub` is `<:`. -/
+def ChecksDispatch (env : EdgeEnv) (sub : Sig → Sig → Bool) (c : Nat) : Item → Prop
+  | .call pa t => pa = false ∧ t = .ci c
+  | .group pa _ a ts => pa = false ∧ .ci c ∈ ts ∧ sub (env.miSpec (env.ciMi c)) a = true
+  | .sig .. => False
+
+/-- A dispatch edge in the source is still checked over its whole signature after the flattening. -/
+def MaterializeKeepsDispatch : Prop :=
+  ∀ (env : EdgeEnv) (sub : Sig → Sig → Bool) (P : Nat → List Item) (fuel : Nat) (its : List Item)
+    (es : List Edge) (c : Nat),
+    (∀ a, env.tyEgal a a = true) → (∀ a, sub a a = true) →
+    (∀ p, env.proofEdges p = encodeL (P p) ∧ ∀ i ∈ P p, SrcOk i) →
+    (∀ i ∈ its, SrcOk i) → materialize env fuel (encodeL its) = .ok es →
+    .call false (.ci c) ∈ its → ∃ its', decode es = some its' ∧ ∃ i ∈ its', ChecksDispatch env sub c i
+
+/-- A call of `Tuple{typeof(h), Int}` and one of `Tuple{typeof(h), Any}` with the same target, whose
+signature is the second type (`⟨2, _⟩`), and a proof without edges. -/
+theorem materializeKeepsDispatch_refuted : ¬ MaterializeKeepsDispatch := by
+  intro h
+  let env : EdgeEnv :=
+    { ciMi := fun c => c, miDef := fun m => m, miSpec := fun _ => ⟨2, .bottom⟩
+      methodSig := fun _ => ⟨3, .bottom⟩, tyEq := fun a b => a.oid == b.oid
+      tyEgal := fun a b => a.oid == b.oid, sigHash := fun a => a.oid, proofEdges := fun _ => [] }
+  let its : List Item :=
+    [.group false 1 ⟨1, .bottom⟩ [.ci 0], .call false (.ci 0), .call false (.proof 0)]
+  have hs : ∀ i ∈ its, SrcOk i := by
+    intro i hi
+    simp only [its, List.mem_cons, List.not_mem_nil, or_false] at hi
+    rcases hi with rfl | rfl | rfl <;> simp [SrcOk, Item.Ok, isAlone, isTarget]
+  have he : materialize env 5 (encodeL its) = .ok [.int 1, .ty ⟨1, .bottom⟩, .ci 0] := by
+    simp [materialize, its, encodeL, Item.encode, mark, materializeLoop, env, markTargets,
+      isStandaloneKind, key?, dropMarkers, dropIdentities, bind, Except.bind, pure, Except.pure,
+      List.lookup]
+  obtain ⟨its', hd, i, hi, hc⟩ := h env (fun a b => decide (a.oid ≤ b.oid)) (fun _ => []) 5 its _ 0
+    (by simp [env]) (by simp) (by simp [env]) hs he (by simp [its])
+  have : its' = [.group false 1 ⟨1, .bottom⟩ [.ci 0]] := by
+    simpa [decode] using hd.symm
+  subst this
+  cases List.mem_singleton.1 hi
+  simp [ChecksDispatch, env] at hc
 
 end JuliaLean.Proofs.Compiler.src.stmtinfo
