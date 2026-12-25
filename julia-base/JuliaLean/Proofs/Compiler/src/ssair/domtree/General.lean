@@ -450,7 +450,7 @@ theorem bbUnreachableSpec_proven : BBUnreachableSpec := by
     · rw [dite_eq_left_of_eq_true (eq_true h), aget_ok _ _ h]; rfl
     · rw [dite_eq_right_of_eq_false (eq_false h), aget_err _ _ h]; rfl
 
-/-- `is_parent(D, x, y)` (Compiler/src/ssair/domtree.jl:544-548), for blocks `x` and `y`: whether
+/-- `is_parent(D, x, y)` (Compiler/src/ssair/domtree.jl:544-549), for blocks `x` and `y`: whether
 the preorder number of `x` is the recorded DFS-tree parent of the preorder number of `y`; a
 `BoundsError` when `y` has no preorder number (`to_pre[y] == 0`, an unreachable block). -/
 def IsParentSpec : Prop := ∀ (D : DFSTree) (x y : Int),
