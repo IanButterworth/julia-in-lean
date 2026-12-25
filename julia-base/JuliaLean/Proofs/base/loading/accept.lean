@@ -229,7 +229,8 @@ theorem t_accept {Stream Mod Reason PrefValue : Type} (o : LOps X Y E D CI CF V)
     (hpos : ∀ st, OkRunIn NoPins o (ops.io.position st) (fun _ => True))
     (hread : ∀ st, OkRunIn NoPins o (ops.io.readU8 st) (fun _ => True))
     (hseek : ∀ st n, OkRunIn NoPins o (ops.io.seek st n) (fun _ => True))
-    (hcov : ∀ f, OkRunIn NoPins o (match_cache_coverage o ops.coverage rf f) (· = true))
+    (hcov : ∀ b (c : CacheU8), OkRunIn NoPins o
+      (match_cache_coverage o ops.coverage rf (CacheFlags_fromUInt8 b (i64 c.val))) (· = true))
     (hreq8 : OkRunIn NoPins o (_cacheflag_to_uint8 o ops.coverage rf) (fun _ => True))
     (hact8 : ∀ b c, OkRunIn NoPins o (_cacheflag_to_uint8 o ops.coverage (CacheFlags_fromUInt8 b c)) (fun _ => True))
     (hmatch : ∀ a b, OkRunIn NoPins o (ops.jlMatchCacheFlags a b) (fun r => r.val ≠ 0))
@@ -379,7 +380,8 @@ def StaleCachefileAccepts : Prop :=
     (∀ x, ops.coverage.convertUInt8 x = conv8 o err x) →
     (0 ≤ rf.debug_level.val ∧ rf.debug_level.val < 4) → (0 ≤ rf.check_bounds.val ∧ rf.check_bounds.val < 4) →
     (0 ≤ rf.opt_level.val ∧ rf.opt_level.val < 4) →
-    (∀ f, OkRunIn NoPins o (match_cache_coverage o ops.coverage rf f) (· = true)) →
+    (∀ b (c : CacheU8), OkRunIn NoPins o
+      (match_cache_coverage o ops.coverage rf (CacheFlags_fromUInt8 b (i64 c.val))) (· = true)) →
     (∀ a b, OkRunIn NoPins o (ops.jlMatchCacheFlags a b) (fun r => r.val ≠ 0)) →
     (∀ st, OkRunIn NoPins o (if sc = true then parse_cache_header o ops.io st cachefile
       else _parse_cache_header o ops.io st cachefile) (· = hdr)) →
@@ -436,7 +438,8 @@ def StaleCachefileModspecAccepts : Prop :=
     (∀ x, ops.coverage.convertUInt8 x = conv8 o err x) →
     (0 ≤ f0.debug_level.val ∧ f0.debug_level.val < 4) → (0 ≤ f0.check_bounds.val ∧ f0.check_bounds.val < 4) →
     (0 ≤ f0.opt_level.val ∧ f0.opt_level.val < 4) →
-    (∀ f, OkRunIn NoPins o (match_cache_coverage o ops.coverage f0 f) (· = true)) →
+    (∀ b (c : CacheU8), OkRunIn NoPins o
+      (match_cache_coverage o ops.coverage f0 (CacheFlags_fromUInt8 b (i64 c.val))) (· = true)) →
     (∀ a b, OkRunIn NoPins o (ops.jlMatchCacheFlags a b) (fun r => r.val ≠ 0)) →
     (∀ st, OkRunIn NoPins o (parse_cache_header o ops.io st cachefile) (· = hdr)) →
     hdr.modules = (pkg, low) :: mrest →
@@ -563,7 +566,7 @@ def acceptEntries : List Entry := [
     statement := "When every check passes (header, flags, coverage, package id, build id, syntax version, pkgimage, each required module loaded at its recorded identity and build id or locatable, no pinned build, source path, package identities, includes, checksums, preferences), stale_cachefile always returns a fresh verdict."
     source := "base/loading.jl:5270-5495 (a cache whose recorded inputs all match is not reported stale)"
     status := .proven, prop := ``StaleCachefileAccepts, thm := some ``staleCachefileAccepts_proven
-    notes := "OkRun: the always-stale and always-throwing functions fail it. Callees that are model functions with their own rows (parse_cache_header or _parse_cache_header, abspath, match_cache_coverage, check_clone_targets, any_includes_stale, checksums_invalid_io, stale_prefs, maybe_root_module, maybe_loaded_precompile) are hypotheses. The runs start in a state without pinned builds and the callees keep it so, because the pinned builds are now read from the state. Not covered: a pinned build, a source path accepted only after fixup_stdlib_path, a dependency already in loaded_precompiles with stalecheck=false, and a coverage mismatch accepted as a plain cache." },
+    notes := "OkRun: the always-stale and always-throwing functions fail it. Callees that are model functions with their own rows (parse_cache_header or _parse_cache_header, abspath, match_cache_coverage, check_clone_targets, any_includes_stale, checksums_invalid_io, stale_prefs, maybe_root_module, maybe_loaded_precompile) are hypotheses. The coverage of the file is any byte. The runs start in a state without pinned builds and the callees keep it so, because the pinned builds are now read from the state. Not covered: a pinned build, a source path accepted only after fixup_stdlib_path, a dependency already in loaded_precompiles with stalecheck=false, and a coverage mismatch accepted as a plain cache." },
   { id := "compiler-loading-stale-cachefile-modspec-accepts", juliaFile := "base/loading.jl"
     juliaFns := ["stale_cachefile(modspec::PkgLoadSpec, cachefile::String)"]
     statement := "stale_cachefile(modspec, cachefile) accepts every cache that passes the checks whatever package and build id it holds, with stalecheck on and the given flags or CacheFlags(): it forwards PkgId(\"\") and UInt128(0)."
