@@ -60,16 +60,18 @@ def jlVararg (n : Nat) (E : CEnv) (T : Val) (N : Option Val := none) : CM Val :=
 
 /-- `Tuple{ps...}` (`jl_f_apply_type` on `Tuple`, then `jl_apply_tuple_type_v`).
 
-Julia source: src/builtins.c (jl_f_apply_type) @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/builtins.c:2101-2115 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
     if (args[0] == (jl_value_t*)jl_anytuple_type) {
         for(i=1; i < nargs; i++) {
             jl_value_t *pi = args[i];
+            // TODO: should possibly only allow Types and TypeVars, but see
+            // https://github.com/JuliaLang/julia/commit/85f45974a581ab9af955bac600b90d9ab00f093b#commitcomment-13041922
             if (jl_is_vararg(pi)) {
                 if (i != nargs-1)
                     jl_type_error_rt("Tuple", "non-final parameter", (jl_value_t*)jl_type_type, pi);
             }
-            else if (!jl_is_valid_type_param(pi)) {
+            else if (!jl_valid_type_param(pi)) {
                 jl_type_error_rt("Tuple", "parameter", (jl_value_t*)jl_type_type, pi);
             }
         }
@@ -166,8 +168,8 @@ def rewrapUnionallJ (n : Nat) (E : CEnv) (t u : Val) : CM Val :=
     let .unionall .. := u | return t
     jlUnionAll n E u.uaVar (← rewrapUnionallJ n E t u.uaBody)
 
-/-- `supertype(T::DataType)` (`base/operators.jl:86-94`) and `datatype_super`
-(`Compiler/src/utilities.jl:6`); `Tuple`s and `Any` have supertype `Any`. -/
+/-- `supertype(T::DataType)` (`base/operators.jl:86-94`); `Tuple`s and `Any` have supertype
+`Any`. -/
 def supertypeDT (n : Nat) (E : CEnv) (t : Val) : CM Val := do
   if !t.isDatatype then jlThrow "MethodError" "supertype"
   superOf n E.types (tops n E) t
@@ -177,7 +179,7 @@ def isconcretetype (E : CEnv) (t : Val) : CM Bool := isConcreteType E.types t
 
 /-- `iskindtype`, `isconcretedispatch`, `isdispatchelem`.
 
-Julia source: base/runtime_internals.jl:1049,1074,1080-1083 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/runtime_internals.jl:1049,1074,1080-1083 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 iskindtype(@nospecialize t) = (t === Core.AnyType || t === DataType || t === UnionAll || t === Union || t === TypeEq || t === Core.TypeEgal || t === typeof(Bottom))
 isconcretedispatch(@nospecialize t) = isconcretetype(t) && !iskindtype(t)
@@ -480,7 +482,7 @@ def tupleTailElem (n : Nat) (E : CEnv) (tmerge : LElt → LElt → CM LElt) (ini
 
 /-! ## Limitation parameters and union-size limits -/
 
-/-- Julia source: Compiler/src/typelimits.jl:7-8 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+/-- Julia source: Compiler/src/typelimits.jl:7-8 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 const MAX_TYPEUNION_COMPLEXITY = 3
 const MAX_TYPEUNION_LENGTH = 3
@@ -531,7 +533,50 @@ def issimpleenoughtupleelem := issimpleenoughtype
 
 /-! ## Type-size limits -/
 
-/-- `t ∈ supertypes(super)` up to `Any` (the `while` loop of `is_derived_type`). -/
+/-- `derived_depth(t, depths)`. `depths` only caches results by identity, so the model leaves it out.
+
+Julia source: Compiler/src/typelimits.jl:88-109 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+function derived_depth(@nospecialize(t), depths::IdDict{Any,Int})
+    d = get(depths, t, 0)
+    d == 0 || return d
+    if isvarargtype(t)
+        d = derived_depth(unwrapva(t), depths)
+    elseif isa(t, Union)
+        d = max(derived_depth(t.a, depths), derived_depth(t.b, depths))
+    elseif isa(t, UnionAll)
+        d = max(derived_depth(t.var.ub, depths), derived_depth(t.body, depths))
+    elseif isType(t)
+        d = derived_depth(type_parameter(t), depths) + 1
+    elseif isa(t, DataType)
+        for p in t.parameters
+            d = max(d, derived_depth(p, depths))
+        end
+        d += 1
+    else
+        d = 1
+    end
+    depths[t] = d
+    return d
+end
+```
+-/
+def derivedDepth (n : Nat) (t : Val) : CM Nat :=
+  match n with
+  | 0 => outOfBudget
+  | n + 1 => do
+    match t with
+    | .vararg .. => derivedDepth n (unwrapva t)
+    | .union a b => return max (← derivedDepth n a) (← derivedDepth n b)
+    | .unionall _ _ _ ub body => return max (← derivedDepth n ub) (← derivedDepth n body)
+    | .datatype _ ps =>
+      let ds ← ps.mapM (derivedDepth n)
+      return ds.foldl max 0 + 1
+    | _ =>
+      if isType t then return (← derivedDepth n (← typeParameter t)) + 1
+      return 1
+
+/-- `t ∈ supertypes(super)` up to `Any` (the `while` loop of `is_derived_supertype`). -/
 def superChainHas (n : Nat) (E : CEnv) (t super : Val) : CM Bool :=
   match n with
   | 0 => outOfBudget
@@ -540,9 +585,30 @@ def superChainHas (n : Nat) (E : CEnv) (t super : Val) : CM Bool :=
     if ← egal n E t super then return true
     superChainHas n E t (← supertypeDT n E super)
 
+/-- `is_derived_supertype(t, c)`
+
+Julia source: Compiler/src/typelimits.jl:76-86 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+function is_derived_supertype(t::DataType, c::DataType)
+    super = supertype(c)
+    while super !== Any
+        if t === super
+            depths = IdDict{Any,Int}()
+            return derived_depth(t, depths) <= derived_depth(c, depths)
+        end
+        super = supertype(super)
+    end
+    return false
+end
+```
+-/
+def isDerivedSupertype (n : Nat) (E : CEnv) (t c : Val) : CM Bool := do
+  if !(← superChainHas n E t (← supertypeDT n E c)) then return false
+  return (← derivedDepth n t) ≤ (← derivedDepth n c)
+
 /-- `is_derived_type(t, c, mindepth)`
 
-Julia source: Compiler/src/typelimits.jl:35-77 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelimits.jl:35-74 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # try to find `type` somewhere in `comparison` type
 # at a minimum nesting depth of `mindepth`
@@ -566,18 +632,15 @@ function is_derived_type(@nospecialize(t), @nospecialize(c), mindepth::Int)
         # also handle the var here, since this construct bounds the mindepth to the smallest possible value
         return is_derived_type(t, c.var.ub, mindepth) || is_derived_type(t, c.body, mindepth)
     elseif isType(c)
-        return is_derived_type(t, type_parameter(c), mindepth)
-    elseif isa(c, DataType)
         if mindepth > 0
             mindepth -= 1
         end
-        if isa(t, DataType)
-            # see if it is one of the supertypes of a parameter
-            super = supertype(c)
-            while super !== Any
-                t === super && return true
-                super = supertype(super)
-            end
+        return is_derived_type(t, type_parameter(c), mindepth)
+    elseif isa(c, DataType)
+        # see if it is one of the supertypes of a parameter
+        mindepth <= 1 && isa(t, DataType) && is_derived_supertype(t, c) && return true
+        if mindepth > 0
+            mindepth -= 1
         end
         # see if it was extracted from a type parameter
         cP = c.parameters
@@ -607,12 +670,14 @@ def isDerivedType (n : Nat) (E : CEnv) (t c : Val) (mindepth : Int) : CM Bool :=
       if ← isDerivedType n E t ub mindepth then return true
       isDerivedType n E t body mindepth
     | _ =>
+      let below := if mindepth > 0 then mindepth - 1 else mindepth
       if isType c then
-        return ← isDerivedType n E t (← typeParameter c) mindepth
+        return ← isDerivedType n E t (← typeParameter c) below
       else if c.isDatatype then
-        let mindepth := if mindepth > 0 then mindepth - 1 else mindepth
-        if t.isDatatype then
-          if ← superChainHas n E t (← supertypeDT n E c) then return true
+        -- see if it is one of the supertypes of a parameter
+        if mindepth ≤ 1 && t.isDatatype then
+          if ← isDerivedSupertype n E t c then return true
+        let mindepth := below
         for p in c.params do
           if ← isDerivedType n E t p mindepth then return true
       return false
@@ -907,7 +972,7 @@ end
 
 /-- `type_more_complex(t, c, sources, depth, tupledepth, allowed_tuplelen)`
 
-Julia source: Compiler/src/typelimits.jl:228-313 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelimits.jl:260-355 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function type_more_complex(@nospecialize(t), @nospecialize(c), sources::SimpleVector, depth::Int, tupledepth::Int, allowed_tuplelen::Int)
     # detect cases where the comparison is trivial
@@ -951,6 +1016,16 @@ function type_more_complex(@nospecialize(t), @nospecialize(c), sources::SimpleVe
                type_more_complex(t, c.b, sources, depth, tupledepth, allowed_tuplelen)
     elseif isa(t, Int) && isa(c, Int)
         return t !== 1 && !(0 <= t < c) # alternatively, could use !(abs(t) <= abs(c) || abs(t) < n) for some n
+    elseif isa(t, Tuple) && isa(c, Tuple)
+        nfields(t) > nfields(c) && return true
+        elements = IdSet{Any}()
+        for j = 1:nfields(c)
+            push!(elements, getfield(c, j))
+        end
+        for i = 1:nfields(t)
+            getfield(t, i) in elements || return true
+        end
+        return false
     end
     if isType(t)
         # Type is fairly important, so do not widen it as fast as other types if avoidable
@@ -1037,6 +1112,12 @@ def typeMoreComplex (n : Nat) (E : CEnv) (t c : Val) (sources : List Val)
       return ← typeMoreComplex n E t cb sources depth tupledepth allowedTuplelen
     else if let (.long ti, .long ci) := (t, c) then
       return ti != 1 && !(0 ≤ ti && ti < ci)
+    else if let (.imm tty tfs, .imm cty cfs) := (t, c) then
+      if tty.isTupleType && cty.isTupleType then
+        if tfs.length > cfs.length then return true
+        for x in tfs do
+          if !(← cfs.anyM (egal n E x)) then return true
+        return false
     if isType t then
       let tt ← typeParameter t
       let mut ct := Val.bottom
@@ -1112,7 +1193,7 @@ def unwrapvaElt : LElt → LElt
 /-- `getfield_tfunc(𝕃, s00, Const(i))` on the inputs `tmerge_partial_struct` and
 `issimplertype` give it. Other inputs report `unmodelled`.
 
-Julia source: Compiler/src/tfuncs.jl:1183-1287 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:1185-1289 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecs function getfield_tfunc(𝕃::AbstractLattice, s00, name)
     _getfield_tfunc(𝕃, s00, name, false)
@@ -1158,13 +1239,12 @@ end
         sty = unwrap_unionall(s)::DataType
         if isa(name, Const)
             nv = _getfield_fieldindex(sty, name)
-            if isa(nv, Int)
-                if nv < 1
-                    return Bottom
-                elseif nv ≤ length(s00.fields)
-                    setfield && isconst(sty, nv) && return Bottom
-                    return unwrapva(s00.fields[nv])
-                end
+            # `nv` is 0 both for a name that is not a field and for every name of a
+            # `NamedTuple` whose names are not known, so only the type-level tfunc
+            # below can tell whether such an access throws
+            if isa(nv, Int) && 1 ≤ nv ≤ length(s00.fields)
+                setfield && isconst(sty, nv) && return Bottom
+                return unwrapva(s00.fields[nv])
             end
         end
         s00 = s
@@ -1189,15 +1269,19 @@ end
                 end
                 return Bottom
             end
-            r = _getfield_tfunc_const(sv, name)
-            r !== nothing && return r
+            # the current value of a field says nothing about whether it may be written, or
+            # with which values, so `setfield!` is left to the type-level checks
+            if !setfield
+                r = _getfield_tfunc_const(sv, name)
+                r !== nothing && return r
+            end
         end
         s00 = widenconst(s00)
     end
     return _getfield_tfunc(widenlattice(𝕃), s00, name, setfield)
 end
 ```
-`is_relocatable_ptr_field` (`tfuncs.jl:2905`) is false for values that are not `TypeName`s or
+`is_relocatable_ptr_field` (`tfuncs.jl:3016`) is false for values that are not `TypeName`s or
 `DataType`s; type-valued and mutable `Const`s and the `JLTypeLattice` method report
 `unmodelled`. -/
 def getfieldTfuncIdx (n : Nat) (E : CEnv) (L : Lattice) (s00 : LElt) (i : Nat) : CM LElt :=
@@ -1220,8 +1304,7 @@ def getfieldTfuncIdx (n : Nat) (E : CEnv) (L : Lattice) (s00 : LElt) (i : Nat) :
       let mut s00 := s00
       if let .partialStruct typ _ fields _ _ := s00 then
         if !(unwrapUnionall typ).isDatatype then jlThrow "TypeError" "typeassert DataType"
-        if i < 1 then return .ty .bottom
-        else if i ≤ fields.length then return unwrapvaElt fields[i - 1]!
+        if 1 ≤ i && i ≤ fields.length then return unwrapvaElt fields[i - 1]!
         s00 := .ty typ
       else if s00.isPartialTask then
         s00 := .ty taskType
@@ -1553,7 +1636,7 @@ def superN (n : Nat) (E : CEnv) (a : Val) : Nat → CM Val
 
 /-- `tname_intersect(aname, bname)`; a type name is its name string, `none` is `nothing`.
 
-Julia source: Compiler/src/typelimits.jl:791-816 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelimits.jl:838-863 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecializeinfer @noinline function tname_intersect(aname::Core.TypeName, bname::Core.TypeName)
     aname === bname && return aname
@@ -1565,18 +1648,18 @@ Julia source: Compiler/src/typelimits.jl:791-816 @ f755f49a9e41380d7da126b3c1db9
     heighta = 0
     while a !== Any
         heighta += 1
-        a = datatype_super(a)
+        a = supertype(a)
     end
     b = unwrap_unionall(bname.wrapper)
     heightb = 0
     while b !== Any
         b.name === aname && return aname
         heightb += 1
-        b = datatype_super(b)
+        b = supertype(b)
     end
     a = unwrap_unionall(aname.wrapper)
     while heighta > heightb
-        a = datatype_super(a)
+        a = supertype(a)
         heighta -= 1
     end
     return a.name === bname ? bname : nothing
@@ -1744,7 +1827,7 @@ def tuplemerge (n : Nat) (E : CEnv) (a b : Val) : CM Val := do
 
 /-- `tmerge_types_slow(typea, typeb)`
 
-Julia source: Compiler/src/typelimits.jl:818-940 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelimits.jl:865-987 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecializeinfer @noinline function tmerge_types_slow(@nospecialize(typea::AnyType), @nospecialize(typeb::AnyType))
     # collect the list of types from past tmerge calls returning Union
@@ -1810,11 +1893,11 @@ Julia source: Compiler/src/typelimits.jl:818-940 @ f755f49a9e41380d7da126b3c1db9
                         uw = unwrap_unionall(wr)::DataType
                         ui = unwrap_unionall(ti)::DataType
                         while ui.name !== ijname
-                            ui = datatype_super(ui)
+                            ui = supertype(ui)
                         end
                         uj = unwrap_unionall(tj)::DataType
                         while uj.name !== ijname
-                            uj = datatype_super(uj)
+                            uj = supertype(uj)
                         end
                         p = Vector{Any}(undef, length(uw.parameters))
                         usep = true
@@ -2208,7 +2291,7 @@ end
 end
 ```
 
-Julia source: Compiler/src/typelimits.jl:509-607 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelimits.jl:551-654 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecializeinfer function tmerge(lattice::ConditionalsLattice, @nospecialize(typea), @nospecialize(typeb))
     # type-lattice for Conditional wrapper (NOTE never be merged with InterConditional)
@@ -2230,8 +2313,13 @@ Julia source: Compiler/src/typelimits.jl:509-607 @ f755f49a9e41380d7da126b3c1db9
         if is_same_conditionals(typea, typeb)
             thentype = tmerge(widenlattice(lattice), typea.thentype, typeb.thentype)
             elsetype = tmerge(widenlattice(lattice), typea.elsetype, typeb.elsetype)
+            isdefined = typea.isdefined & typeb.isdefined
             if thentype !== elsetype
-                return Conditional(typea.slot, typea.ssadef, thentype, elsetype)
+                return Conditional(typea.slot, typea.ssadef, thentype, elsetype; isdefined)
+            elseif isdefined
+                # an `@isdefined` result still refines the slot when both branches have the same type
+                typea.thentype === thentype && typea.elsetype === elsetype && return typea
+                return Conditional(typea.slot, typea.ssadef, thentype, elsetype; isdefined)
             end
         end
         val = maybe_extract_const_bool(typea)
@@ -2252,7 +2340,7 @@ end
 
 @nospecializeinfer function tmerge(lattice::InterConditionalsLattice, @nospecialize(typea), @nospecialize(typeb))
     # type-lattice for InterConditional wrapper (NOTE never be merged with Conditional)
-    ... (the same, with `InterConditional(slot, thentype, elsetype)`)
+    ... (the same without `isdefined`, with `InterConditional(slot, thentype, elsetype)`)
 end
 
 @nospecializeinfer function tmerge(𝕃::AnyMustAliasesLattice, @nospecialize(typea), @nospecialize(typeb))
@@ -2419,9 +2507,9 @@ def tmerge (n : Nat) (E : CEnv) (L : Lattice) (typea typeb : LElt) : CM LElt :=
       mkLimitedAccuracy (← tmerge n E p ta tb) causes
     | .conditionals p | .interConditionals p =>
       let inter := L matches .interConditionals _
-      let mkC (like : LElt) (t e : LElt) : CM LElt :=
+      let mkC (like : LElt) (t e : LElt) (isdefined : Bool := false) : CM LElt :=
         match like with
-        | .conditional slot ssadef .. => mkConditional slot ssadef t e
+        | .conditional slot ssadef .. => mkConditional slot ssadef t e isdefined
         | .interConditional slot .. => pure (.interConditional slot t e)
         | _ => jlThrow "ErrorException" "unreachable"
       let mut typea := typea
@@ -2446,8 +2534,15 @@ def tmerge (n : Nat) (E : CEnv) (L : Lattice) (typea typeb : LElt) : CM LElt :=
             | .conditional _ _ t e _ | .interConditional _ t e => (t, e) | x => (x, x)
           let thentype ← tmerge n E p atp bt
           let elsetype ← tmerge n E p ae be
+          let isdefined := match typea, typeb with
+            | .conditional _ _ _ _ i, .conditional _ _ _ _ j => i && j
+            | _, _ => false
           if !(← eltEgal n E thentype elsetype) then
-            return ← mkC typea thentype elsetype
+            return ← mkC typea thentype elsetype isdefined
+          else if isdefined then
+            -- an `@isdefined` result still refines the slot when both branches have the same type
+            if (← eltEgal n E atp thentype) && (← eltEgal n E ae elsetype) then return typea
+            return ← mkC typea thentype elsetype isdefined
         let val := maybeExtractConstBool typea
         if let some v := val then
           if some v == maybeExtractConstBool typeb then
