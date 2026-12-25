@@ -53,7 +53,7 @@ structure Stmt where
 order), plus what `reinfer.jl` and `bindinginvalidations.jl` read besides.
 
 `interferencesLen` is `length(m.interferences)`, the allocated length of the `Memory`; the
-assigned entries are always a prefix of it (`Compiler/src/reinfer.jl:509-512`). -/
+assigned entries are always a prefix of it (`Compiler/src/reinfer.jl:565-566`). -/
 structure MethodR where
   m : JuliaLean.C.Method
   interferencesLen : Nat
@@ -73,6 +73,12 @@ structure MethodR where
   specializations : List Nat := []
   /-- `m.module`, as an object id. -/
   module_ : Nat := 0
+  /-- `m.module === Core.Main`. -/
+  moduleIsMain : Bool := false
+  /-- `m.source isa String`: the source is compressed. -/
+  sourceIsString : Bool := true
+  /-- `jl_method_has_root(m, Core.Main) != 0`. -/
+  hasMainRoot : Bool := false
   deriving Inhabited
 
 namespace MethodR
@@ -113,6 +119,9 @@ inductive Edge where
   /-- `Core.PossiblyAmbiguous()`, the marker before an edge recorded as possibly ambiguous. -/
   | possiblyAmbiguous
   | methodTable
+  /-- A `LocalInferenceProof`, only in the lists inference works on (`stmtinfo.lean`). It is
+  flattened before a code instance gets the list. -/
+  | proof (id : Nat)
   deriving Inhabited
 
 /-- A code instance: the fields the verifier reads and writes. -/
@@ -180,6 +189,10 @@ def isSomeExplicitImported (k : Nat) : Bool :=
 def isSomeBindingImported (k : Nat) : Bool :=
   isSomeExplicitImported k || k == partitionKindImplicitGlobal
 
+/-- `is_some_guard` (`base/runtime_internals.jl:281`). -/
+def isSomeGuard (k : Nat) : Bool :=
+  k == partitionKindGuard || k == partitionKindFailed || k == partitionKindUndefConst
+
 /-- A binding partition: `min_world`, `max_world`, the full `kind` word (kind and flags) and,
 for an imported kind, the binding id of `partition_restriction(bpart)`. -/
 structure Partition where
@@ -202,7 +215,20 @@ structure BindingR where
   flags : Nat := 0
   /-- `b.globalref.mod`, as an object id. -/
   module_ : Nat := 0
+  /-- `b.globalref.mod === Core.Main`. -/
+  moduleIsMain : Bool := false
+  /-- `external_blob_index(b.globalref.mod)`. -/
+  moduleBlob : Nat := typemaxUInt
   deriving Inhabited
+
+/-- `PendingImageScan` (`Compiler/src/bindinginvalidations.jl:202-207`): the methods of one
+loaded image whose source scan was put off. The `next` links are the order of the list in
+`Heap.pendingScans`. -/
+structure PendingImageScan where
+  image : Nat
+  world : Nat
+  methods : List Nat
+  deriving Inhabited, BEq, Repr
 
 /-- The answers of the runtime queries the model does not compute itself. All take and return
 object ids and worlds; a missing answer is a model failure (`throw` of a non-`julia:` string). -/
@@ -223,16 +249,21 @@ structure Oracle where
   sigContributorsWorld : Val → Nat → Except String Nat
   /-- `jl_linkage_blob_dep_world(image, blob)`. -/
   linkageBlobDepWorld : Nat → Nat → Except String Nat
+  /-- `jl_linkage_blob_deps_replaced(image) != 0` (`src/staticdata.c:287-308`): a binding of
+  `image` or of an image it depends on was replaced. `jl_linkage_blob_deps_replaced_locked` is
+  the same query under the world counter lock. -/
+  linkageBlobDepsReplaced : Nat → Except String Bool := fun _ => pure false
+  /-- `isdispatchtuple(sig)`. -/
+  isdispatchtuple : Val → Except String Bool := fun _ => pure false
   /-- `binding_access_range(b, WorldWithRange(world, WorldRange(get_require_world(), world)),
   false)[1]` for the binding id `b` and the world given. -/
   bindingAccessRange : Nat → Nat → Except String WorldRange
 
-/-- The process state the verifier reads (`get_world_counter()`, `get_require_world()`,
-`jl_first_image_replacement_world`) and the objects. -/
+/-- The process state the verifier reads (`get_world_counter()`, `get_require_world()`) and the
+objects. -/
 structure Heap where
   worldCounter : Nat
   requireWorld : Nat
-  firstImageReplacementWorld : Nat := typemaxUInt
   /-- `JLOptions().code_coverage != 0 || JLOptions().malloc_log != 0`. -/
   instrumenting : Bool := false
   /-- `generating_output(true)` / `generating_output()`. -/
@@ -242,9 +273,8 @@ structure Heap where
   mis : Array MIR
   cis : Array CIR
   bindings : Array BindingR
-  /-- `jl_get_module_binding(mod, name, true)`: the binding of each `(module, name)` pair, as
-  object ids. -/
-  moduleBindings : List ((Nat × Nat) × Nat) := []
+  /-- `PENDING_IMAGE_SCANS`, from its `head` on. -/
+  pendingScans : List PendingImageScan := []
   deriving Inhabited
 
 /-- Side effects that leave the modelled objects but are visible to the runtime: cache

@@ -27,61 +27,29 @@ theorem method_uid (H : Heap) (u : Nat) (x : MethodR) (h : H.method u = .ok x) :
     simpa using this
   · cases h
 
-theorem ei_loop (H : Heap) (cutoff : Nat) (f : Nat → MethodR) :
-    ∀ (ks : List Nat) (acc : Array MethodR), (∀ k ∈ ks, H.method k = .ok (f k)) →
-    forIn (m := Except String) ks acc (fun k r => do
-        let im ← H.method k
-        if cutoff < im.primaryWorld then Except.ok (ForInStep.done r) else Except.ok (ForInStep.yield (r.push im)))
-      = .ok (acc ++ ((ks.map f).takeWhile (fun x => decide (x.primaryWorld ≤ cutoff))).toArray) := by
-  intro ks
-  induction ks with
-  | nil => intro acc _; simp
-  | cons k ks ih =>
-    intro acc hk
-    simp only [List.forIn_cons]
-    rw [hk k (by simp)]
-    by_cases hc : cutoff < (f k).primaryWorld
-    · simp [hc]
-    · simp only [ok_bind, ite_eq_right_iff, if_neg hc, pure_ok]
-      rw [ih _ (fun k h => hk k (by simp [h]))]
-      have : (f k).primaryWorld ≤ cutoff := by omega
-      simp [List.takeWhile_cons, this]
-
-theorem ei_spec (H : Heap) (m : MethodR) (cutoff : Nat) (f : Nat → MethodR)
-    (hf : ∀ k ∈ m.interferences, H.method k = .ok (f k)) :
-    eachinterference H m cutoff =
-      .ok ((m.interferences.map f).takeWhile (fun x => decide (x.primaryWorld ≤ cutoff))) := by
-  unfold eachinterference
-  simp only [pure_ok]
-  rw [ei_loop H cutoff f _ _ hf]
-  simp
-
-theorem takeWhile_all {α} (p : α → Bool) : ∀ (l : List α), (∀ x ∈ l, p x = true) → l.takeWhile p = l
+theorem mapM_ok {α β ε : Type} (g : α → Except ε β) (f : α → β) :
+    ∀ l : List α, (∀ k ∈ l, g k = .ok (f k)) → l.mapM g = .ok (l.map f)
   | [], _ => rfl
-  | x :: xs, h => by
-    simp only [List.takeWhile_cons, h x (by simp), if_true]
-    rw [takeWhile_all p xs (fun y hy => h y (by simp [hy]))]
+  | k :: ks, h => by
+    rw [List.mapM_cons, h k (by simp), ok_bind, mapM_ok g f ks (fun x hx => h x (by simp [hx]))]
+    rfl
+
+theorem ei_spec (H : Heap) (m : MethodR) (f : Nat → MethodR)
+    (hf : ∀ k ∈ m.interferences, H.method k = .ok (f k)) :
+    eachinterference H m = .ok (m.interferences.map f) :=
+  mapM_ok H.method f m.interferences hf
 
 theorem mii_spec (H : Heap) (m2 m1 : MethodR)
-    (hf : ∀ k ∈ m1.interferences, ∃ x, H.method k = .ok x ∧ x.primaryWorld ≤ typemaxUInt) :
+    (hf : ∀ k ∈ m1.interferences, ∃ x, H.method k = .ok x) :
     methodInInterferences H m2 m1 = .ok (decide (m2.uid ∈ m1.interferences)) := by
   classical
   let f : Nat → MethodR := fun k => match H.method k with | .ok x => x | .error _ => default
   have hf' : ∀ k ∈ m1.interferences, H.method k = .ok (f k) := by
-    intro k hk; obtain ⟨x, hx, _⟩ := hf k hk; simp [f, hx]
+    intro k hk; obtain ⟨x, hx⟩ := hf k hk; simp [f, hx]
   unfold methodInInterferences
-  rw [ei_spec H m1 typemaxUInt f hf']
+  rw [ei_spec H m1 f hf']
   simp only [ok_bind, pure_ok]
   congr 1
-  have htw : (m1.interferences.map f).takeWhile (fun x => decide (x.primaryWorld ≤ typemaxUInt)) =
-      m1.interferences.map f := by
-    apply takeWhile_all
-    intro x hx
-    simp only [List.mem_map] at hx
-    obtain ⟨k, hk, rfl⟩ := hx
-    obtain ⟨x, hx, hp⟩ := hf k hk
-    simp [f, hx, hp]
-  rw [htw]
   apply Bool.eq_iff_iff.2
   simp only [List.any_map, List.any_eq_true, Function.comp, beq_iff_eq, decide_eq_true_eq]
   constructor
@@ -217,5 +185,63 @@ macro "rinf_vmsimp" " at " h:ident : tactic => `(tactic| simp only [getHeap, get
   emit, StateT.bind, StateT.lift, StateT.pure, StateT.modifyGet, StateT.get, bind, pure, pure_ok,
   ok_bind', get, getThe, MonadStateOf.get, modify, modifyGet, MonadStateOf.modifyGet, assert',
   StateT.run] at $h:ident)
+
+section Post
+variable {W α β : Type}
+
+/-- Every successful run of `x` from `s` ends with `Q`. -/
+def Post (x : RM W α) (s : RS W) (Q : α → RS W → Prop) : Prop :=
+  ∀ a s', x.run s = .ok (a, s') → Q a s'
+
+theorem post_pure {a : α} {s : RS W} {Q : α → RS W → Prop} (h : Q a s) : Post (pure a : RM W α) s Q := by
+  intro a' s' h'; cases h'; exact h
+theorem post_bind {x : RM W α} {f : α → RM W β} {s : RS W} {Q : β → RS W → Prop}
+    (h : Post x s fun a s1 => Post (f a) s1 Q) : Post (x >>= f) s Q := by
+  intro b s' h'
+  simp only [StateT.run_bind] at h'
+  cases hx : x.run s with
+  | error e => rw [hx] at h'; cases h'
+  | ok p => rw [hx] at h'; exact h p.1 p.2 hx b s' h'
+theorem post_mono {x : RM W α} {s Q Q'} (h : Post x s Q') (hq : ∀ a s', Q' a s' → Q a s') :
+    Post x s Q := fun a s' h' => hq a s' (h a s' h')
+theorem post_getHeap {s : RS W} {Q : Heap → RS W → Prop} (h : Q s.heap s) : Post getHeap s Q := by
+  intro a s' h'; cases h'; exact h
+theorem post_liftE {x : Except String α} {s : RS W} {Q : α → RS W → Prop} (h : ∀ a, x = .ok a → Q a s) :
+    Post (liftE x) s Q := by
+  intro a s' h'
+  cases x with
+  | error e => cases h'
+  | ok b => cases h'; exact h _ rfl
+theorem post_emit {e : Event} {s : RS W} {Q : Unit → RS W → Prop}
+    (h : Q () { s with events := s.events.push e }) : Post (emit e) s Q := by
+  intro a s' h'; cases h'; exact h
+theorem post_ite {c : Prop} [Decidable c] {x y : RM W α} {s Q}
+    (h1 : c → Post x s Q) (h2 : ¬ c → Post y s Q) : Post (if c then x else y) s Q := by
+  split
+  · exact h1 ‹_›
+  · exact h2 ‹_›
+theorem post_ok {x : RM W α} {s s1 : RS W} {a : α} {Q : α → RS W → Prop} (hx : x.run s = .ok (a, s1))
+    (h : Q a s1) : Post x s Q := by
+  intro a' s' h'; rw [hx] at h'; cases h'; exact h
+theorem post_any {x : RM W α} {s Q} (h : ∀ a s', Q a s') : Post x s Q := fun a s' _ => h a s'
+
+theorem post_forIn {W α β : Type} (f : α → β → RM W (ForInStep β)) (L : List α)
+    (I : List α → β → RS W → Prop) (Q : β → RS W → Prop)
+    (hstep : ∀ pre x b s, x ∈ L → I pre b s → Post (f x b) s fun r s' => match r with
+      | .done b' => Q b' s'
+      | .yield b' => I (pre ++ [x]) b' s') (hend : ∀ b s, I L b s → Q b s) :
+    ∀ (l pre : List α) (b : β) (s : RS W), pre ++ l = L → I pre b s → Post (forIn l b f) s Q
+  | [], pre, b, s, he, hi => by
+    simp only [List.forIn_nil]
+    refine post_pure (hend b s ?_)
+    simpa [← he] using hi
+  | x :: xs, pre, b, s, he, hi => by
+    simp only [List.forIn_cons]
+    refine post_bind (post_mono (hstep pre x b s (by simp [← he]) hi) ?_)
+    intro r s' hr
+    cases r with
+    | done b' => exact post_pure hr
+    | yield b' => exact post_forIn f L I Q hstep hend xs (pre ++ [x]) b' s' (by simp [← he]) hr
+end Post
 
 end JuliaLean.Proofs.Compiler.src.reinfer.Monad

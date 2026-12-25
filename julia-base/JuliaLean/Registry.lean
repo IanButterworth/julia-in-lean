@@ -358,6 +358,7 @@ import JuliaLean.Proofs.Compiler.src.tfuncs
 import JuliaLean.Proofs.Compiler.src.cicache
 import JuliaLean.Proofs.Compiler.src.bindinginvalidations
 import JuliaLean.Proofs.Compiler.src.reinfer
+import JuliaLean.Proofs.Compiler.src.stmtinfo
 import JuliaLean.Proofs.Compiler.src.ssair.domtree
 import JuliaLean.Proofs.Compiler.src.ssair.slot2ssa
 import JuliaLean.Proofs.Compiler.src.typeutils
@@ -1343,6 +1344,7 @@ def all : List Entry :=
     ++ JuliaLean.Proofs.Compiler.src.cicache.entries
     ++ JuliaLean.Proofs.Compiler.src.bindinginvalidations.entries
     ++ JuliaLean.Proofs.Compiler.src.reinfer.entries
+    ++ JuliaLean.Proofs.Compiler.src.stmtinfo.entries
     ++ JuliaLean.Proofs.Compiler.src.ssair.domtree.entries
     ++ JuliaLean.Proofs.Compiler.src.ssair.slot2ssa.entries
     ++ JuliaLean.Proofs.Compiler.src.typeutils.entries

@@ -1,5 +1,5 @@
 # Differential test of the Lean models of Compiler/src/reinfer.jl, bindinginvalidations.jl and
-# cicache.jl against the pinned Julia (f755f49a9e41380d7da126b3c1db9fe7f83dd027).
+# cicache.jl against the pinned Julia (fde6b21ac586989298989da029d63d1825c4ae6a).
 #
 # Run from julia-base, after `lake build compilerdiff`:
 #     $JULIA difftest/compiler/reinfer.jl \
@@ -22,7 +22,8 @@
 # Package images: two small packages (RIDep, and RIPkg using it) are precompiled into a fresh
 # depot and loaded; then `RIDep.g` gains a method that changes recorded matches and one that
 # meets them only at the `Type{Union{}}` corner, and on odd seeds the image const `RIDep.L` is
-# rebound (so `jl_first_image_replacement_world` is finite and method sources get scanned). The
+# rebound (so `jl_linkage_blob_deps_replaced` holds for both images and method sources get scanned;
+# on even seeds the scans are put off, `defer_image_scans!`). The
 # image cases reset loaded CodeInstances (and, at random, those they reach) to the revalidation
 # sentinel, clear some dispatch-status bits as an image load would leave them, and re-run
 # `verify_method` / `insert_backedges` on them with their real recorded edges; these reach the
@@ -39,12 +40,19 @@
 # Ops: r.verifyMethod (verify_method on a graph root), r.insertBackedges (insert_backedges on a
 # list of code instances and methods), r.bindingChanged (binding_changed_since_require_world),
 # r.invalidateMethod (invalidate_method_for_globalref! on methods with fake cached code),
+# r.scanPending (scan_pending_images! on a queue of put-off scans of image methods),
 # r.exportFlags, r.wrNew/r.wrIn/r.wrIntersect/r.wrUnion (WorldRange), r.icc
 # (InternalCodeCache haskey/get/getindex). The driver prints, per seed, how often each branch of
 # the model was taken in agreeing cases (`path ...`, from markers the model emits) and how the
 # pinned verifier decided.
 #
 # Runs (seed, cases, agreement):
+#   2026-12-24, compilerdiff at the fde6b21 model, pinned Julia fde6b21ac5:
+#   seed 1, 17000 cases: AGREE 17000/17000, 0 unmodelled
+#   seed 2, 17000 cases: AGREE 17000/17000, 0 unmodelled
+#   seed 3, 17000 cases: AGREE 17000/17000, 0 unmodelled
+#   (An earlier seed 1 run had one missing oracle answer: the driver dropped a type that was `==`
+#   to another one of the case.) Older runs, on the f755f49 pin:
 #   2026-11-09, compilerdiff at the f755f49 model, pinned Julia 1.15.0-DEV.184 f755f49a9e:
 #   seed 1, 17000 cases: AGREE 17000/17000, 0 unmodelled
 #   seed 2, 17000 cases: AGREE 17000/17000, 0 unmodelled
@@ -139,6 +147,7 @@ function fact_egal!(F, s, @nospecialize(a), @nospecialize(b))
 end
 
 function fact_mm!(F, s, @nospecialize(sig), lim::Int, world::UInt)
+    fact_idt!(F, s, sig)
     es = sval(s, sig)
     key = es * "|$lim|$world"
     key in F.seen && return
@@ -184,6 +193,16 @@ function fact_bdw!(F, s, image::UInt, blob::UInt)
     fact!(F, "bdw", key, arr([jn(image), jn(blob), jn(w)]))
 end
 
+function fact_bdr!(F, s, image::UInt)
+    replaced = ccall(:jl_linkage_blob_deps_replaced, Cint, (Csize_t,), image) != 0
+    fact!(F, "bdr", string(image), arr([jn(image), jbool(replaced)]))
+end
+
+function fact_idt!(F, s, @nospecialize(sig))
+    es = sval(s, sig)
+    fact!(F, "idt", es, arr([es, jbool(Base.isdispatchtuple(sig))]))
+end
+
 # ---------------------------------------------------------------- encodings
 
 function sedge(s, @nospecialize(x))
@@ -218,7 +237,9 @@ function smethod(s, m::Method; src=nothing, specs=Core.MethodInstance[])
                                                       arr([u === nothing ? "null" : jn(id!(s, u)) for u in uses])])
                                                  for (g, uses) in src]),
         "igr" => jbool(CC.has_image_globalref(m)),
-        "specs" => arr([jn(id!(s, mi)) for mi in specs]), "mod" => jn(id!(s, m.module)))
+        "specs" => arr([jn(id!(s, mi)) for mi in specs]), "mod" => jn(id!(s, m.module)),
+        "mmain" => jbool(m.module === Core.Main), "sstr" => jbool(isdefined(m, :source) && m.source isa String),
+        "mroot" => jbool(ccall(:jl_method_has_root, Cint, (Any, Any), m, Core.Main) != 0))
 end
 
 function cache_chain(mi::Core.MethodInstance)
@@ -268,13 +289,36 @@ end
 
 sbinding(s, b::Core.Binding) =
     obj("id" => jn(id!(s, b)), "parts" => spartitions(s, b), "flags" => jn(b.flags),
-        "mod" => jn(id!(s, b.globalref.mod)))
+        "mod" => jn(id!(s, b.globalref.mod)), "mmain" => jbool(b.globalref.mod === Core.Main),
+        "mblob" => jn(RU.external_blob_index(b.globalref.mod)))
+
+# The queue of put-off source scans (`PENDING_IMAGE_SCANS`), head first. Each case that reads or
+# writes it starts from a queue it sets, and the queue the process had is put back after it.
+function pending_list()
+    out = RU.PendingImageScan[]
+    p = @atomic RU.PENDING_IMAGE_SCANS.head
+    while p !== nothing
+        push!(out, p)
+        p = p.next
+    end
+    return out
+end
+spending(s) = arr([arr([jn(p.image), jn(p.world), arr([jn(id!(s, m)) for m in p.methods])]) for p in pending_list()])
+
+function with_pending(f, head)
+    old = @atomicswap RU.PENDING_IMAGE_SCANS.head = head
+    try
+        return f()
+    finally
+        @atomic RU.PENDING_IMAGE_SCANS.head = old
+    end
+end
 
 function sheap(s; methods=Method[], mis=Core.MethodInstance[], cis=Core.CodeInstance[],
                bindings=Core.Binding[], srcs=IdDict{Method,Any}(), specs=IdDict{Method,Any}(),
                withcache=false)
     obj("wc" => jn(Base.get_world_counter()), "rw" => jn(Base.get_require_world()),
-        "firw" => jn(unsafe_load(cglobal(:jl_first_image_replacement_world, UInt))),
+        "pend" => spending(s),
         "methods" => arr([smethod(s, m; src=get(srcs, m, nothing), specs=get(specs, m, Core.MethodInstance[]))
                           for m in methods]),
         "mis" => arr([smi(s, mi; withcache) for mi in mis]),
@@ -286,7 +330,8 @@ state_json(cis, mis, methods, bindings) =
     obj("cis" => arr([arr([jn(id!(LSER[], c)), jn(c.min_world), jn(c.max_world)]) for c in cis]),
         "mis" => arr([arr([jn(id!(LSER[], m)), jn(m.dispatch_status)]) for m in mis]),
         "dss" => arr([arr([jn(id!(LSER[], m)), jn(m.did_scan_source)]) for m in methods]),
-        "bf" => arr([arr([jn(id!(LSER[], b)), jn(b.flags)]) for b in bindings]))
+        "bf" => arr([arr([jn(id!(LSER[], b)), jn(b.flags)]) for b in bindings]),
+        "pend" => spending(LSER[]))
 
 const LSER = Ref{Any}(nothing)
 
@@ -626,7 +671,7 @@ function scan_sources!(F, s, cis, methods, bindings, vw; extra=Method[])
     srcs = IdDict{Method,Any}()
     for m in Any[(CC.get_ci_mi(c).def for c in cis)..., extra...]
         m isa Method || continue
-        (m.did_scan_source & 0x1) == 0 || continue
+        (m.did_scan_source & 0x1) == 0 || m in extra || continue
         haskey(srcs, m) && continue
         isdefined(m, :source) && m.source isa CC.MaybeCompressed || continue
         bs = src_bindings(m)
@@ -640,6 +685,7 @@ function scan_sources!(F, s, cis, methods, bindings, vw; extra=Method[])
 end
 
 function case_facts!(F, s, P, cis, methods, vw)
+    fact_bdr!(F, s, TM)
     worlds = unique!([c.min_world for c in cis])
     lims = Set{Int}([1])
     sigs = Any[]
@@ -659,7 +705,8 @@ function case_facts!(F, s, P, cis, methods, vw)
             end
         end
     end
-    for sig in unique(sigs)
+    # `==` types can still be different objects with their own oracle keys
+    for sig in unique(t -> sval(s, t), sigs)
         for w in worlds, lim in lims
             fact_mm!(F, s, sig, lim, w)
         end
@@ -673,7 +720,7 @@ function case_facts!(F, s, P, cis, methods, vw)
             end
         end
     end
-    for sig in unique(invsigs)
+    for sig in unique(t -> sval(s, t), invsigs)
         for w in worlds
             fact_fs!(F, s, sig, w)
         end
@@ -786,7 +833,8 @@ function gen_verify(rng, s, F, P, io, id)
     return "r.verifyMethod"
 end
 
-function gen_insert(rng, s, F, P, io, id)
+gen_insert(rng, s, F, P, io, id) = with_pending(() -> gen_insert_(rng, s, F, P, io, id), nothing)
+function gen_insert_(rng, s, F, P, io, id)
     cis = gen_graph(rng, P)
     methods, mis, bindings = collect_heap(cis)
     vw = Base.get_world_counter()
@@ -863,7 +911,10 @@ function gen_export(rng, s, F, P, io, id)
     end
     isempty(parts) && return gen_bchanged(rng, s, F, P, io, id)
     p = rand(rng, parts)
-    a, e, d = CC.ReinferUtils.export_affecting_partition_flags(p)
+    w = clamp(Base.get_world_counter(), p.min_world, max(p.min_world, p.max_world))
+    (_, leaf) = CC.walk_binding_partition(b, p, w, false)
+    fl, g, e, d = CC.ReinferUtils.export_affecting_partition_flags(p, leaf)
+    tally!(leaf.partition === p ? "export:leaf-self" : "export:leaf-other")
     k = UInt8(p.kind & 0x0f)
     r = "null"
     if Base.is_some_imported(k)
@@ -873,7 +924,8 @@ function gen_export(rng, s, F, P, io, id)
     sp = obj("pid" => jn(id!(s, p)), "min" => jn(p.min_world), "max" => jn(p.max_world),
              "kind" => jn(p.kind), "r" => r)
     flush_facts(io, s, F)
-    write_case(io, s, id, "r.exportFlags", "typeinf", [sp], obj("json" => arr([jbool(a), jbool(e), jbool(d)])))
+    write_case(io, s, id, "r.exportFlags", "typeinf", [sp, jn(leaf.partition.kind)],
+               obj("json" => arr([jbool(fl), jbool(g), jbool(e), jbool(d)])))
     return "r.exportFlags"
 end
 
@@ -1126,21 +1178,27 @@ f11(x) = x > 0 ? f10(x - 1) : f3()
 f12(x) = string(f1(x))
 f13(x) = RIDep.k(x)
 f14(x) = invoke(RIDep.k, Tuple{Int8}, x)
+# `GlobalRef`s to an image module (`has_image_globalref`), one also to `Main` (`names_main`)
+@eval f15() = \$(GlobalRef(RIDep, :L)) + 1
+@eval f16(x) = \$(GlobalRef(RIDep, :g))(x) + \$(GlobalRef(RIDep, :K))
+@eval f17(x) = x ? \$(GlobalRef(RIDep, :L)) : \$(GlobalRef(Main, :RIPkg))
 precompile(f1, (Int,)); precompile(f1, (String,)); precompile(f1, (Int8,))
 precompile(f2, (Int,)); precompile(f3, ()); precompile(f4, ()); precompile(f5, (Int,))
 precompile(f6, (Int8,)); precompile(f6, (Int,)); precompile(f7, (Type{Int},))
 precompile(f7, (Type{Union{}},)); precompile(f8, (Int,)); precompile(f9, (Int,))
 precompile(f10, (Int,)); precompile(f12, (Int,))
+precompile(f15, ()); precompile(f16, (Int,)); precompile(f17, (Bool,))
 precompile(f13, (Int8,)); precompile(f13, (Integer,)); precompile(f13, (Signed,)); precompile(f14, (Int8,))
 end
 """
 
 const IMG_CIS = Core.CodeInstance[]
+const IMG_METHODS = Method[]
 
 # Precompile two small packages into a fresh depot, load them, then change what their edges
 # recorded: methods added to `RIDep.g` (one that changes recorded matches, one that meets them
 # only at the `Type{Union{}}` corner), and on odd seeds a rebound image const (which makes
-# `jl_first_image_replacement_world` finite, so sources get scanned).
+# `jl_linkage_blob_deps_replaced` true for both images, so sources get scanned).
 function setup_images!(seed)
     dir = mktempdir()
     for (name, src, deps) in (("RIDep", RIDEP_SRC, ""), ("RIPkg", RIPKG_SRC,
@@ -1173,7 +1231,64 @@ function setup_images!(seed)
             end
         end
     end
+    for mod in (RIPkg, RIDep), name in names(mod; all=true)
+        isdefined(mod, name) || continue
+        f = getfield(mod, name)
+        f isa Function && parentmodule(f) === mod || continue
+        append!(IMG_METHODS, [m for m in methods(f) if RU.external_blob_index(m) != TM])
+    end
     return length(IMG_CIS)
+end
+
+# scan_pending_images!(b) on a queue of put-off scans of image methods, for a binding of an image
+# module, of `Main` or of a module of no image.
+function gen_pending(rng, s, F, P, io, id)
+    isempty(IMG_METHODS) && return gen_wr(rng, s, F, P, io, id)
+    blobs = unique([RU.external_blob_index(m) for m in IMG_METHODS])
+    head = nothing; ms = Method[]
+    w = Base.get_world_counter()
+    for _ in 1:rand(rng, 0:4)
+        qs = Method[rand(rng, IMG_METHODS) for _ in 1:rand(rng, 1:3)]
+        append!(ms, qs)
+        img = rand(rng) < 0.8 ? rand(rng, blobs) : rand(rng, UInt(0):maximum(blobs))
+        head = RU.PendingImageScan(img, w, qs, head)
+    end
+    unique!(ms)
+    r = rand(rng)
+    b = if r < 0.7
+        bs = reduce(vcat, [src_bindings(m) for m in (isempty(ms) ? IMG_METHODS : ms)]; init=Core.Binding[])
+        isempty(bs) ? rand(rng, P.bindings) : rand(rng, bs)
+    elseif r < 0.8
+        convert(Core.Binding, GlobalRef(Main, :RIPkg))
+    else
+        rand(rng, P.bindings)
+    end
+    for m in ms
+        rand(rng) < 0.5 && (@atomic m.did_scan_source = 0x00)
+    end
+    bindings = Core.Binding[b]
+    srcs = scan_sources!(F, s, Core.CodeInstance[], ms, bindings, w; extra=ms)
+    bblob = RU.external_blob_index(b.globalref.mod)
+    p = head
+    while p !== nothing
+        fact_bdw!(F, s, p.image, bblob)
+        p = p.next
+    end
+    with_pending(head) do
+        heap = sheap(s; methods=ms, bindings, srcs)
+        exp = try
+            RU.scan_pending_images!(b)
+            n = length(pending_list())
+            tally!(head === nothing ? "pending:empty" : n == 0 ? "pending:all-scanned" : "pending:some-kept")
+            obj("json" => state_json(Core.CodeInstance[], Core.MethodInstance[], ms, bindings))
+        catch e
+            tally!("pending:error-" * string(nameof(typeof(e))))
+            errjson(e)
+        end
+        flush_facts(io, s, F)
+        write_case(io, s, id, "r.scanPending", "typeinf", [heap, jn(id!(s, b))], exp)
+    end
+    return "r.scanPending"
 end
 
 function parse_edges(es)
@@ -1215,7 +1330,8 @@ function parse_edges(es)
     return out
 end
 
-function gen_image(rng, s, F, P, io, id)
+gen_image(rng, s, F, P, io, id) = with_pending(() -> gen_image_(rng, s, F, P, io, id), nothing)
+function gen_image_(rng, s, F, P, io, id)
     isempty(IMG_CIS) && return gen_wr(rng, s, F, P, io, id)
     roots = unique([rand(rng, IMG_CIS) for _ in 1:rand(rng, (1, 1, 2, 3))])
     w = Base.get_world_counter()
@@ -1252,6 +1368,22 @@ function gen_image(rng, s, F, P, io, id)
     addm(m) = (m isa Method && !(m in methods)) && push!(methods, m)
     addmi(mi) = (mi in mis) || (push!(mis, mi); addm(mi.def))
     vw = w
+    # `insert_backedges` gets the image's new methods too, whose sources were never scanned
+    single = length(roots) == 1 && rand(rng) < 0.5
+    items = Any[roots...]
+    if !single && rand(rng) < 0.7
+        for _ in 1:rand(rng, 1:3)
+            insert!(items, rand(rng, 1:length(items)+1), rand(rng, IMG_METHODS))
+        end
+    end
+    itemms = unique(Method[x for x in items if x isa Method])
+    foreach(addm, itemms)
+    for m in Any[itemms..., (CC.get_ci_mi(c).def for c in cis if c.max_world == UInt(1))...]
+        rand(rng) < 0.4 && (@atomic m.did_scan_source = 0x00)
+    end
+    for x in Any[cis..., itemms...]
+        fact_bdr!(F, s, RU.external_blob_index(x))
+    end
     for c in cis
         addmi(CC.get_ci_mi(c))
         c.max_world == UInt(1) || continue
@@ -1304,9 +1436,8 @@ function gen_image(rng, s, F, P, io, id)
         end
     end
     length(methods) > 400 && (tally!("image:skipped-methods"); return gen_wr(rng, s, F, P, io, id))
-    srcs = scan_sources!(F, s, [c for c in cis if c.max_world == UInt(1)], methods, bindings, vw)
+    srcs = scan_sources!(F, s, [c for c in cis if c.max_world == UInt(1)], methods, bindings, vw; extra=itemms)
     heap = sheap(s; methods, mis, cis, bindings, srcs)
-    single = length(roots) == 1 && rand(rng) < 0.6
     exp = try
         if single
             c, mn, mx = RU.verify_method(roots[1], vw, RU.VerifyMethodWorkspace())
@@ -1314,7 +1445,8 @@ function gen_image(rng, s, F, P, io, id)
             st = state_json(cis, mis, methods, bindings)
             obj("json" => "{" * "\"ret\":" * arr([jn(c), jn(mn), jn(mx)]) * "," * st[2:end])
         else
-            RU.insert_backedges(Any[roots...])
+            RU.insert_backedges(copy(items))
+            isempty(pending_list()) || tally!("image:deferred")
             for r in roots
                 tally!(r.max_world == 0 ? "image:rejected" : "image:accepted")
             end
@@ -1329,7 +1461,7 @@ function gen_image(rng, s, F, P, io, id)
         write_case(io, s, id, "r.verifyMethod", "typeinf", [heap, jn(id!(s, roots[1])), jn(vw)], exp)
     else
         write_case(io, s, id, "r.insertBackedges", "typeinf",
-                   [heap, arr([obj("ci" => jn(id!(s, r))) for r in roots])], exp)
+                   [heap, arr([x isa Method ? obj("m" => jn(id!(s, x))) : obj("ci" => jn(id!(s, x))) for x in items])], exp)
     end
     return single ? "r.verifyMethod(image)" : "r.insertBackedges(image)"
 end
@@ -1360,7 +1492,9 @@ function main(args=ARGS)
                 gen_insert(rng, s, F, P, io, id)
             elseif r < 0.53
                 gen_bchanged(rng, s, F, P, io, id)
-            elseif r < 0.55
+            elseif r < 0.545
+                gen_pending(rng, s, F, P, io, id)
+            elseif r < 0.565
                 gen_export(rng, s, F, P, io, id)
             elseif r < 0.64
                 gen_invalidate(rng, s, F, P, io, id, ib, nib)

@@ -111,15 +111,21 @@ duplicates:
   queries: ["insert_backedges race", "verify_call min_world", "stale code package load thread method", "interference primary_world verify", "insert_backedges world counter thread", "insert_backedges", "verify_method", "revalidation race", "interferences fast path", "package load concurrent method definition", "min_world validation_world", "prs: the same queries", "wave 2, issues and prs, unquoted words: insert_backedges thread race", "package load concurrent method definition stale", "verify_call world min_world", "stale code after using thread eval method", "require_lock unlock restore image method", "insert_backedges", "staticdata thread method", "using thread stale method", "verify_method", "stale method package", "method defined during loading", "loading thread invalidation"]
 lean:
   property: JuliaLean.Proofs.Compiler.src.reinfer.InsertBackedgesSound
-  theorem: JuliaLean.Proofs.Compiler.src.reinfer.insertBackedgesSound_refuted
+  theorem: ""
+  notes: |
+    Fixed at the current pin (JuliaLang/julia#65326), so the counterexample is gone. The unchanged
+    statement is still open: its hypotheses allow a heap the runtime never builds
+    (insertBackedgesSound_too_strong). verifyCallStrictSound_proven covers the step that was wrong,
+    and StaleMinWorld.insert_rejects runs the old counterexample through the fixed model.
 covers: [compiler-reinfer-stale-min-world]
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  proof: JuliaLean.Proofs.Compiler.src.reinfer.verifyCallStrictSound_proven
   output: |
-    validation world 45614, code instance min_world 45612
-    verify_method range: [45607, 45614]
-    part 1 (verifier accepts a changed edge): true
-    RISDep.h(1) = 2, RISPkg.g(1) = RISDep.h(1) gives 1
-    part 2 (stale image code runs): true
-    REPRODUCED compiler-reinfer-stale-min-world
+    validation world 45941, code instance min_world 45939
+    verify_method range: [45934, 45939]
+    part 1 (verifier accepts a changed edge): false
+    RISDep.h(1) = 2, RISPkg.g(1) = RISDep.h(1) gives 2
+    part 2 (stale image code runs): false
+    NOT REPRODUCED compiler-reinfer-stale-min-world
