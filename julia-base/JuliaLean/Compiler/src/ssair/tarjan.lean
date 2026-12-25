@@ -160,7 +160,7 @@ def scanSubgraph! (blocks : Blocks) (filter : Array Int → Int → Int → JM B
 /-- The number of edges of the CFG, which bounds the loops. -/
 def succCount (blocks : Blocks) : Nat := blocks.foldl (fun acc b => acc + b.succs.size) 0
 
-/-- The inner `while true` loop of `tarjan!` (lines 158-173), which pops one finished SCC.
+/-- The inner `while true` loop of `tarjan!` (lines 153-167), which pops one finished SCC.
 Returns the new state; Julia's `item` ends up as the popped item of `v`. -/
 def popSCC! (blocks : Blocks) (filter : Int → Int → JM Bool) (v : Int) (live hasOne : Bool) :
     Nat → CFGReachability → JM CFGReachability
@@ -184,7 +184,7 @@ def popSCC! (blocks : Blocks) (filter : Int → Int → JM Bool) (v : Int) (live
     if item.v == v then return reach
     popSCC! blocks filter v live hasOne fuel reach
 
-/-- The main `while true` loop of `tarjan!` (lines 117-184). -/
+/-- The main `while true` loop of `tarjan!` (lines 117-180). -/
 def tarjanLoop! (blocks : Blocks) (filter : Int → Int → JM Bool) :
     Nat → CFGReachability → (cursor preorderId : Int) → JM CFGReachability
   | 0, _, _, _ => outOfBudget
@@ -230,7 +230,7 @@ def tarjanLoop! (blocks : Blocks) (filter : Int → Int → JM Bool) :
         finish { reach with stack := ← aset reach.stack item.parent { parent with live := true } }
       else finish reach
 
-/-- The last loop of `tarjan!` (lines 188-202): keep the new worklist entries that are still
+/-- The last loop of `tarjan!` (lines 184-197): keep the new worklist entries that are still
 marked "maybe dead", and set their `scc` to 0. -/
 def filterWorklist (scc : Array Int) : List Int → JM (Array Int × List Int)
   | [] => pure (scc, [])
