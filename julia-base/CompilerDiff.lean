@@ -941,6 +941,65 @@ def cacheresultCase (T : TEnv) (j : Json) : Except String (Outcome × Outcome) :
     | op => throw s!"unknown op {op}"
   return (got, exp)
 
+/-- The exception type of an error thrown by the C models, whose messages are Julia's. Failures of
+the model itself (an exhausted budget, an unknown name) stay failures. -/
+def classifyC (msg : String) : Outcome :=
+  let internal := ["recursion budget", "unknown type name", "unreachable", "invalid ", "no recorded",
+    "unrepresentable", "uninitialized"]
+  if internal.any (msg.startsWith ·) || (msg.splitOn "assertion").length > 1 then .fail msg
+  else if msg.startsWith "TypeError" then .jlErr "TypeError" else .jlErr "ErrorException"
+
+/-- The type-system cases of `difftest/compiler/subtype.jl` (`src/subtype.c`, `src/jltypes.c`). -/
+def subtypeCase (E : CEnv) (n : Nat) (op : String) (args : Array Json) (next : Nat) :
+    Except String Outcome := do
+  let T := E.types
+  let a ← decodeVal args[0]!
+  let b ← if h : 1 < args.size then decodeVal args[1] else pure .bottom
+  let go (m : CM Outcome) : Outcome := match m.run next with
+    | .ok (o, _) => o
+    | .error e => classifyC e
+  match op with
+  | "ty.sub" => pure (go (.bool <$> jlSubtype n T a b))
+  | "ty.eq" => pure (go (.bool <$> jlTypesEqual n T a b))
+  | "ty.isect" => pure (go (.val <$> jlTypeIntersection n T a b))
+  | "ty.empty" => pure (go (.bool <$> jlHasEmptyIntersection n T a b))
+  | "ty.msp" => pure (go (.bool <$> jlTypeMorespecific n T a b))
+  | "ty.isa" => pure (go (.bool <$> jlIsa n T a b))
+  | "ty.egal" => pure (go (.bool <$> egal n T a b))
+  | "ty.uneq" => pure (go (.bool <$> jlObviouslyUnequal n T a b))
+  | "ty.obv" => pure (go (.optBool <$> jlObviousSubtype n T a b))
+  | "ty.free" => pure (go (pure (.bool a.hasFreeTypevars)))
+  | "ty.has" => pure (go (pure (.bool (a.hasTypevar b))))
+  | "ty.union" => pure (go (.val <$> typeUnion n T (subOps n T) [a, b]))
+  | "ty.where" => pure (go (.val <$> typeUnionall n T (subOps n T) a b))
+  | "ty.inst" => pure (go (.val <$> instantiateUnionall n T (subOps n T) a b))
+  | op => throw s!"unknown op {op}"
+
+/-- Replace the parameters of the DataTypes in `got` by those of `exp` where the type cache may have
+returned an older type: `typekey_eq` (src/jltypes.c) accepts parameters that are `==` but not egal,
+except for `Type{T}` in a `Tuple`. Which type is older depends on the history of the process, which
+the model does not have. -/
+partial def adoptCached (T : Types) (next : Nat) (got exp : Val) : Val :=
+  let go := adoptCached T next
+  let eqv (tuple : Bool) (a b : Val) : Bool :=
+    !(tuple && (a.isSomeType || b.isSomeType)) && a.isType && b.isType &&
+    match (do if ← typeEqualityIsIdentity fuel T a b then pure false else jlTypesEqual fuel T a b : CM Bool).run next with
+    | .ok (r, _) => r
+    | .error _ => false
+  match got, exp with
+  | .datatype n ps, .datatype m qs =>
+    if n != m || ps.length != qs.length then got
+    else .datatype n ((ps.zip qs).map fun (a, b) =>
+      let a := go a b
+      if (alphaEqS [] a b).isSome || !eqv (n == "Core.Tuple") a b then a else b)
+  | .union a b, .union c d => .union (go a c) (go b d)
+  | .unionall i n lb ub body, .unionall _ _ lb' ub' body' =>
+    .unionall i n (go lb lb') (go ub ub') (go body body')
+  | .typevar i n lb ub, .typevar _ _ lb' ub' => .typevar i n (go lb lb') (go ub ub')
+  | .typeeq a, .typeeq b => .typeeq (go a b)
+  | .vararg (some a) n, .vararg (some b) _ => .vararg (some (go a b)) n
+  | _, _ => got
+
 /-- Run one case. -/
 def runCase (E : CEnv) (j : Json) : Except String (Outcome × Outcome) := do
   let op ← (← getK j "op").getStr?
@@ -993,6 +1052,7 @@ def runCase (E : CEnv) (j : Json) : Except String (Outcome × Outcome) := do
     | "isconstType" => do let t ← val 0; pure (run E next (pure (.bool (isconstType t))))
     | op =>
       if op.startsWith "eff." then effectsCase op args
+      else if op.startsWith "ty." then subtypeCase E fuel op args next
       else if op.startsWith "inl." then InlDiff.inliningCase op args
       else typelimitsCase E n L op args next
   return (got, exp)
@@ -1937,7 +1997,12 @@ def main : IO UInt32 := do
         match res with
         | .error e => stdout.putStrLn (Json.mkObj [("id", id), ("error", e)]).compress
         | .ok (got, exp, paths) =>
-          if (if isTf then agreeScoped got exp else agree got exp) then
+          let (got, paths) := match got, exp with
+            | .val a, .val b =>
+              if !op.startsWith "ty." || agreeScoped got exp then (got, paths)
+              else (.val (adoptCached E.types 1000000000 a b), ["typecache"])
+            | _, _ => (got, paths)
+          if (if isTf || op.startsWith "ty." then agreeScoped got exp else agree got exp) then
             let extra := if paths.isEmpty then [] else [("paths", Json.arr (paths.map Json.str).toArray)]
             stdout.putStrLn (Json.mkObj ([("id", id), ("agree", true)] ++ extra)).compress
           else
