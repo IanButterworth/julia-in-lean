@@ -5310,10 +5310,10 @@ def record_compiletime_preference (o : LOps X Y E D CI CF V) (uuid : UUID) (key 
 /-- Adapters for Base's cache-coverage C calls and once-per-process sysimage source inventory.
 
 `jl_match_cache_coverage` and `jl_sysimage_coverage_config` are defined in
-`src/coverage.c:30-42`; `jl_image_coverage_config` is at `src/coverage.c:19-25`.
-`jl_path_is_tracked_by` checks path-prefix boundaries at `src/coverage.c:142-157`.
+`src/coverage.c:32-42`; `jl_image_coverage_config` is at `src/coverage.c:19-25`.
+`jl_path_is_tracked_by` checks path-prefix boundaries at `src/coverage.c:142-172`.
 `jl_coverage_accept_plain_image` and `jl_coverage_plain_image_accepted` maintain the accepted
-build-id set at `src/coverage.c:277-294`. -/
+build-id set at `src/coverage.c:277-296`. -/
 structure CoverageOps (o : LOps X Y E D CI CF V) where
   codeCoverage : LM o JInt64
   mallocLog : LM o JInt64
@@ -5402,7 +5402,7 @@ def CacheFlags_fromInt (o : LOps X Y E D CI CF V) (coverageOps : CoverageOps o)
     (flags : JInt64) : LM o CacheFlags := do
   pure (CacheFlags_fromUInt8 (← coverageOps.convertUInt8 flags))
 
-/-- The `jl_cache_flags()` C runtime call, defined in `src/staticdata_utils.c:576-614`. -/
+/-- The `jl_cache_flags()` C runtime call, defined in `src/staticdata_utils.c:578-588`. -/
 structure CacheFlagsRuntimeOps (o : LOps X Y E D CI CF V) where
   jlCacheFlags : LM o (JInt .u8)
 
@@ -6404,7 +6404,7 @@ def compilecache_pidfile_path (o : LOps X Y E D CI CF V) (pathOps : CachePathOps
   let cachePath ← compilecache_path o pathOps coverageOps pkg [] (some flags) (some []) (some [])
   return cachePath ++ lit ".pidfile"
 
-/-- `jl_check_pkgimage_clones` (`src/processor.cpp:700-709`) returns `jl_nothing` when the
+/-- `jl_check_pkgimage_clones` (`src/processor.cpp:708-717`) returns `jl_nothing` when the
 encoded clone targets match and a rejection reason otherwise. -/
 structure CloneTargetOps (o : LOps X Y E D CI CF V) (Reason : Type) where
   checkPkgimageClones : Bytes → LM o (Option Reason)
@@ -8342,9 +8342,9 @@ structure IncludeSerializedOps (o : LOps X Y E D CI CF V)
   keepCachefileLock : Bytes → CachefileLock → LM o Unit
   /-- `repr(path)`. -/
   reprString : Bytes → Bytes
-  /-- Calls `jl_restore_incremental` from `src/staticdata.c:4759-4774`, which reads and restores a `.ji` file and returns a Julia exception value on failure. -/
+  /-- Calls `jl_restore_incremental` from `src/staticdata.c:4759-4775`, which reads and restores a `.ji` file and returns a Julia exception value on failure. -/
   restoreIncremental : Bytes → List Mod → Bytes → LM o (Except Exception SV)
-  /-- Calls `jl_restore_package_image_from_file` from `src/staticdata.c:5071-5097`, which loads a package image and restores its serialized module data. The first path is the object
+  /-- Calls `jl_restore_package_image_from_file` from `src/staticdata.c:4830-4857`, which loads a package image and restores its serialized module data. The first path is the object
   file and the second the `.ji` file. -/
   restorePackageImage : Bytes → Bytes → List Mod → Bytes → Bool → LM o (Except Exception SV)
   /-- Reads the serialized internal-method vector at `sv[3]`. -/
@@ -8958,15 +8958,15 @@ structure CompilerMethodOps (o : LOps X Y E D CI CF V)
   tupleType : FunctionType → ArgTypes → Signature
   /-- `hint_call_signature(argt)` (`base/runtime_internals.jl`). -/
   hintCallSignature : Signature → LM o Signature
-  /-- `jl_is_compilable` returns a C `int` (`src/gf.c:5064-5069`). -/
+  /-- `jl_is_compilable` returns a C `int` (`src/gf.c:4888-4893`). -/
   isCompilable : Signature → LM o CacheI32
-  /-- `jl_compile_hint` returns a C `int` (`src/gf.c:5071-5079`). -/
+  /-- `jl_compile_hint` returns a C `int` (`src/gf.c:4895-4904`). -/
   compileHint : Signature → LM o CacheI32
   warningsEnabled : LM o Bool
   /-- Emits Julia's inactive-precompile warning with its source logging context. -/
   warnInactive : Signature → LM o Unit
   worldCounter : LM o CacheU64
-  /-- Calls `jl_compile_method_instance(mi, NULL, world)` (`src/gf.c:5043-5050`). -/
+  /-- Calls `jl_compile_method_instance(mi, NULL, world)` (`src/gf.c:4867-4880`). -/
   compileMethodInstance : MethodInstance → CacheU64 → LM o Unit
   typeIntersectEnv : Signature → Method → LM o (Signature × StaticParams)
   specializeMethod : Method → Signature → StaticParams → LM o MethodInstance
@@ -10889,7 +10889,7 @@ structure CacheStalenessOps (o : LOps X Y E D CI CF V)
   preferences : PreferenceStalenessOps o PrefValue
   registry : ModuleRegistryOps o Mod
   cloneTargets : CloneTargetOps o Reason
-  /-- `jl_match_cache_flags` compares serialized and requested compiler flags (`src/staticdata_utils.c:589-611`). -/
+  /-- `jl_match_cache_flags` compares serialized and requested compiler flags (`src/staticdata_utils.c:591-613`). -/
   jlMatchCacheFlags : CacheU8 → CacheU8 → LM o CacheU8
   usePkgimages : LM o Bool
   coreModule : Mod
@@ -12468,7 +12468,7 @@ structure IncludePackageForOutputOps (o : LOps X Y E D CI CF V)
   setModuleUuid : Mod → JInt .u64 × JInt .u64 → LM o Unit
   setSourcePath : Bytes → LM o Unit
   inferred : List Inferred
-  /-- Calls `jl_set_newly_inferred` (`src/staticdata_utils.c:122-136`). -/
+  /-- Calls `jl_set_newly_inferred` (`src/staticdata_utils.c:59-69`). -/
   setNewlyInferred : Option (List Inferred) → LM o Unit
   cacheEdition : JInt64 × JInt64 → JInt .u8
   cumulativeCompileTiming : Bool → LM o Unit
@@ -14095,7 +14095,7 @@ def stringView (heap : ByteHeap) (size : Nat) (small : size < 2 ^ 62) : JString 
     UInt8.ofNat (heap.readByte (1 + offset)).val.toNat), by simpa using small⟩
 
 /-- Exact Int-to-Csize conversion and existing `jl_alloc_string` model for the
-fresh digest string, base/strings/string.jl:184-185 and base/strings/util.jl:1321.
+fresh digest string, base/strings/string.jl:166-167 and base/strings/util.jl:1321.
 The only runtime decision parameter is the existing allocation outcome. Initial bytes
 are arbitrary fresh-memory contents, never a supplied encoder.
 The `size < 2^62` guard enforces the installed JString representation invariant;
@@ -14167,7 +14167,7 @@ def tupleIterate (bytes : Bytes) (state : Option JInt64) : Jl (Option (UInt8 × 
       (fun (byte, index) => (byte, JInt.wrap .i64 index)))
 
 /-- Bind the existing Enumerate constructor and iterator to the fixed byte tuple,
-base/iterators.jl:207-216. The Nat is solely a structural recursion measure;
+base/iterators.jl:213-222. The Nat is solely a structural recursion measure;
 both Julia counters in the carried state use Int64 wrapping operations. -/
 -- Source: base/iterators.jl:211-220 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- enumerate(iter) = Enumerate(iter)
@@ -14347,7 +14347,7 @@ def prefixInitial (kind : Kind) (initial : Nat → Byte) (address : Nat) : Byte 
   else initial address
 
 /-- Use the existing allocation-aware String storage at the actual
-_string_n call, base/strings/substring.jl:270 and strings/string.jl:184-185.
+_string_n call, base/strings/substring.jl:270 and strings/string.jl:166-167.
 Its checked Csize_t conversion and jlAllocString raw outcome are retained.
 Only lengths6/8 are reached, so its documented JStr representation guard is
 unreachable. The heap additionally records the already-existing readable
@@ -15183,7 +15183,7 @@ def liftRange {α : Type} (result : JuliaLean.base.range.JlX α) :
   | .error error => JuliaLean.base.strings.io.throwCallback (.range error)
 
 /-- Raw outcomes of the three explicit allocations reached by IOBuffer(sizehint),
-base/strings/string.jl:184-185,195 and base/iobuffer.jl:96-107. The first is
+base/strings/string.jl:166-167,195 and base/iobuffer.jl:96-107. The first is
 jl_alloc_string's existing GC allocator outcome. The second is the nonempty
 String-to-Memory header allocation. The third is the mutable IOBuffer object.
 No high-level constructor or string encoder is supplied as a callback. -/
@@ -15252,7 +15252,7 @@ instance bufferErrors : MonadExceptOf JuliaLean.base.iobuffer.IOErr
     | result => result
 
 /-- Actual jl_alloc_string size checks and raw allocation outcome,
-base/strings/string.jl:184-185. Bytes in fresh uninitialized storage are arbitrary.
+base/strings/string.jl:166-167. Bytes in fresh uninitialized storage are arbitrary.
 This directly repairs the always-successful allocator in the old installed
 strings.io.newBufferState without changing that frozen declaration. -/
 -- Source: base/strings/string.jl:166-167 @ fde6b21ac586989298989da029d63d1825c4ae6a
@@ -16364,7 +16364,7 @@ def trackedPointer (image : Image) : Ptr (JInt .u8) :=
         (JInt.wrap .i64 (Int.ofNat (8 * position.val))))) (JInt.wrap .u64 0)⟩
 
 /-- Existing raw global-address and string-pointer primitive inputs for
-base/options.jl:86 and base/strings/string.jl:176-179. Both reads use one shared
+base/options.jl:86 and base/c.jl:94-97. Both reads use one shared
 byte heap; tracked_path may point into any readable C-string region, including
 an alias of another region. The readable global object is a representation
 invariant. strlen and allocation retain their installed C primitive interface;
@@ -16782,7 +16782,7 @@ def stringBytes (storage : StringStorage) : Bytes :=
   (storage.heap.readBytes 1 storage.size.val.toNat).map
     (fun byte => UInt8.ofNat byte.val.toNat)
 
-/-- Actual _string_n conversion/allocation, base/strings/string.jl:184-185.
+/-- Actual _string_n conversion/allocation, base/strings/string.jl:166-167.
 No artificial JStr bound or allocation-success premise is introduced. The raw
 allocator and arbitrary fresh bytes are the existing native boundary inputs.
 The zero-length singleton and C overflow guard are handled by jlAllocString;
@@ -17289,7 +17289,7 @@ UInt128 shift dispatch; both `% UInt64` operations select the installed
 generated BitInteger type-remainder methods. The high argument is evaluated
 before the low argument. No Julia integer operation uses an unbounded Int.
 The accepted-image set and all C effects remain the explicit existing
-CoverageOps.acceptPlainCoverageCache boundary, src/coverage.c:277-294. -/
+CoverageOps.acceptPlainCoverageCache boundary, src/coverage.c:277-296. -/
 -- Source: base/loading.jl:2183-2184 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- accept_plain_coverage_cache(build_id::UInt128) =
 --     @ccall jl_coverage_accept_plain_image(((build_id >> 64) % UInt64)::UInt64, (build_id % UInt64)::UInt64)::Cvoid
@@ -22357,7 +22357,7 @@ structure CacheFacts where
   deriving DecidableEq, Repr
 
 /-- The early rejection sequence of `stale_cachefile`;
-`base/loading.jl:5270-5491`. -/
+`base/loading.jl:5270-5495`. -/
 def staleCache (facts : CacheFacts) : Bool :=
   if !facts.openable then true
   else if !facts.headerCompatible then true
