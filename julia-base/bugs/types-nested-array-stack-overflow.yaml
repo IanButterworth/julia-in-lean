@@ -55,6 +55,7 @@ possible_fix: |
   instantiating.
 duplicates:
   issues:
+    - {number: 66066, state: open, relation: duplicate}
     - {number: 65411, state: merged, relation: related}
     - {number: 64500, state: merged, relation: related}
     - {number: 65227, state: closed, relation: related}
