@@ -346,7 +346,8 @@ partial def agree : Outcome → Outcome → Bool
   | _, _ => false
 
 /-- `agree` with `alphaEqS`: the comparison of the `tf.*` cases. -/
-def agreeScoped : Outcome → Outcome → Bool
+partial def agreeScoped : Outcome → Outcome → Bool
+  | .list xs, .list ys => xs.length == ys.length && (xs.zip ys).all fun (x, y) => agreeScoped x y
   | .val a, .val b => (alphaEqS [] a b).isSome
   | .elt a, .elt b => (eltAlphaEqS [] a b).isSome
   | a, b => agree a b
@@ -975,6 +976,37 @@ def subtypeCase (E : CEnv) (n : Nat) (op : String) (args : Array Json) (next : N
   | "ty.inst" => pure (go (.val <$> instantiateUnionall n T (subOps n T) a b))
   | op => throw s!"unknown op {op}"
 
+/-- The method-table cases of `difftest/compiler/methodmatch.jl` (`src/gf.c`, `src/typemap.c`): insert
+the signatures `ms` in order, then ask for the matches of `args[0]`. A method is written as its
+position in `ms`. The static parameters of a match are not compared: the model does not solve them. -/
+def methodCase (E : CEnv) (n : Nat) (j : Json) (next : Nat) : Except String Outcome := do
+  let T := E.types
+  let sigs ← (← (← getK j "ms").getArr?).toList.mapM decodeVal
+  let q ← decodeVal (← (← getK j "a").getArr?)[0]!
+  let lim ← (← getK j "lim").getInt?
+  let amb ← getBool j "amb"
+  let op ← (← getK j "op").getStr?
+  let ops := gfOps n T
+  let run : CM Outcome := do
+    let mut mt : MethodTable := {}
+    for sig in sigs do
+      mt ← jlMethodTableInsert n T ops mt { sig := sig }
+    let matchOut (m : MethodMatch) : List Outcome :=
+      [.val m.specTypes, .val (.long m.method.uid), .bool m.fullyCovers]
+    match op with
+    | "gf.invoke" =>
+      match (← jlGfInvokeLookupWorlds n T ops q mt mt.worldCounter 0 worldMax).1 with
+      | some m => return .list (matchOut m)
+      | none => return .none_
+    | _ =>
+      let (ms?, _, _, ambig) ← jlMatchingMethods n T ops q mt lim amb mt.worldCounter 0 worldMax
+      match ms? with
+      | some ms => return .list (.bool ambig :: (ms.map matchOut).flatten)
+      | none => return .none_
+  match run.run next with
+  | .ok (o, _) => return o
+  | .error e => return classifyC e
+
 /-- Replace the parameters of the DataTypes in `got` by those of `exp` where the type cache may have
 returned an older type: `typekey_eq` (src/jltypes.c) accepts parameters that are `==` but not egal,
 except for `Type{T}` in a `Tuple`. Which type is older depends on the history of the process, which
@@ -1053,6 +1085,7 @@ def runCase (E : CEnv) (j : Json) : Except String (Outcome × Outcome) := do
     | op =>
       if op.startsWith "eff." then effectsCase op args
       else if op.startsWith "ty." then subtypeCase E fuel op args next
+      else if op.startsWith "gf." then methodCase E fuel j next
       else if op.startsWith "inl." then InlDiff.inliningCase op args
       else typelimitsCase E n L op args next
   return (got, exp)
@@ -1997,12 +2030,17 @@ def main : IO UInt32 := do
         match res with
         | .error e => stdout.putStrLn (Json.mkObj [("id", id), ("error", e)]).compress
         | .ok (got, exp, paths) =>
-          let (got, paths) := match got, exp with
-            | .val a, .val b =>
-              if !op.startsWith "ty." || agreeScoped got exp then (got, paths)
-              else (.val (adoptCached E.types 1000000000 a b), ["typecache"])
-            | _, _ => (got, paths)
-          if (if isTf || op.startsWith "ty." then agreeScoped got exp else agree got exp) then
+          let isTy := op.startsWith "ty." || op.startsWith "gf."
+          let adopt : Outcome × Outcome → Outcome
+            | (.val a, .val b) => .val (adoptCached E.types 1000000000 a b)
+            | (o, _) => o
+          let (got, paths) :=
+            if !isTy || agreeScoped got exp then (got, paths)
+            else match got, exp with
+            | .list xs, .list ys =>
+              if xs.length == ys.length then (.list ((xs.zip ys).map adopt), ["typecache"]) else (got, paths)
+            | _, _ => (adopt (got, exp), ["typecache"])
+          if (if isTf || isTy then agreeScoped got exp else agree got exp) then
             let extra := if paths.isEmpty then [] else [("paths", Json.arr (paths.map Json.str).toArray)]
             stdout.putStrLn (Json.mkObj ([("id", id), ("agree", true)] ++ extra)).compress
           else
