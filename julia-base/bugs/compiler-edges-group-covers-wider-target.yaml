@@ -58,7 +58,8 @@ cause: |
   JuliaLean.Proofs.Compiler.src.stmtinfo.materializeKeepsDispatch_refuted.
   The flattening came with JuliaLang/julia#62359. On 1.12 and 1.13 all three
   callers are stale, for another reason: the edge lists are complete there, and
-  the verifier accepts them.
+  the verifier accepts them. On 1.13 that fits
+  compiler-reinfer-promote-wider-instance.
 possible_fix: |
   Mark a target of a group as seen only when the group covers it, that is when
   it is a MethodInstance or CodeInstance whose specTypes <: atype.
