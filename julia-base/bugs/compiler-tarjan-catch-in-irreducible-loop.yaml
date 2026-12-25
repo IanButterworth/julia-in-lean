@@ -52,7 +52,8 @@ cause: |
 possible_fix: |
   Add `pred == 0 && continue` to the loop, as at line 252.
 duplicates:
-  issues: []
+  issues:
+    - {number: 66074, state: open, relation: related}
   queries: ["_bb_externally_reachable", "BoundsError tarjan", "CFGReachability virtual predecessor", "irinterp BoundsError try catch", "irreducible loop try catch internal error"]
 lean:
   property: JuliaLean.Proofs.Compiler.src.ssair.tarjan.KillEdgeReturns

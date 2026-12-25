@@ -65,6 +65,7 @@ possible_fix: |
   it is a MethodInstance or CodeInstance whose specTypes <: atype.
 duplicates:
   issues:
+    - {number: 66076, state: open, relation: duplicate}
     - {number: 62359, relation: related}
     - {number: 63689, relation: related}
     - {number: 64244, relation: related}

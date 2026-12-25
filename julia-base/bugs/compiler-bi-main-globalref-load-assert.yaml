@@ -56,6 +56,7 @@ possible_fix: |
   (`@assert !image_backedges_only || b.globalref.mod === Core.Main`).
 duplicates:
   issues:
+    - {number: 66075, state: open, relation: duplicate}
     - {number: 65011, relation: related}
   queries: ["image_backedges_only", "AssertionError image_backedges_only", "scan_new_method", "Main GlobalRef package load assertion", "prs: the same queries"]
 lean:

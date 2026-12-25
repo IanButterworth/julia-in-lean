@@ -46,7 +46,8 @@ cause: |
 possible_fix: |
   Do not drop a block whose only successor is the block itself.
 duplicates:
-  issues: []
+  issues:
+    - {number: 66077, state: open, relation: duplicate}
   queries: ["cfg_simplify hang", "cfg_simplify infinite loop", "cfg_simplify self loop empty block", "compile hang @goto infinite loop", "dropped_bbs worklist", "bb_rename_succ"]
 lean:
   property: JuliaLean.Proofs.Compiler.src.ssair.passes.RenameLoopEnds

@@ -39,6 +39,7 @@ possible_fix: |
   Test `from >= to`.
 duplicates:
   issues:
+    - {number: 66073, state: open, relation: related}
     - {number: 63890, state: merged, relation: related}
   queries: ["handle_control_backedge", "terminates effect self loop goto", "goto itself infinite loop terminates effect", "infinite loop removed wrong result"]
 lean:

@@ -69,6 +69,7 @@ possible_fix: |
   has_ambig == 0 (from reading, not reproduced).
 duplicates:
   issues:
+    - {number: 66078, state: open, relation: duplicate}
     - {number: 58825, relation: related}
     - {number: 62396, relation: related}
     - {number: 65326, relation: related}

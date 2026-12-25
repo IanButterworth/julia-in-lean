@@ -64,6 +64,7 @@ possible_fix: |
   check_inconsistentcy! over a plain BitSet.
 duplicates:
   issues:
+    - {number: 66072, state: open, relation: related}
     - {number: 56201, relation: related, title: "use stmt instead of `Instruction` in `populate_def_use_map!`"}
   queries: ["BitSetBoundedMinPrioritySet", "BitSetBoundedMinPrioritySet iterate", "check_inconsistentcy", "PostOptAnalysisState inconsistent", "ipo_dataflow_analysis consistent", "consistent effect loop phi wrong"]
 lean:
