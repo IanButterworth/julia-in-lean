@@ -31,11 +31,11 @@ structure WorldRange where
 
 /-- `WorldRange()`, `WorldRange(w::UInt)`, `WorldRange(r::UnitRange)`
 
-Julia source: Compiler/src/cicache.jl:7-9 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/cicache.jl:7-9 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 WorldRange() = WorldRange(typemin(UInt), typemax(UInt))
 WorldRange(w::UInt) = WorldRange(w, w)
-WorldRange(r::UnitRange) = WorldRange(first(r), last(r))
+WorldRange(r::UnitRange) = WorldRange(r.start, r.stop)
 ```
 Only ranges of `UInt` endpoints are modelled. A `UnitRange` built from `start` and `stop`
 has `last` equal to `stop`, or to `start - 1` when `stop < start` (`base/range.jl`, the

@@ -26,6 +26,18 @@ namespace JuliaLean.Compiler.Reinfer
 
 open JuliaLean.C JuliaLean.Compiler.CICache
 
+/-- `image_deps_unreplaced(image)`
+
+Julia source: Compiler/src/reinfer.jl:20-22 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+# Check whether `image` and its dependencies have no replaced bindings, allowing
+# fast validation. For an unknown image, check all images.
+image_deps_unreplaced(image::UInt) = ccall(:jl_linkage_blob_deps_replaced, Cint, (Csize_t,), image) == 0
+```
+-/
+def imageDepsUnreplaced (O : Oracle) (image : Nat) : Except String Bool := do
+  return !(← O.linkageBlobDepsReplaced image)
+
 /-- The memoized lookup `VerifyMethodLookup`.
 
 Julia source: Compiler/src/reinfer.jl:45-54 @ fde6b21ac586989298989da029d63d1825c4ae6a
@@ -338,38 +350,26 @@ end
 -/
 def methodInExpecteds (m : Nat) (expected : List Nat) : Bool := expected.contains m
 
-/-- `eachinterference(m, cutoff)` iterated to the end: the assigned entries, stopping before the
-first one whose method's `primary_world` is past `cutoff`.
+/-- `eachinterference(m)` iterated to the end: the assigned entries.
 
-Julia source: Compiler/src/reinfer.jl:509-525 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/reinfer.jl:565-576 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # Iterate a method's `interferences` set. The set is an idset used append-only,
-# in method-definition order. Iteration therefore stops at the first
-# unassigned slot and, given a world cutoff, at the first entry defined in a
-# future world (which hides all later ones too).
+# so iteration stops at the first unassigned slot.
 struct EachInterference
     interferences::Memory{Any}
-    cutoff::UInt # typemax(UInt) means no world cutoff
 end
-eachinterference(m::Method, cutoff::UInt=typemax(UInt)) = EachInterference(m.interferences, cutoff)
+eachinterference(m::Method) = EachInterference(m.interferences)
 function Base.iterate(ei::EachInterference, k::Int=1)
     interferences = ei.interferences
     k > length(interferences) && return nothing
     isassigned(interferences, k) || return nothing # no more entries
-    interference_method = interferences[k]::Method
-    ei.cutoff < interference_method.primary_world && return nothing # this and later entries are for a future world
-    return interference_method, k + 1
+    return interferences[k]::Method, k + 1
 end
 ```
 -/
-def eachinterference (H : Heap) (m : MethodR) (cutoff : Nat := typemaxUInt) :
-    Except String (List MethodR) := do
-  let mut out : Array MethodR := #[]
-  for k in m.interferences do
-    let im ← H.method k
-    if cutoff < im.primaryWorld then break
-    out := out.push im
-  return out.toList
+def eachinterference (H : Heap) (m : MethodR) : Except String (List MethodR) :=
+  m.interferences.mapM H.method
 
 /-- `method_in_interferences(method2, method1)`: `method2` is in `method1`'s set.
 
@@ -554,9 +554,9 @@ def hasEmptySetCover (O : Oracle) (H : Heap) (im : MethodR) (ti : Val)
         if ← O.sub ti meth2.sig then return true
   return false
 
-/-- `morespecific_cannot_cycle(interference_method, world)`
+/-- `morespecific_cannot_cycle(interference_method)`
 
-Julia source: Compiler/src/reinfer.jl:678-700 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/reinfer.jl:729-751 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # Require every strictly morespecific method of the removed `interference_method` to have an empty
 # interference set itself: like the cover found by `has_empty_set_cover`, such a method
@@ -568,8 +568,8 @@ Julia source: Compiler/src/reinfer.jl:678-700 @ f755f49a9e41380d7da126b3c1db9fe7
 # invisible members and they survive into the result): detecting that re-entry edge
 # directly would mean intersecting `interference_method`'s own set against sig -- the full
 # lookup's price.
-function morespecific_cannot_cycle(interference_method::Method, world::UInt)
-    for msp in eachinterference(interference_method, world)
+function morespecific_cannot_cycle(interference_method::Method)
+    for msp in eachinterference(interference_method)
         # the iteration supplies `msp ∈ interference_method`'s set, which is the first
         # half of `method_morespecific_recorded(msp, interference_method)`, so this only
         # needs to now check the second half
@@ -583,15 +583,15 @@ function morespecific_cannot_cycle(interference_method::Method, world::UInt)
 end
 ```
 -/
-def morespecificCannotCycle (H : Heap) (im : MethodR) (world : Nat) : Except String Bool := do
-  for msp in ← eachinterference H im world do
+def morespecificCannotCycle (H : Heap) (im : MethodR) : Except String Bool := do
+  for msp in ← eachinterference H im do
     if msp.interferencesLen != 0 then
       if !(← methodInInterferences H im msp) then return false
   return true
 
-/-- `newmethod_removed_silently(meth, interference_method, ti, sig, expected, world)`
+/-- `newmethod_removed_silently(meth, interference_method, ti, sig, expected)`
 
-Julia source: Compiler/src/reinfer.jl:578-610 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/reinfer.jl:629-661 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # The unexpected `interference_method` (the new method), recorded in expected method
 # `meth`'s interference set, intersects the queried `sig` over the nonempty `ti`. Decide
@@ -613,7 +613,7 @@ Julia source: Compiler/src/reinfer.jl:578-610 @ f755f49a9e41380d7da126b3c1db9fe7
 #    which is either rejected by the conditions below or by `morespecific_cannot_cycle`,
 #    are provably not on any cycle.
 function newmethod_removed_silently(meth::Method, interference_method::Method, @nospecialize(ti), @nospecialize(sig),
-                                    expected::Vector{Method}, world::UInt)
+                                    expected::Vector{Method})
     # the caller's scan supplies `interference_method ∈ meth`'s set, so this single probe
     # decides `method_morespecific_recorded(interference_method, meth)`: found means the
     # two are mutually ambiguous, absent means the new method strictly beats `meth`
@@ -624,25 +624,26 @@ function newmethod_removed_silently(meth::Method, interference_method::Method, @
     # bail, so it runs before the morespecific list scan (each probe of which is a linear set
     # scan of its own).
     has_empty_set_cover(interference_method, ti, expected) || return false
-    return morespecific_cannot_cycle(interference_method, world)
+    return morespecific_cannot_cycle(interference_method)
 end
 ```
 -/
 def newmethodRemovedSilently (O : Oracle) (H : Heap) (meth im : MethodR) (ti sig : Val)
-    (expected : List MethodR) (world : Nat) : Except String Bool := do
+    (expected : List MethodR) : Except String Bool := do
   if ← methodInInterferences H meth im then
     if !(← expectedIsMinmax O H meth im sig expected) then return false
   if !(← hasEmptySetCover O H im ti expected) then return false
-  morespecificCannotCycle H im world
+  morespecificCannotCycle H im
 
 /-- `verify_call_lookup(sig, lim, world, workspace, memoize)`
 
-Julia source: Compiler/src/reinfer.jl:702-725 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/reinfer.jl:753-777 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # `_methods_by_ftype` for `sig`, memoized in `workspace` unless the debug log is on (the log
 # path mutates the result vector). A cached answer is reused when its validity range covers
 # `world`, since the matches are the same in every world of that range.
 function verify_call_lookup(@nospecialize(sig), lim::Int, world::UInt, workspace::VerifyMethodWorkspace, memoize::Bool)
+    memoize &= !isdispatchtuple(sig) # ml_matches is already memoized better
     if memoize
         cached = get(workspace.lookups, sig, nothing)
         if cached !== nothing && cached.lim == lim
@@ -667,6 +668,7 @@ end
 -/
 def verifyCallLookup (O : Oracle) (sig : Sig) (lim : Int) (world : Nat) (memoize : Bool) :
     VM (Option (List Nat) × Nat × Nat × Int) := do
+  let memoize := memoize && !(← liftE (O.isdispatchtuple sig.t))
   if memoize then
     if let some cached := (← getWS).lookups.lookup sig.oid then
       if cached.lim == lim then
@@ -690,7 +692,7 @@ def svecRef (es : Array Edge) (k : Nat) : VM Edge :=
 image)`: the world range over which the matches of `sig` are the `n` expected methods at
 `expecteds[i:i+n-1]`.
 
-Julia source: Compiler/src/reinfer.jl:727-892 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/reinfer.jl:779-937 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # Return true if a call to `sig` was the same matches as `expecteds` when run in `world` as it was in `image`.
 # `image` is the linkage blob owning the code instance for the caller of this edge
@@ -767,19 +769,12 @@ function verify_call(@nospecialize(sig), expecteds::Core.SimpleVector, i::Int, n
                 if interference_minworld < meth.primary_world
                     interference_minworld = meth.primary_world
                 end
-                # manual `eachinterference(meth, world)`: the deleted-entry check
-                # below runs before the world cutoff, so a deleted future-world
-                # entry conservatively fails the fast path instead of being hidden
-                interferences = meth.interferences
-                for k = 1:length(interferences)
-                    isassigned(interferences, k) || break # no more entries
-                    interference_method = interferences[k]::Method
+                for interference_method in eachinterference(meth)
                     if !method_is_latest_which(interference_method)
                         # detected a deleted interference_method, so need the full lookup to compute minworld
                         interference_fast_path_success = false
                         break
                     end
-                    world < interference_method.primary_world && break # this and later entries are for a future world
                     if !method_in_expecteds(interference_method, expected)
                         # if interference_method was visible in `image` already, it must have already been considered
                         # and isn't unexpected now, which is a quick test to verify
@@ -798,7 +793,7 @@ function verify_call(@nospecialize(sig), expecteds::Core.SimpleVector, i::Int, n
                             # when the edge was recorded, so a `possibly_ambiguous` edge
                             # whose recorded ambiguity involves an unexpected method always
                             # falls through to the full lookup.
-                            if !newmethod_removed_silently(meth, interference_method, ti, sig, expected, world)
+                            if !newmethod_removed_silently(meth, interference_method, ti, sig, expected)
                                 interference_fast_path_success = false
                                 break
                             end
@@ -910,19 +905,17 @@ def verifyCall (O : Oracle) (sig : Sig) (expecteds : Array Edge) (i n : Nat) (wo
       for meth in expectedL do
         if interferenceMinworld < meth.primaryWorld then
           interferenceMinworld := meth.primaryWorld
-        for k in meth.interferences do
-          let im ← liftE (H.method k)
+        for im in ← liftE (eachinterference H meth) do
           if !methodIsLatestWhich im then
             success := false
             break
-          if world < im.primaryWorld then break
           if !methodInExpecteds im.uid expectedIds then
             if ← liftE (methodInImageDeps O im image) then
               emit (.path "call:interference-image-dep")
               continue
             let ti ← liftE (O.isect sig.t im.sig)
             if !(ti matches .bottom) then
-              let silent ← liftE (newmethodRemovedSilently O H meth im ti sig.t expectedL world)
+              let silent ← liftE (newmethodRemovedSilently O H meth im ti sig.t expectedL)
               emit (.path (if silent then "call:removed-silently" else "call:not-silent"))
               if !silent then
                 success := false
@@ -1019,7 +1012,7 @@ def setAt {α : Type} (a : Array α) (k : Nat) (x : α) : Array α := a.set! (k 
 
 /-- One `:init_and_process_callees` step for the state at `currentDepth`.
 
-Julia source: Compiler/src/reinfer.jl:233-356 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/reinfer.jl:247-379 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
         if work.stage == :init_and_process_callees
             # Initialize state and handle early returns
@@ -1053,8 +1046,7 @@ Julia source: Compiler/src/reinfer.jl:233-356 @ f755f49a9e41380d7da126b3c1db9fe7
 
             # Check for invalidation of GlobalRef edges
             if (initial.def.did_scan_source & 0x1) == 0x0
-                backedges_only = unsafe_load(cglobal(:jl_first_image_replacement_world, UInt)) == typemax(UInt)
-                scan_new_method!(initial.def, validation_world, backedges_only)
+                scan_new_method!(initial.def, validation_world, image_deps_unreplaced(initial.image))
             end
             if (initial.def.did_scan_source & 0x4) != 0x0
                 maxworld = 0
@@ -1097,6 +1089,16 @@ Julia source: Compiler/src/reinfer.jl:233-356 @ f755f49a9e41380d7da126b3c1db9fe7
                         edge = sig
                     elseif edge isa Core.Binding
                         j += 1
+                        if isdefined(edge, :partitions)
+                            # The usual case: the binding still has the leaf partition it had at
+                            # the require world. The access range is then that partition's, which
+                            # constrains neither end of the range found so far.
+                            let p = edge.partitions
+                                if p.min_world <= get_require_world() && p.max_world == typemax(UInt) && is_leaf_partition(p)
+                                    continue
+                                end
+                            end
+                        end
                         # Check that what of and how this code accessed the leaf partition is still valid.
                         wr = binding_access_range_at(edge, validation_world)
                         if min_world(wr) > get_require_world()
@@ -1177,8 +1179,7 @@ def initAndProcessCallees (O : Oracle) (validationWorld currentDepth : Nat) : VM
   let mut maxworld := validationWorld
   let defR ← liftE (H.method initial.def_)
   if defR.didScanSource &&& 0x1 == 0 then
-    let backedgesOnly := H.firstImageReplacementWorld == typemaxUInt
-    scanNewMethod O initial.def_ validationWorld backedgesOnly
+    scanNewMethod O initial.def_ validationWorld (← liftE (imageDepsUnreplaced O initial.image))
   let defR ← liftE ((← getHeap).method initial.def_)
   if defR.didScanSource &&& 0x4 != 0 then
     emit (.path "method:globalref-flag")
@@ -1218,6 +1219,12 @@ def initAndProcessCallees (O : Oracle) (validationWorld currentDepth : Nat) : VM
         j := j + 2 + nmatches
       | .binding b =>
         j := j + 1
+        let br ← liftE ((← getHeap).bindingR b)
+        if let p :: _ := br.partitions then
+          if p.minWorld ≤ (← getHeap).requireWorld && p.maxWorld == typemaxUInt &&
+              isLeafPartition p then
+            emit (.path "method:binding-leaf")
+            continue
         let wr ← bindingAccessRangeAt O b validationWorld
         if wr.minWorld > (← getHeap).requireWorld then
           emit (.path "method:binding-reject")
@@ -1251,7 +1258,7 @@ def initAndProcessCallees (O : Oracle) (validationWorld currentDepth : Nat) : VM
 
 /-- One `:recursive_phase` step.
 
-Julia source: Compiler/src/reinfer.jl:358-380 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/reinfer.jl:381-436 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
         elseif work.stage == :recursive_phase
             # Find next CodeInstance edge that needs processing
@@ -1262,6 +1269,39 @@ Julia source: Compiler/src/reinfer.jl:358-380 @ f755f49a9e41380d7da126b3c1db9fe7
                 recursive_index += 1
 
                 if edge isa CodeInstance
+                    max_valid2 = edge.max_world
+                    if max_valid2 ≠ WORLD_AGE_REVALIDATION_SENTINEL
+                        # This callee is already validated, like most (those of the images loaded
+                        # before this one): fold its range into this one's here, as
+                        # `:return_to_parent` would after a child state that returns it at once.
+                        min_valid2 = edge.min_world
+                        result = workspace.result_states[current_depth]
+                        minworld, maxworld = result.result_minworld, result.result_maxworld
+                        if min_valid2 ≤ minworld ≤ max_valid2 && maxworld ≤ max_valid2
+                            continue # it constrains nothing
+                        end
+                        cause = work.cause
+                        if minworld < min_valid2
+                            minworld = min_valid2
+                        end
+                        if minworld > max_valid2
+                            max_valid2 = 0
+                        end
+                        if maxworld > max_valid2
+                            cause = edge
+                            maxworld = max_valid2
+                        end
+                        workspace.result_states[current_depth] = VerifyMethodResultState(result.child_cycle, minworld, maxworld)
+                        if max_valid2 == 0
+                            # found what we were looking for, so terminate early
+                            work = VerifyMethodWorkState(work.depth, cause, recursive_index, :cleanup)
+                            workspace.work_states[current_depth] = work
+                            found_child = true
+                            break
+                        end
+                        work = VerifyMethodWorkState(work.depth, cause, recursive_index, :recursive_phase)
+                        continue
+                    end
                     # Create child state and add to stack
                     workspace.work_states[current_depth] = VerifyMethodWorkState(work.depth, work.cause, recursive_index, :recursive_phase)
                     push!(workspace.initial_states, VerifyMethodInitialState(edge))
@@ -1281,7 +1321,7 @@ Julia source: Compiler/src/reinfer.jl:358-380 @ f755f49a9e41380d7da126b3c1db9fe7
 def recursivePhase (currentDepth : Nat) : VM Nat := do
   let ws ← getWS
   let initial ← wsGet ws.initialStates currentDepth "initial"
-  let work ← wsGet ws.workStates currentDepth "work"
+  let mut work ← wsGet ws.workStates currentDepth "work"
   let mut recursiveIndex := work.recursiveIndex
   -- each pass advances `recursiveIndex`, so `callees.size` passes reach the end; a bounded `for`
   -- rather than `while` keeps the step reducible in proofs
@@ -1290,6 +1330,31 @@ def recursivePhase (currentDepth : Nat) : VM Nat := do
     let edge ← svecRef initial.callees recursiveIndex
     recursiveIndex := recursiveIndex + 1
     if let .ci e := edge then
+      let c ← liftE ((← getHeap).ciR e)
+      let mut maxValid2 := c.maxWorld
+      if maxValid2 != worldAgeRevalidationSentinel then
+        let minValid2 := c.minWorld
+        let result ← wsGet (← getWS).resultStates currentDepth "result"
+        let mut minworld := result.resultMinworld
+        let mut maxworld := result.resultMaxworld
+        if minValid2 ≤ minworld && minworld ≤ maxValid2 && maxworld ≤ maxValid2 then
+          emit (.path "method:callee-no-constraint")
+          continue
+        emit (.path "method:callee-folded")
+        let mut cause := work.cause
+        if minworld < minValid2 then minworld := minValid2
+        if minworld > maxValid2 then maxValid2 := 0
+        if maxworld > maxValid2 then
+          cause := e
+          maxworld := maxValid2
+        let r : ResultState := ⟨result.childCycle, minworld, maxworld⟩
+        modifyWS fun ws => { ws with resultStates := setAt ws.resultStates currentDepth r }
+        if maxValid2 == 0 then
+          let w : WorkState := ⟨work.depth, cause, recursiveIndex, .cleanup⟩
+          modifyWS fun ws => { ws with workStates := setAt ws.workStates currentDepth w }
+          return currentDepth
+        work := ⟨work.depth, cause, recursiveIndex, .recursivePhase⟩
+        continue
       let st ← mkInitialState e
       let w : WorkState := ⟨work.depth, work.cause, recursiveIndex, .recursivePhase⟩
       modifyWS fun ws => { ws with
@@ -1510,7 +1575,7 @@ def verifyMethod (O : Oracle) (fuel : Nat) (codeinst validationWorld : Nat) :
 
 /-- `verify_method_graph(codeinst, validation_world, workspace)`
 
-Julia source: Compiler/src/reinfer.jl:149-163 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/reinfer.jl:163-177 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function verify_method_graph(codeinst::CodeInstance, validation_world::UInt, workspace::VerifyMethodWorkspace)
     @assert isempty(workspace.stack) "workspace corrupted"
@@ -1518,7 +1583,7 @@ function verify_method_graph(codeinst::CodeInstance, validation_world::UInt, wor
     @assert isempty(workspace.initial_states) "workspace corrupted"
     @assert isempty(workspace.work_states) "workspace corrupted"
     @assert isempty(workspace.result_states) "workspace corrupted"
-    child_cycle, minworld, maxworld = verify_method(codeinst, validation_world, workspace)
+    child_cycle, _minworld, _maxworld = verify_method(codeinst, validation_world, workspace)
     @assert child_cycle == 0
     @assert isempty(workspace.stack) "workspace corrupted"
     @assert isempty(workspace.visiting) "workspace corrupted"
@@ -1598,24 +1663,43 @@ def scanNewCode (O : Oracle) (fuel : Nat) (internal : List InternalItem) : VM Un
 
 /-- `insert_backedges(internal_methods)`
 
-Julia source: Compiler/src/reinfer.jl:117-126 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/reinfer.jl:121-140 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # Restore backedges to external targets
 # `internal_methods` = [caller1, ...], the list of worklist-owned code instances internally
 function insert_backedges(internal_methods::Vector{Any})
     # determine which CodeInstance objects are still valid in our image
     # to enable any applicable new codes
-    backedges_only = unsafe_load(cglobal(:jl_first_image_replacement_world, UInt)) == typemax(UInt)
-    scan_new_methods!(internal_methods, get_world_counter(), backedges_only)
+    isempty(internal_methods) && return nothing
+    image = external_blob_index(internal_methods[1])
+    # Read the world before checking for replacements. Replacements are recorded
+    # before their world is published, so the check covers all replacements in `world`.
+    world = get_world_counter()
+    backedges_only = image_deps_unreplaced(image)
+    if backedges_only && !generating_output()
+        defer_image_scans!(internal_methods, image, world)
+    else
+        # Install backedges before serializing an image.
+        scan_new_methods!(internal_methods, world, backedges_only)
+    end
     scan_new_code!(internal_methods, VerifyMethodWorkspace())
     nothing
 end
 ```
 -/
 def insertBackedges (O : Oracle) (fuel : Nat) (internal : List InternalItem) : VM Unit := do
+  let first :: _ := internal | return
   let H ← getHeap
-  let backedgesOnly := H.firstImageReplacementWorld == typemaxUInt
-  scanNewMethods O internal H.worldCounter backedgesOnly
+  let image ← match first with
+    | .method m => do let m ← liftE (H.method m); pure m.blob
+    | .ci c => do let c ← liftE (H.ciR c); pure c.blob
+    | .other => pure typemaxUInt
+  let world := H.worldCounter
+  let backedgesOnly ← liftE (imageDepsUnreplaced O image)
+  if backedgesOnly && !H.generatingOutput then
+    deferImageScans O internal image world
+  else
+    scanNewMethods O internal world backedgesOnly
   modifyWS fun _ => {}
   scanNewCode O fuel internal
 
