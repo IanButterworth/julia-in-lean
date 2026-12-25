@@ -1,5 +1,5 @@
 # Differential test of the cache-file part of the `base/loading.jl` model
-# (`JuliaLean/base/loading.lean`) against the pinned Julia, through `LoadingDiff.lean`.
+# (`JuliaLean/base/loading.lean`) against the Julia it runs in, through `LoadingDiff.lean`.
 #
 # Usage, from julia-base:
 #     $JULIA difftest/base/loading.jl --cases 17000 --seed 1
@@ -27,17 +27,18 @@
 # them (repro/compiler-loading-clone-targets-oob.jl). The model's callees are answered from
 # tables Julia computes in the same state; see LoadingDiff.lean.
 #
-# Runs (pinned Julia 1.15.0-DEV.184, f755f49a9e41, on the build machine, 2026-11-10):
-#   seed 1: 17000 / 17000 agree (59 s)
-#   seed 2: 17000 / 17000 agree (63 s)
-#   seed 3: 17000 / 17000 agree (66 s)
-# Rerun after the review fixes (one UInt8 conversion in _cacheflag_to_uint8, last duplicate key of
-# Dict(modules), the preloaded-dependency @assert, literal PkgId("")), same Julia, 2026-11-10:
-#   seed 1, 2, 3: 17000 / 17000 agree each
-# Each seed: ~2800 stale_cachefile cases: fresh, 17 rejection reasons and 4 exception classes
-# in every seed; unresolved_depot and dep_loaded_incompatible in one seed; never julia_version,
-# cpu_target, pkgimages_disabled, ocache_checksum_invalid or dep_buildid_mismatch. ~2500 header/deps/srctext cases on real and damaged files, ~1200
-# find_all/freshest/isrelocatable, ~5000 depot-path and ~1400 CacheFlags cases.
+# Runs (Julia 1.15.0-DEV.1444, fde6b21ac586, on the build machine, 2026-12-24):
+#   seed 1: 17000 / 17000 agree (27 s)
+#   seed 2: 17000 / 17000 agree (33 s)
+#   seed 3: 17000 / 17000 agree (28 s)
+#   seed 4: 17000 / 17000 agree (27 s)
+# Each seed: ~5100 stale_cachefile cases (about 1700 fresh or without a reason, the rest over 18
+# rejection reasons and 6 exception classes), ~4200 header/deps/srctext cases on real and damaged
+# files, ~1400 find_all/freshest/isrelocatable, ~5800 depot-path and ~1360 CacheFlags cases. A
+# quarter of the stale cases have pinned builds, so dep_buildid_mismatch is covered. Seen in only
+# one or two seeds: julia_version, unresolved_depot, ocachefile_missing. Never seen: cpu_target,
+# pkgimages_disabled, ocache_checksum_invalid.
+# The earlier runs at f755f49a9e41 (2026-11-10) agreed on 17000 cases for each of seeds 1 to 3.
 
 using Random
 import Base: PkgId, UUID, CacheFlags
@@ -135,6 +136,7 @@ function jtoml(v)
     v isa Bool && return jobj(["t" => "\"Bool\"", "v" => jbool(v)])
     v isa Int64 && return jobj(["t" => "\"Int64\"", "v" => string(v)])
     v isa Float64 && return jobj(["t" => "\"Float64\"", "v" => jfloat(v)])
+    v isa BigInt && return jobj(["t" => "\"BigInt\"", "v" => string(v)])
     v isa String && return jobj(["t" => "\"String\"", "v" => jesc(v)])
     v isa AbstractVector && return jobj(["t" => "\"array\"", "v" => jarr(jtoml.(v))])
     v isa AbstractDict && return jobj(["t" => "\"dict\"",
@@ -165,15 +167,7 @@ function fsent(p::String)
         string(filemode(st)), jhex(st.device), jhex(st.inode), string(fshash(p, st))])
 end
 
-function verify(p)
-    open(p, "r") do io
-        flags = Ref{UInt32}(0)
-        checksum = Ref{UInt32}(0)
-        err = ccall(:jl_read_verify_header, Cint, (Ptr{Cvoid}, Ptr{UInt32}, Ptr{UInt32}, Ptr{Int64}, Ptr{Int64}),
-            io.ios, flags, checksum, Ref{Int64}(), Ref{Int64}())
-        (err, flags[], checksum[], position(io))
-    end
-end
+verify(p) = open(io -> Base.read_cache_header(io) !== nothing, p, "r")
 crcbody(p) = (sz = filesize(p); sz >= 4 ? open(io -> Base._crc32c(io, sz - 4), p, "r") : UInt32(0))
 
 mutable struct Out
@@ -192,9 +186,8 @@ function register!(o::Out, p::String)
     bytes = read(p)
     get(o.files, p, nothing) == bytes && return
     o.files[p] = bytes
-    err, flags, checksum, pos = verify(p)
     emit(o, jobj(["F" => jobj(["p" => jbytes(p), "hex" => jesc(bytes2hex(bytes)),
-        "verify" => jarr(string.([err, flags, checksum, pos])), "crc" => string(crcbody(p))])]))
+        "verify" => jbool(verify(p)), "crc" => string(crcbody(p))])]))
 end
 
 function env!(o::Out, key::String, value::String)
@@ -297,7 +290,7 @@ function session_env!(o::Out, headers; extra_locate=PkgId[])
     env!(o, "depot_path", jarr(jesc.(DEPOT_PATH)))
     env!(o, "loaded", jarr([jmod(M) for (k, M) in Base.loaded_modules]))
     env!(o, "precomp", jarr([jarr([jpkg(k), jarr(jmod.(ms))]) for (k, ms) in Base.loaded_precompiles]))
-    env!(o, "concrete", jarr([jarr([jpkg(k), jhex(b)]) for (k, b) in Base._concrete_dependencies]))
+    env!(o, "pinned", jarr([jarr([jpkg(k), jhex(b)]) for (k, b) in Base.pinned_builds()]))
     idents = String[]
     identerrs = String[]
     locs = String[]
@@ -367,7 +360,7 @@ const RES = joinpath(ROOT, "res")
 mkpath.([D1, D3, ENVDIR, joinpath(ROOT, "ext")])
 
 randuuid() = UUID(rand(rng, UInt128))
-pickvalue() = rand(rng, Any[1, 2, -7, 1.0, 2.5, true, false, "s", "t", Any[1, 2], Any["a"],
+pickvalue() = rand(rng, Any[1, 2, -7, big(2)^130, 1.0, 2.5, true, false, "s", "t", Any[1, 2], Any["a"],
     Dict{String,Any}("x" => 1), Dict{String,Any}("x" => Any[1, 2])])
 
 function gen_packages(n)
@@ -600,10 +593,10 @@ function mutated_copy(p)
     k = rand(rng, 1:3)
     hdr = raw_header(p)
     if k == 1
-        n = rand(rng, 0:min(length(bytes), 600))
+        n = rand(rng, 0:min(length(bytes), 1500))
         bytes = bytes[1:n]
     elseif k == 2 && !isempty(bytes)
-        i = rand(rng, 1:min(length(bytes), 400))
+        i = rand(rng, 1:min(length(bytes), rand(rng, [200, 1500])))
         bytes[i] = rand(rng, [0x00, 0xff, bytes[i] ⊻ 0x01, bytes[i] ⊻ 0x80])
     else
         isempty(bytes) || (i = rand(rng, 1:length(bytes)); bytes[i] ⊻= 0x10)
@@ -739,6 +732,27 @@ end
 
 pkg_of_cachefile(p) = (i = findfirst(g -> occursin("/" * g.name * "/", p), PKGS); i === nothing ? nothing : PKGS[i])
 
+# Builds the precompile driver has loaded, as a precompile worker sees them. The empty paths keep
+# the table's other answers out of use (see `preresolved_table`).
+function pin_builds!(g::GenPkg, h, checksum)
+    pins = Pair{PkgId,UInt128}[]
+    for _ in 1:rand(rng, 1:2)
+        k = rand(rng, 1:3)
+        if k == 1 && h !== nothing && !isempty(h[1]) && checksum !== nothing
+            push!(pins, pkgid(g) => (UInt128(checksum) << 64) | (h[1][1][2] % UInt64))
+        elseif k == 2
+            M = Base.loaded_modules[pkgid(PKGS[1])]
+            push!(pins, pkgid(PKGS[1]) => Base.module_build_id(M))
+        else
+            push!(pins, pkgid(rand(rng, PKGS)) => rand(rng, UInt128))
+        end
+    end
+    Base.PRERESOLVED[] = Base.PreresolvedTable(Base.PreresolvedPkg[], String[], String[],
+        Dict{Tuple{PkgId,String},PkgId}(), Dict{PkgId,Base.PkgLoadSpec}(), Dict{PkgId,String}(),
+        Dict{PkgId,Vector{Pair{String,Vector{PkgId}}}}(), pins)
+    return nothing
+end
+
 function case_stale!(o)
     set_depots!(rand(rng, DEPOT_VARIANTS[1:4]))
     p = rand(rng, cachefiles())
@@ -765,7 +779,7 @@ function case_stale!(o)
         specpath = startswith(p, D2) ? replace(mainfile(g), D1 => D2) : mainfile(g)
         rand(rng) < 0.05 && (specpath = mainfile(rand(rng, PKGS)))
         located = Base.locate_package_load_spec(pkgid(g))
-        ed = rand(rng) < 0.1 || located === nothing ? (1, rand(rng, [10, 13, 14, 15, 16, 300])) :
+        ed = rand(rng) < 0.1 || located === nothing ? rand(rng, [(1, 13), (1, 14), (1, 15)]) :
             located.julia_edition
         spec = Base.PkgLoadSpec(specpath, ed)
         flags = flagsvariant()
@@ -774,19 +788,22 @@ function case_stale!(o)
         verify = rand(rng) < 0.7
         split = rand(rng) < 0.8
         withreasons = rand(rng) < 0.8
+        check_prefs = rand(rng) < 0.9
+        rand(rng) < 0.25 && pin_builds!(g, h, checksum)
         paths, hh = prepare_cachefile!(o, q; spec)
         hh !== nothing && !isempty(hh[6]) && !(bytes2hex(hh[6]) in KNOWN_CLONES) && return
         session_env!(o, [hh])
         fs!(o, paths)
         reasons = withreasons ? Dict{Symbol,Int}() : nothing
         exp = expected(() -> Base.stale_cachefile(modkey, build, spec, q; ignore_loaded,
-                requested_flags=flags, reasons, stalecheck, verify_checksums=verify, split_checksums=split),
+                requested_flags=flags, reasons, stalecheck, verify_checksums=verify, split_checksums=split, check_prefs),
             r -> jstale(r, reasons))
         case!(o, "stale", ["modkey" => jpkg(modkey), "build" => jhex(build), "spec" => jspec(spec),
             "file" => jbytes(q), "flags" => jflags(flags), "reasons" => jbool(withreasons),
             "ignore_loaded" => jbool(ignore_loaded), "stalecheck" => jbool(stalecheck),
-            "verify" => jbool(verify), "split" => jbool(split)], exp)
+            "verify" => jbool(verify), "split" => jbool(split), "prefs" => jbool(check_prefs)], exp)
     finally
+        Base.PRERESOLVED[] = nothing
         undo(); ocundo()
     end
 end
@@ -826,6 +843,7 @@ function case_search!(o)
     undo = rand(rng) < 0.5 ? mutate_inputs!(g) : () -> nothing
     undo === nothing && (undo = () -> nothing)
     try
+        rand(rng) < 0.2 && pin_builds!(g, nothing, nothing)
         prepare_search!(o, pkgid(g))
         k = rand(rng, 1:3)
         if k == 1
@@ -846,6 +864,7 @@ function case_search!(o)
                 expected(() -> Base.isrelocatable(pkgid(g)), jbool))
         end
     finally
+        Base.PRERESOLVED[] = nothing
         undo()
     end
 end
@@ -881,7 +900,9 @@ function global_env!(o::Out)
     env!(o, "stdlib", jesc(Sys.STDLIB))
     env!(o, "dlext", jesc(Base.Libc.Libdl.dlext))
     emit(o, jobj(["ENV" => jobj(["vmajor" => jesc(string(VERSION.major)), "vminor" => jesc(string(VERSION.minor))])]))
-    env!(o, "edition", jarr(string.(collect(Base.VERSION_EDITION))))
+    env!(o, "edition", jarr(string.([VERSION.major, VERSION.minor])))
+    env!(o, "cwd", jesc(pwd()))
+    env!(o, "headerSize", string(sizeof(Base.JIHeader)))
     env!(o, "imageCov", string(ccall(:jl_image_coverage_config, UInt8, ())))
     env!(o, "sysimageCov", string(ccall(:jl_sysimage_coverage_config, UInt8, ())))
     env!(o, "jlCacheFlags", string(ccall(:jl_cache_flags, UInt8, ())))
