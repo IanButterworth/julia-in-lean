@@ -83,13 +83,14 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.optimize.ClampFiniteStaysFinite
   theorem: JuliaLean.Proofs.Compiler.src.optimize.clampFiniteStaysFinite_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  proof: JuliaLean.Proofs.Compiler.src.optimize.clampFiniteStaysFinite_proven
   output: |
-    1.15.0-DEV.184 f755f49a9e41380d7da126b3c1db9fe7f83dd027
-    inline_cost_clamp(3968) = 3968, inline_cost_clamp(3969) = 65535
+    1.15.0-DEV.1444 fde6b21ac586989298989da029d63d1825c4ae6a
+    inline_cost_clamp(3968) = 3968, inline_cost_clamp(3969) = 3968
     three: body cost 3000, inline_cost_model(ir, params, 10^9) = 3008
-    five: body cost 5000, inline_cost_model(ir, params, 10^9) = 65535
-    threshold 10^9: three calls left = 0, five calls left = 1
-    threshold MAX_INLINE_COST (GPUCompiler always_inline): three calls left = 0, five calls left = 1
-    REPRODUCED compiler-inlining-clamp-finite-to-max
+    five: body cost 5000, inline_cost_model(ir, params, 10^9) = 3968
+    threshold 10^9: three calls left = 0, five calls left = 0
+    threshold MAX_INLINE_COST (GPUCompiler always_inline): three calls left = 0, five calls left = 0
+    NOT REPRODUCED compiler-inlining-clamp-finite-to-max

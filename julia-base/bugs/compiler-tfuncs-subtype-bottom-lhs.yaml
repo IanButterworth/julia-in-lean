@@ -88,12 +88,14 @@ lean:
   theorem: ""
   notes: "Found by the soundness smoke test of difftest/compiler/tfuncs.jl. The property is stated as SubtypeTfuncSound (JuliaLean/Proofs/Compiler/src/tfuncs/Refuted.lean, registry entry compiler-tfuncs-subtype-bottom-lhs, status todo) but not refuted in Lean: every counterexample needs jl_isa or jl_subtype on a Union or UnionAll (Union{} isa Type{<:Integer}, Int64 <: String), and those paths of the subtyping model run `while` loops, which are partial and opaque to the kernel. #eval of the model gives the pinned results."
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  # Proves the fixed rule. The full soundness statement, SubtypeTfuncSound, is still todo.
+  proof: JuliaLean.Proofs.Compiler.Tfuncs.subtypeFalseExcludesBottom_proven
   output: |
     Union{} isa Type{<:Integer} = true; Union{} <: String = true
-    code_typed(h, (S,)) = Any[:(return false)]
-    h(S(Union{})) = false
-    code_typed(h2, (S2,)) = Any[:(return false)]
-    h2(S2(Union{})) = false
-    REPRODUCED compiler-tfuncs-subtype-bottom-lhs
+    code_typed(h, (S,)) = Any[:(Base.getfield(_2, :t)), :(Main.:<:(%1, Main.String)), :(return %2)]
+    h(S(Union{})) = true
+    code_typed(h2, (S2,)) = Any[:(Base.getfield(_2, :t)), :(Main.:<:(%1, Main.String)), :(return %2)]
+    h2(S2(Union{})) = true
+    NOT REPRODUCED compiler-tfuncs-subtype-bottom-lhs

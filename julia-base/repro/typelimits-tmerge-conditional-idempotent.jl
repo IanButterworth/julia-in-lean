@@ -37,4 +37,6 @@ println("infer_effects(f) = ", Base.infer_effects(f, (Bool, Bool)), ";  infer_ef
         Base.infer_effects(g, (Bool, Bool)))
 if !CC.:⊑(L, r, c) && !CC.:⊑(L, r2, c2) && ef === UndefVarError && eg === Union{}
     println("REPRODUCED typelimits-tmerge-conditional-idempotent")
+else
+    println("NOT REPRODUCED typelimits-tmerge-conditional-idempotent")
 end

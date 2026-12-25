@@ -67,9 +67,10 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.typelattice.SqsubBottomLeastOptimizer
   theorem: JuliaLean.Proofs.Compiler.src.typelattice.sqsubBottomLeastOptimizer_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  proof: JuliaLean.Proofs.Compiler.src.typelattice.sqsubBottomLeastOptimizer_proven
   output: |
-    optimizer: Union{} ⊑ Const(1) = false, Union{} ⊑ PartialStruct = false
+    optimizer: Union{} ⊑ Const(1) = true, Union{} ⊑ PartialStruct = true
     typeinf:   Union{} ⊑ Const(1) = true
-    REPRODUCED compiler-tl-sqsub-bottom-least-optimizer
+    NOT REPRODUCED compiler-tl-sqsub-bottom-least-optimizer

@@ -69,11 +69,12 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.effects.IsBetterEffectsOrder
   theorem: JuliaLean.Proofs.Compiler.src.effects.isBetterEffectsOrder_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  proof: JuliaLean.Proofs.Compiler.src.effects.isBetterEffectsOrder_proven
   output: |
-    is_better_effects(?c NOTRETURNED, ?c INACCESSIBLEMEMONLY) = true; stronger = false
-    is_better_effects(?c INACCESSIBLEMEMONLY, ?c NOTRETURNED) = true; stronger = false
-    is_better_effects(?c both, ?c INACCESSIBLEMEMONLY) = true; stronger = false
-    is_better_effects(?c NOTRETURNED, ?c both) = false; stronger = true
-    REPRODUCED compiler-effects-is-better-order
+    is_better_effects(?c NOTRETURNED, ?c INACCESSIBLEMEMONLY) = false; stronger = false
+    is_better_effects(?c INACCESSIBLEMEMONLY, ?c NOTRETURNED) = false; stronger = false
+    is_better_effects(?c both, ?c INACCESSIBLEMEMONLY) = false; stronger = false
+    is_better_effects(?c NOTRETURNED, ?c both) = true; stronger = true
+    NOT REPRODUCED compiler-effects-is-better-order

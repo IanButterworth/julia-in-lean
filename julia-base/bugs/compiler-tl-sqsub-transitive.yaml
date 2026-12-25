@@ -77,10 +77,12 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.typelattice.SqsubTransitiveTypeinf
   theorem: JuliaLean.Proofs.Compiler.src.typelattice.sqsubTransitiveTypeinf_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  # The fixed case only. Full transitivity is still refuted, by compiler-tl-sqsub-transitive-cross-slot.
+  proof: JuliaLean.Proofs.Compiler.src.typelattice.constAnyCond_true
   output: |
     Const(true) ⊑ Conditional(1, 0, Any, Union{}) = true
     Conditional(1, 0, Any, Union{}) ⊑ Conditional(1, 0, Any, Int) = true
-    Const(true) ⊑ Conditional(1, 0, Any, Int) = false
-    REPRODUCED compiler-tl-sqsub-transitive
+    Const(true) ⊑ Conditional(1, 0, Any, Int) = true
+    NOT REPRODUCED compiler-tl-sqsub-transitive

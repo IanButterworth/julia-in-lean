@@ -67,7 +67,7 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.abstractlattice.IsValidLatticeTypes
   theorem: JuliaLean.Proofs.Compiler.src.abstractlattice.isValidLatticeTypes_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
   reproduced: true
   output: |
     is_valid_lattice(typeinf_lattice, Int) = false

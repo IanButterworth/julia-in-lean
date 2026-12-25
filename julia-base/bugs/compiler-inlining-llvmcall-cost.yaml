@@ -58,10 +58,11 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.optimize.LlvmcallTableCost
   theorem: JuliaLean.Proofs.Compiler.src.optimize.llvmcallTableCost_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  proof: JuliaLean.Proofs.Compiler.src.optimize.llvmcallTableCost_proven
   output: |
-    1.15.0-DEV.184 f755f49a9e41380d7da126b3c1db9fe7f83dd027
+    1.15.0-DEV.1444 fde6b21ac586989298989da029d63d1825c4ae6a
     T_IFUNC arity: 3:9223372036854775807, maxarg + 1 = -9223372036854775808, T_IFUNC_COST = 10
-    statement 1 (5 args): statement_cost = 20
-    REPRODUCED compiler-inlining-llvmcall-cost
+    statement 1 (5 args): statement_cost = 10
+    NOT REPRODUCED compiler-inlining-llvmcall-cost

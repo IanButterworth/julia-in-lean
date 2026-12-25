@@ -66,12 +66,13 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.effects.EffectFreeIfIamoNamedStates
   theorem: JuliaLean.Proofs.Compiler.src.effects.effectFreeIfIamoNamedStates_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  proof: JuliaLean.Proofs.Compiler.src.effects.effectFreeIfIamoNamedStates_proven
   output: |
     EFFECT_FREE_GLOBALLY == ALWAYS_FALSE | EFFECT_FREE_IF_INACCESSIBLEMEMONLY: true
-    is_effect_free_if_inaccessiblememonly(effect_free = EFFECT_FREE_GLOBALLY) = true
+    is_effect_free_if_inaccessiblememonly(effect_free = EFFECT_FREE_GLOBALLY) = false
     merge_effectbits(EFFECT_FREE_GLOBALLY, EFFECT_FREE_IF_INACCESSIBLEMEMONLY) = 0x03
-    statement 1 gc_preserve_begin: IR_FLAG_EFIIMO set = true
-    statement 3 gc_preserve_end: IR_FLAG_EFIIMO set = true
-    REPRODUCED compiler-effects-effect-free-globally-collision
+    statement 1 gc_preserve_begin: IR_FLAG_EFIIMO set = false
+    statement 3 gc_preserve_end: IR_FLAG_EFIIMO set = false
+    NOT REPRODUCED compiler-effects-effect-free-globally-collision

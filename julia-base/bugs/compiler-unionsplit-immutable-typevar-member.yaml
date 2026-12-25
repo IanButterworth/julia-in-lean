@@ -96,10 +96,13 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.typeutils.IsImmutableTypeSound
   theorem: JuliaLean.Proofs.Compiler.src.typeutils.isImmutableTypeSound_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  # Proves the fixed rule. The full soundness statement, IsImmutableTypeSound, is still todo.
+  proof: JuliaLean.Proofs.Compiler.src.typeutils.isImmutableTypeSpec_proven
   output: |
-    U == Any = true, is_immutable_argtype(U) = true
-    infer_effects(q, (S,)) = (+c,+e,+re,!n,+t,+s,!m,+u,+o,+r)
-    w() after m.a = 2: 2; after m.a = 3: 2 (must be 3)
-    REPRODUCED compiler-unionsplit-immutable-typevar-member
+    1.15.0-DEV.1444 fde6b21ac586989298989da029d63d1825c4ae6a
+    U == Any = true, is_immutable_argtype(U) = false
+    infer_effects(q, (S,)) = (!c,+e,+re,!n,+t,+s,!m,+u,+o,+r)
+    w() after m.a = 2: 2; after m.a = 3: 3 (must be 3)
+    NOT REPRODUCED compiler-unionsplit-immutable-typevar-member

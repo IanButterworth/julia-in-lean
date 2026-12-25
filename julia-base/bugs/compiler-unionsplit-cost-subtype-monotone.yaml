@@ -70,9 +70,10 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.typeutils.UnionsplitEligibleSubtypeMonotone
   theorem: JuliaLean.Proofs.Compiler.src.typeutils.unionsplitEligibleSubtypeMonotone_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
   reproduced: true
   output: |
+    1.15.0-DEV.1444 fde6b21ac586989298989da029d63d1825c4ae6a
     narrow[i] <: wide[i]: true
     cost(wide) = 4, eligible = true; cost(narrow) = 6, eligible = false
     REPRODUCED compiler-unionsplit-cost-subtype-monotone

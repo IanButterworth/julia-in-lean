@@ -98,11 +98,14 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.typeutils.TypesubtractCoversA
   theorem: JuliaLean.Proofs.Compiler.src.typeutils.typesubtractCoversA_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  # Proves the UnionAll case that failed. The full statement, TypesubtractCoversA, is still todo.
+  proof: JuliaLean.Proofs.Compiler.src.typeutils.typesubtractUnionallCovers_proven
   output: |
+    1.15.0-DEV.1444 fde6b21ac586989298989da029d63d1825c4ae6a
     x isa A = true, x isa AR = false
-    typesubtract(A, AR, 4) = Tuple{T, T} where T, x isa it = false
+    typesubtract(A, AR, 4) = A, x isa it = true
     A <: Union{typesubtract(A, AR, 4), AR} = false
-    k(x) through a Ref{A} = 1 (called directly: 2)
-    REPRODUCED compiler-unionsplit-typesubtract-unionall-diagonal
+    k(x) through a Ref{A} = 2 (called directly: 2)
+    NOT REPRODUCED compiler-unionsplit-typesubtract-unionall-diagonal
