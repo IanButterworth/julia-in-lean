@@ -1,5 +1,5 @@
 # Differential test of the Lean model of Compiler/src/ssair/domtree.jl and the CFG edits of
-# Compiler/src/ssair/ir.jl against the pinned Julia (f755f49a9e41380d7da126b3c1db9fe7f83dd027).
+# Compiler/src/ssair/ir.jl against the pinned Julia (fde6b21ac586989298989da029d63d1825c4ae6a).
 #
 # Run from julia-base, after `lake build compilerdiff`:
 #     $JULIA difftest/compiler/domtree.jl \
@@ -46,6 +46,14 @@
 #                        kill 1622, rename 1337); INFO snca_vs_naive=0 dynamic_vs_rebuild=4
 #   The dynamic_vs_rebuild cases are all `domtree_delete_edge!` leaving an idom higher in
 #   the tree than a rebuild gives (a lead for the property work, not a model mismatch).
+#   2026-12-24, compilerdiff at the fde6b21 model, pinned Julia 1.15.0-DEV fde6b21ac5, where
+#   JuliaLang/julia#64518 fixed the stale idoms:
+#   seed 1, 25000 cases: AGREE 25000/25000 (dom 7591, pdom 4963, seq 6165, naive 2549,
+#                        kill 2000, rename 1732); INFO snca_vs_naive=0 dynamic_vs_rebuild=0
+#   seed 2, 25000 cases: AGREE 25000/25000 (dom 7541, pdom 5031, seq 6096, naive 2598,
+#                        kill 1965, rename 1769); INFO snca_vs_naive=0 dynamic_vs_rebuild=0
+#   seed 3, 25000 cases: AGREE 25000/25000 (dom 7662, pdom 5012, seq 6146, naive 2471,
+#                        kill 2052, rename 1657); INFO snca_vs_naive=0 dynamic_vs_rebuild=0
 
 include(joinpath(@__DIR__, "common.jl"))
 using .CFGSer
