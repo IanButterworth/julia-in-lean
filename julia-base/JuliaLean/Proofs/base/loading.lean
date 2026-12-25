@@ -62,32 +62,32 @@ def entries : List Entry := [
   { id := "loading-missing-dependency-stanza", juliaFile := "base/loading.jl"
     juliaFns := ["dep_stanza_get(::Nothing, ::String)"]
     statement := "An absent dependency stanza never resolves a package name."
-    source := "base/loading.jl:1147 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:1238 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven, prop := ``MissingDependencyStanza, thm := some ``missingDependencyStanza_proven },
   { id := "loading-missing-package-literal", juliaFile := "base/loading.jl"
     juliaFns := ["_pkg_str(::Nothing)"]
     statement := "Serializing an absent package produces the Julia literal nothing."
-    source := "base/loading.jl:3682 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:3944 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven, prop := ``MissingPackageLiteral, thm := some ``missingPackageLiteral_proven },
   { id := "loading-string-trigger-exact", juliaFile := "base/loading.jl"
     juliaFns := ["ext_may_load_weakdep(::String, ::String)"]
     statement := "A single String extension trigger authorizes exactly the package with that name."
-    source := "base/loading.jl:782 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:866 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven, prop := ``StringTriggerExact, thm := some ``stringTriggerExact_proven },
   { id := "loading-file-macro-source-information", juliaFile := "base/loading.jl"
     juliaFns := ["@__FILE__"]
     statement := "The file macro retains the parser's filename, including an empty filename, and returns nothing when source information is absent."
-    source := "base/loading.jl:5149-5152 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:5505-5508 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven, prop := ``FileMacroSourceInformation, thm := some ``fileMacroSourceInformation_proven },
   { id := "loading-rejection-counter-increment", juliaFile := "base/loading.jl"
     juliaFns := ["record_reason(::Dict{Symbol,Int}, ::Symbol)"]
     statement := "Recording a reason increments and returns its native wrapping Int64 count, starting at one, while preserving other counters."
-    source := "base/loading.jl:4692-4694 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:5032-5034 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .todo, prop := ``RejectionCounterIncrement },
   { id := "loading-preference-recording-set-semantics", juliaFile := "base/loading.jl"
     juliaFns := ["record_compiletime_preference(::UUID, ::String)"]
     statement := "Recording a compile-time preference inserts the key, preserves other packages' observations, and is idempotent."
-    source := "base/loading.jl:4604-4608 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:4944-4948 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .todo, prop := ``PreferenceRecordingSetSemantics }
 ]
 
@@ -124,7 +124,7 @@ def ShaOrderBindings {X Y E D CI CF V : Type}
 
 /-- SHA1 and SHA256 equality compares the complete represented digest value.
 Julia source: base/loading.jl:120-149 @ fde6b21ac586989298989da029d63d1825c4ae6a
-Julia documentation: base/operators.jl:109-118 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia documentation: base/operators.jl:109-118 @ fde6b21ac586989298989da029d63d1825c4ae6a
 The length hypotheses are the NTuple{20,UInt8}/NTuple{32,UInt8} field invariants;
 they exclude values the model's unconstrained List field admits but Julia cannot.
 -/
@@ -136,7 +136,7 @@ def ShaEqualityCorrect : Prop :=
 /-- SHA1 and SHA256 ordering agrees with the strict order of their complete
 big-endian digest values, hence is a strict total order on each digest type.
 Julia source: base/loading.jl:120-147 @ fde6b21ac586989298989da029d63d1825c4ae6a
-Julia documentation: base/operators.jl:205-225; base/tuple.jl:648-661 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia documentation: base/operators.jl:205-225; base/tuple.jl:655-668 @ fde6b21ac586989298989da029d63d1825c4ae6a
 Both actual digest widths are included, so the short-tuple and Any32-tuple paths
 are both in scope; no arithmetic on unbounded Julia lengths occurs here.
 -/
@@ -412,7 +412,7 @@ def entries : List Entry := [
   { id := "loading-stdlib-project-dep-missing-project", juliaFile := "base/loading.jl"
     juliaFns := ["identify_stdlib_project_dep(stdlib::PkgId, depname::String)"]
     statement := "identify_stdlib_project_dep returns nothing when the stdlib directory has no project file."
-    source := "base/loading.jl:433-448 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:465-486 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .todo, prop := ``JuliaLean.Proofs.base.loading.StdlibProjectDepMissingProject
     notes := "locate_project_file returns true, never nothing, when no project file exists, so the `=== nothing` check never fires and explicit_project_deps_get(true, depname) throws MethodError. Reproduced on Julia 1.13.2 and nightly (repro/loading-stdlib-project-dep-missing-project.jl). The model shows the MethodError branch; the Lean refutation needs a concrete LOps instance, which no proof file builds yet." }
 ]
@@ -567,7 +567,7 @@ propagates the primitive error, preserves the requested prefix and performs
 all applicable unlock attempts; IOContext forwarding preserves stream identity.
 The sole input condition is the source NTuple field invariant.
 Julia source: base/loading.jl:120-144; base/strings/util.jl:1289-1294,1329-1334;
-base/strings/io.jl:42-54 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+base/strings/io.jl:42-54 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 def PrintCorrect : Prop :=
   ∀ (kind : Kind) (hash : SHA kind.width) (io : JIO Nat Unit) (failures : List Nat),
     hash.bytes.length = kind.width →
@@ -630,8 +630,8 @@ the actual requested size propagates, without a successful-run premise or an
 assumed allocator correctness law. The only hypotheses restore the generated
 NTuple{20/32,UInt8} field invariant. Runtime allocation decisions at all sizes
 are quantified freely; the expected 40/64-byte request is mathematical.
-Julia source: base/loading.jl:120-143; base/strings/util.jl:1289-1294,1316-1327;
-base/strings/string.jl:184-185 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:120-143; base/strings/util.jl:1292-1297,1319-1330;
+base/strings/string.jl:166-167 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 def StringCorrect : Prop :=
   ∀ (allocation : Nat → StringAllocationOutcome) (initial : Nat → JuliaLean.base.pointer.Byte)
       (n : Nat) (hash : SHA n),
@@ -763,7 +763,7 @@ succeed, output has exactly max(p,0) least-significant-first base62 digits.
 Nonpositive precision still depends on allocation of the IOBuffer object.
 Expected digits use mathematical powers and ASCII ranges, not the encoder.
 Source: base/loading.jl:191-204; base/iobuffer.jl:96-107,246-270;
-base/strings/string.jl:184-185,195. -/
+base/strings/string.jl:166-167,195. -/
 def OutputInvariant : Prop :=
   ∀ (V Ty : Type) (allocation : Allocation) (initial : Nat → UInt8)
     (contextValues : JuliaLean.base.show.AnyOps V Ty)
@@ -1133,7 +1133,7 @@ selected null pointers raise ArgumentError; readable prefixes are copied exactly
 or fail at allocation; undefined C memory is retained rather than forged into a
 Julia error. No high-level options/string callback law is a premise.
 Source: base/loading.jl:2120-2124; base/options.jl:4-86;
-base/strings/string.jl:176-179. -/
+base/c.jl:94-97. -/
 def CompleteOutcome : Prop :=
   ∀ runtime : Runtime,
     match currentCoveragePath runtime with
@@ -1227,7 +1227,7 @@ apply. Successful defaults are decoded mathematically and then constrained by
 the independent keyword-field promises above. No callee-correctness premise is
 supplied, and no public error branch or numeric/keyword input is excluded.
 Source: base/loading.jl:2096-2117; base/options.jl:86;
-base/strings/string.jl:176-179. -/
+base/c.jl:94-97. -/
 def DefaultInput : Prop :=
   ∀ (X Y E D CI CF V : Type)
     (o : LOps X Y E D CI CF V) (cacheRuntime : CacheFlagsRuntimeOps o)
@@ -1452,7 +1452,7 @@ with the unrestricted Int64 coverage request using mathematical integer equality
 All options bytes, valid global states, raw runtime outcomes, requested String
 contents (including NUL/invalid UTF-8), and all other CacheFlags fields are included.
 Source: base/loading.jl:2178-2180; base/options.jl:86;
-base/strings/string.jl:176-179,238. -/
+base/c.jl:94-97,238. -/
 def CompleteOutcome : Prop :=
   ∀ (X Y E D CI CF V : Type)
     (o : LOps X Y E D CI CF V) (ops : CoverageOps o)
@@ -2147,7 +2147,7 @@ def entriesModels1Group9 : List Entry := [
     juliaFile := "base/loading.jl"
     juliaFns := ["slug(x::UInt32, p::Int)"]
     statement := "For every UInt32, Int64 precision, raw allocation outcome and initial storage content, successful required allocations produce exactly max(p,0) least-significant-first base62 digits; failure of any required String, Memory or IOBuffer allocation returns OutOfMemoryError. Nonpositive precision still requires the mutable IOBuffer allocation."
-    source := "base/loading.jl:191-204; base/iobuffer.jl:96-107,246-270; base/strings/string.jl:184-185,195"
+    source := "base/loading.jl:191-204; base/iobuffer.jl:96-107,246-270; base/strings/string.jl:166-167,195"
     status := .todo
     prop := ``JuliaLean.Proofs.base.loading.Models1Group9.Slug.OutputInvariant, thm := none
     notes := "Concrete installed arithmetic, String indexing, range and Char writes; allocation-aware local IOBuffer constructor binds only existing raw GC boundaries. Exact-capacity writes need no resize or final String copy. All outcomes and initial bytes are quantified; no runtime correctness law or success-domain restriction." },
@@ -2192,7 +2192,7 @@ def entriesModels1Group9 : List Entry := [
     juliaFile := "base/loading.jl"
     juliaFns := ["show(::IO, ::SHA1)", "show(::IO, ::SHA256)"]
     statement := "For every SHA1/SHA256 value, raw String-allocation outcome, initial storage content and IO primitive failure schedule, prefix allocation failure returns OutOfMemoryError before any IO event; successful allocation requests constructor syntax with lowercase hexadecimal digits, retaining the requested prefix and all applicable unlock attempts when IO fails, with later cleanup errors taking precedence."
-    source := "base/loading.jl:120-145; base/strings/basic.jl:257-263; base/strings/substring.jl:233-283; base/strings/string.jl:184-185; base/strings/io.jl:42-54"
+    source := "base/loading.jl:120-145; base/strings/basic.jl:257-263; base/strings/substring.jl:233-283; base/strings/string.jl:166-167; base/strings/io.jl:42-54"
     status := .todo
     prop := ``JuliaLean.Proofs.base.loading.Models1Group9.SHAIO.ShowCorrect, thm := none
     notes := "Concrete installed String concatenation, allocation, pointer, unsafe-copy and StandardC memmove bodies replace the constant-prefix shortcut. The source performs a 6/8-byte String allocation before entering print. All raw outcomes and arbitrary fresh bytes are quantified; no allocation-success or IO-correctness assumption. Plain streams and IOContexts are included; requested bytes do not claim committed external-stream output. PrintCorrect and printDigest retain their prior contracts." },
@@ -2210,7 +2210,7 @@ def entriesModels1Group9 : List Entry := [
     juliaFile := "base/loading.jl"
     juliaFns := ["string(::SHA1)", "string(::SHA256)"]
     statement := "A SHA1 or SHA256 String contains exactly two lowercase hexadecimal digits per digest byte in order, independently of uninitialized allocation contents; allocation failure at the required 40/64-byte size propagates as OutOfMemoryError."
-    source := "base/loading.jl:120-143; base/strings/util.jl:1289-1294,1316-1327; base/strings/string.jl:184-185"
+    source := "base/loading.jl:120-143; base/strings/util.jl:1292-1297,1319-1330; base/strings/string.jl:166-167"
     status := .todo
     prop := ``JuliaLean.Proofs.base.loading.Models1Group9.SHAString.StringCorrect, thm := none
     notes := "Uses installed bytes2hex, stringN, checked UInt64 conversion, jlAllocString, tuple/enumerate and typed pointer stores. Only the existing allocation-outcome boundary and arbitrary fresh-memory contents are inputs; no encoder callback or correctness law. The existing JString size invariant is automatic at digest widths20/32." },
@@ -2273,7 +2273,7 @@ def entriesModels1Group9 : List Entry := [
     juliaFile := "base/loading.jl"
     juliaFns := ["current_coverage_path()"]
     statement := "A single typed options-memory snapshot determines path coverage: disabled flags return nothing, a selected null pointer raises ArgumentError, and a selected readable C string is copied through its first NUL or reports allocation failure; invalid C memory remains undefined."
-    source := "base/loading.jl:2120-2124; base/options.jl:4-86; base/strings/string.jl:176-179"
+    source := "base/loading.jl:2120-2124; base/options.jl:4-86; base/c.jl:94-97"
     status := .todo
     prop := ``JuliaLean.Proofs.base.loading.Models1Group9.CurrentCoverageMemory.CompleteOutcome, thm := none
     notes := "All physical options bytes are quantified on the supplied 64-bit little-endian ABI; actual Int8 fields and Ptr{UInt8} are concretely decoded by the supplied pointer model. Only existing C strlen/allocation primitives remain inputs. The expected first-NUL copy and address arithmetic are independent of the model body." },
@@ -2309,7 +2309,7 @@ def entriesModels1Group9 : List Entry := [
     juliaFile := "base/loading.jl"
     juliaFns := ["CacheFlags(; use_pkgimages, debug_level, check_bounds, inline, opt_level, coverage, coverage_path)"]
     statement := "Default construction preserves cache-flags then image-coverage C action order/state/errors, obtains the concrete options C-string outcome, decodes the runtime byte, applies the inner path-clearing constructor and only then applies outer keywords."
-    source := "base/loading.jl:2096-2117; base/options.jl:86; base/strings/string.jl:176-179"
+    source := "base/loading.jl:2096-2117; base/options.jl:86; base/c.jl:94-97"
     status := .todo
     prop := ``JuliaLean.Proofs.base.loading.Models1Group9.CacheFlagOptions.DefaultInput, thm := none
     notes := "Flags.fromUInt8BitInteger binds the required UInt8 specialization; the complete Integer overload at source2000 remains outside this helper. The expected byte fields use independent arithmetic, and path outcomes use physical first-NUL relations. No whole constructor or current_coverage_path callback is assumed." },
@@ -2318,7 +2318,7 @@ def entriesModels1Group9 : List Entry := [
     juliaFile := "base/loading.jl"
     juliaFns := ["is_current_coverage_request(requested::CacheFlags)"]
     statement := "The image coverage runtime is queried exactly after a present requested path matches the selected first-NUL options path; all earlier false/error/undefined-memory outcomes leave state unchanged, and a matching path preserves the runtime action while comparing its UInt8 result with every Int64 coverage request."
-    source := "base/loading.jl:2178-2180; base/options.jl:86; base/strings/string.jl:176-179,238"
+    source := "base/loading.jl:2178-2180; base/options.jl:86; base/c.jl:94-97,238"
     status := .todo
     prop := ``JuliaLean.Proofs.base.loading.Models1Group9.CurrentCoverageRequest.CompleteOutcome, thm := none
     notes := "The complete CacheFlags record carries only its actual String-field size invariant. current_coverage_path is concretely bound to section076; String identity is byte equality at its existing primitive boundary, with no invented oversized-result error. Expected path matching is positional, and the expected final numeric comparison is mathematical integer equality." },
@@ -2395,7 +2395,7 @@ value and both Bool arguments. The options action is arbitrary, so a model
 that wrongly filters by incremental mode fails this statement. This binds
 an existing runtime observation; it assumes no callee-correctness law.
 Julia documentation: base/loading.jl:3050-3063;
-base/runtime_internals.jl:1829-1847 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+base/runtime_internals.jl:1867-1885 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 def PrecompileAdmission : Prop :=
   ∀ (X Y D CI CF V : Type)
       (o : LOps X Y JuliaLean.base.io.Error D CI CF V)
@@ -2413,8 +2413,8 @@ def PrecompileAdmission : Prop :=
 /-- Declaring a file precompilable is harmless, even for a runtime observation
 that would otherwise mutate state, fail, or diverge. Every world and runtime
 action is quantified; there is no successful-run premise.
-Julia source/documentation: base/loading.jl:3052-3063
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source/documentation: base/loading.jl:3319-3330
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 def PrecompilePermittedDoesNotObserveRuntime : Prop :=
   ∀ (X Y D CI CF V : Type)
       (o : LOps X Y JuliaLean.base.io.Error D CI CF V)
@@ -2429,8 +2429,8 @@ def PrecompilePermittedDoesNotObserveRuntime : Prop :=
 from the established C/runtime observation boundary, and does not turn a
 nonterminating observation into a terminating result. This is an effect
 invariant over all supplied primitive behaviors, not a law assumed of them.
-Julia source: base/loading.jl:3058-3063
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:3325-3330
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 def PrecompileRuntimeFailurePreserved : Prop :=
   ∀ (X Y D CI CF V : Type)
       (o : LOps X Y JuliaLean.base.io.Error D CI CF V)
@@ -2465,14 +2465,14 @@ and whether normal termination is required. No compiler-success guarantee
 or callee-correctness law is assumed.
 Julia source/invariant: base/loading.jl:5581-5587;
 Julia documentation: base/loading.jl:5571-5578
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 def PrecompileHintFlagResult : Prop :=
   ∀ (X Y E D CI CF V Function FunctionType ArgTypes Signature
       Method StaticParams MethodInstance : Type)
       (o : LOps X Y E D CI CF V)
       (ops : CompilerMethodOps o Function FunctionType ArgTypes Signature Method StaticParams MethodInstance)
       (argtype : Signature) (world : World X D CI CF),
-    let hintResult := StateT.run (ExceptT.run (ops.compileHint argtype)) world
+    let hintResult := StateT.run (ExceptT.run (ops.hintCallSignature argtype >>= ops.compileHint)) world
     let observed := StateT.run (ExceptT.run
       (JuliaLean.base.loading.Models1Group10.precompile_type o ops argtype)) world
     match hintResult, observed with
@@ -2486,15 +2486,15 @@ an arbitrary warning-ref or logging action. These actions may mutate state,
 throw, or diverge. The premise is the actual result of the existing runtime
 boundary, not a supplied correctness law; every signature, state and action
 is quantified. This invariant detects eager lifting of a monadic RHS under &&.
-Julia source/invariant: base/loading.jl:5226-5230
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source/invariant: base/loading.jl:5582-5586
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 def PrecompileHintSuccessSkipsWarnings : Prop :=
   ∀ (X Y E D CI CF V Function FunctionType ArgTypes Signature
       Method StaticParams MethodInstance : Type)
       (o : LOps X Y E D CI CF V)
       (ops : CompilerMethodOps o Function FunctionType ArgTypes Signature Method StaticParams MethodInstance)
       (argtype : Signature) (world : World X D CI CF),
-    match StateT.run (ExceptT.run (ops.compileHint argtype)) world with
+    match StateT.run (ExceptT.run (ops.hintCallSignature argtype >>= ops.compileHint)) world with
     | some (.ok rawFlag, nextWorld) =>
         rawFlag.val ≠ 0 →
           StateT.run (ExceptT.run
@@ -2508,7 +2508,7 @@ read's post-state, return false, and skip an arbitrary logger. All original
 operations remain in place, so resetting state after the hint is detectable.
 Mutating, throwing and nonterminating loggers remain in the quantified domain.
 Julia source/invariant: base/loading.jl:5583-5586
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 def PrecompileHintDisabledWarningsSkipLogger : Prop :=
   ∀ (X Y E D CI CF V Function FunctionType ArgTypes Signature
       Method StaticParams MethodInstance : Type)
@@ -2517,7 +2517,7 @@ def PrecompileHintDisabledWarningsSkipLogger : Prop :=
       (argtype : Signature) (world : World X D CI CF),
     let observed := StateT.run (ExceptT.run
       (JuliaLean.base.loading.Models1Group10.precompile_type o ops argtype)) world
-    match StateT.run (ExceptT.run (ops.compileHint argtype)) world with
+    match StateT.run (ExceptT.run (ops.hintCallSignature argtype >>= ops.compileHint)) world with
     | some (.ok rawFlag, hintWorld) =>
         rawFlag.val = 0 →
           match StateT.run (ExceptT.run ops.warningsEnabled) hintWorld with
@@ -2547,14 +2547,14 @@ its final world and return false. This covers mutation sequencing in both
 successful and failing diagnostic paths without substituting fixture actions,
 replaying a second wrapper body, or assuming any callee correctness law.
 Julia source/invariant: base/loading.jl:5581-5587
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 def PrecompileHintFailureEffects : Prop :=
   ∀ (X Y E D CI CF V Function FunctionType ArgTypes Signature
       Method StaticParams MethodInstance : Type)
       (o : LOps X Y E D CI CF V)
       (ops : CompilerMethodOps o Function FunctionType ArgTypes Signature Method StaticParams MethodInstance)
       (argtype : Signature) (world : World X D CI CF),
-    let hintResult := StateT.run (ExceptT.run (ops.compileHint argtype)) world
+    let hintResult := StateT.run (ExceptT.run (ops.hintCallSignature argtype >>= ops.compileHint)) world
     let observed := StateT.run (ExceptT.run
       (JuliaLean.base.loading.Models1Group10.precompile_type o ops argtype)) world
     let reachedEffects : Prop :=
@@ -2678,7 +2678,7 @@ private theorem precompile_type_run {X Y E D CI CF V Function FunctionType ArgTy
     (argtype : Signature) (world : World X D CI CF) :
     StateT.run (ExceptT.run
       (JuliaLean.base.loading.Models1Group10.precompile_type o ops argtype)) world =
-      match StateT.run (ExceptT.run (ops.compileHint argtype)) world with
+      match StateT.run (ExceptT.run (ops.hintCallSignature argtype >>= ops.compileHint)) world with
       | none => none
       | some (.error err, w1) => some (.error err, w1)
       | some (.ok rawFlag, w1) =>
@@ -2694,8 +2694,8 @@ private theorem precompile_type_run {X Y E D CI CF V Function FunctionType ArgTy
                 | some (.ok (), w3) => some (.ok false, w3)
           else some (.ok true, w1) := by
   unfold JuliaLean.base.loading.Models1Group10.precompile_type
-  rw [lm_bind_run]
-  cases StateT.run (ExceptT.run (ops.compileHint argtype)) world with
+  rw [← bind_assoc, lm_bind_run]
+  cases StateT.run (ExceptT.run (ops.hintCallSignature argtype >>= ops.compileHint)) world with
   | none => rfl
   | some p =>
       rcases p with ⟨res, w1⟩
@@ -2732,7 +2732,7 @@ theorem precompileHintFlagResult_proven :
     o ops argtype world
   dsimp only
   rw [precompile_type_run]
-  cases StateT.run (ExceptT.run (ops.compileHint argtype)) world with
+  cases StateT.run (ExceptT.run (ops.hintCallSignature argtype >>= ops.compileHint)) world with
   | none => trivial
   | some p =>
       rcases p with ⟨res, w1⟩
@@ -2768,7 +2768,7 @@ theorem precompileHintSuccessSkipsWarnings_proven :
   intro X Y E D CI CF V Function FunctionType ArgTypes Signature Method StaticParams MethodInstance
     o ops argtype world
   rw [precompile_type_run]
-  cases StateT.run (ExceptT.run (ops.compileHint argtype)) world with
+  cases StateT.run (ExceptT.run (ops.hintCallSignature argtype >>= ops.compileHint)) world with
   | none => trivial
   | some p =>
       rcases p with ⟨res, nextWorld⟩
@@ -2785,7 +2785,7 @@ theorem precompileHintDisabledWarningsSkipLogger_proven :
     o ops argtype world
   dsimp only
   rw [precompile_type_run]
-  cases StateT.run (ExceptT.run (ops.compileHint argtype)) world with
+  cases StateT.run (ExceptT.run (ops.hintCallSignature argtype >>= ops.compileHint)) world with
   | none => trivial
   | some p =>
       rcases p with ⟨res, hintWorld⟩
@@ -2813,7 +2813,7 @@ theorem precompileHintFailureEffects_proven :
   dsimp only
   unfold Models1Group10.FailedHintEffectPreserved
   rw [precompile_type_run]
-  cases StateT.run (ExceptT.run (ops.compileHint argtype)) world with
+  cases StateT.run (ExceptT.run (ops.hintCallSignature argtype >>= ops.compileHint)) world with
   | none => exact ⟨rfl, trivial⟩
   | some p =>
       rcases p with ⟨res, hintWorld⟩
@@ -2845,7 +2845,7 @@ def entriesModels1Group10 : List Entry := [
   { id := "loading-precompile-admission", juliaFile := "base/loading.jl"
     juliaFns := ["__precompile__(::Bool)"]
     statement := "The declaration accepts permitted files and ordinary evaluation, and rejects a non-precompilable file during either package or system-image output generation, without filtering on incremental mode."
-    source := "base/loading.jl:2795-2808; base/runtime_internals.jl:1829-1847 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:3050-3063; base/runtime_internals.jl:1867-1885 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven
     prop := ``JuliaLean.Proofs.base.loading.Models1Group10.PrecompileAdmission
     thm := some ``JuliaLean.Proofs.base.loading.precompileAdmission_proven
@@ -2853,7 +2853,7 @@ def entriesModels1Group10 : List Entry := [
   { id := "loading-precompile-permitted-no-query", juliaFile := "base/loading.jl"
     juliaFns := ["__precompile__(::Bool)"]
     statement := "Declaring a file precompilable returns nothing with unchanged state and does not execute either runtime observation, even if those observations would fail or diverge."
-    source := "base/loading.jl:2795-2808 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:3050-3063 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven
     prop := ``JuliaLean.Proofs.base.loading.Models1Group10.PrecompilePermittedDoesNotObserveRuntime
     thm := some ``JuliaLean.Proofs.base.loading.precompilePermittedNoQuery_proven
@@ -2861,7 +2861,7 @@ def entriesModels1Group10 : List Entry := [
   { id := "loading-precompile-runtime-effects", juliaFile := "base/loading.jl"
     juliaFns := ["__precompile__(::Bool)"]
     statement := "For a file that refuses precompilation, the runtime query determines admission; its errors, nontermination, and post-action state are preserved, and nonzero output-generation status raises PrecompilableError."
-    source := "base/loading.jl:2803-2808; base/runtime_internals.jl:1841-1847 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:3058-3063; base/runtime_internals.jl:1879-1885 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven
     prop := ``JuliaLean.Proofs.base.loading.Models1Group10.PrecompileRuntimeFailurePreserved
     thm := some ``JuliaLean.Proofs.base.loading.precompileRuntimeFailurePreserved_proven
@@ -2869,7 +2869,7 @@ def entriesModels1Group10 : List Entry := [
   { id := "loading-precompile-hint-flag", juliaFile := "base/loading.jl"
     juliaFns := ["precompile(::Type)"]
     statement := "For all original runtime operations and signatures, whenever the compiler hint and wrapper return normally, the returned Bool is true exactly when the observed Int32 status is nonzero."
-    source := "base/loading.jl:5225-5231 (wrapper invariant); base/loading.jl:5215-5222 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:5581-5587 (wrapper invariant); base/loading.jl:5571-5578 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven
     prop := ``JuliaLean.Proofs.base.loading.Models1Group10.PrecompileHintFlagResult
     thm := some ``JuliaLean.Proofs.base.loading.precompileHintFlagResult_proven
@@ -2877,7 +2877,7 @@ def entriesModels1Group10 : List Entry := [
   { id := "loading-precompile-hint-success", juliaFile := "base/loading.jl"
     juliaFns := ["precompile(::Type)"]
     statement := "A successful compile-hint observation returns true in its actual post-hint world without reading the warning flag or invoking the logger, including when those unused actions would mutate, fail or diverge."
-    source := "base/loading.jl:5225-5231 (wrapper invariant); base/loading.jl:5215-5222 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:5581-5587 (wrapper invariant); base/loading.jl:5571-5578 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven
     prop := ``JuliaLean.Proofs.base.loading.Models1Group10.PrecompileHintSuccessSkipsWarnings
     thm := some ``JuliaLean.Proofs.base.loading.precompileHintSuccessSkipsWarnings_proven
@@ -2885,7 +2885,7 @@ def entriesModels1Group10 : List Entry := [
   { id := "loading-precompile-hint-disabled", juliaFile := "base/loading.jl"
     juliaFns := ["precompile(::Type)"]
     statement := "After an actual zero-status hint, a warning read in the actual post-hint world that returns false causes the wrapper to return false in the post-read world without invoking an arbitrary logger."
-    source := "base/loading.jl:5225-5231 (wrapper invariant); base/loading.jl:5215-5222 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:5581-5587 (wrapper invariant); base/loading.jl:5571-5578 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven
     prop := ``JuliaLean.Proofs.base.loading.Models1Group10.PrecompileHintDisabledWarningsSkipLogger
     thm := some ``JuliaLean.Proofs.base.loading.precompileHintDisabledWarningsSkipLogger_proven
@@ -2893,7 +2893,7 @@ def entriesModels1Group10 : List Entry := [
   { id := "loading-precompile-hint-failures", juliaFile := "base/loading.jl"
     juliaFns := ["precompile(::Type)"]
     statement := "The wrapper preserves exceptions, post-error worlds and nontermination from each reached operation in the state produced by its predecessors; a successful enabled diagnostic returns false and retains the diagnostic final world."
-    source := "base/loading.jl:5225-5231 (wrapper invariant); base/loading.jl:5215-5222 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:5581-5587 (wrapper invariant); base/loading.jl:5571-5578 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven
     prop := ``JuliaLean.Proofs.base.loading.Models1Group10.PrecompileHintFailureEffects
     thm := some ``JuliaLean.Proofs.base.loading.precompileHintFailureEffects_proven
@@ -2927,7 +2927,7 @@ def CacheBuildIdOpenFailure : Prop :=
     | some (.ok _, _) => True
 
 /-- Construction allocates a new cell with absent fields, preserves every old cell,
-and leaves the registry and loading world unchanged. Source: base/loading.jl:3027-3032. -/
+and leaves the registry and loading world unchanged. Source: base/loading.jl:3293-3299. -/
 def OriginAllocationFresh : Prop :=
   ∀ (X Y E D CI CF V : Type) (o : LOps X Y E D CI CF V)
     (world : OriginState X D CI CF V),
@@ -3048,8 +3048,9 @@ def CombinedChecksumSkip : Prop :=
       (checksums_invalid_io o ops logging stream cachefile (some objectfile) reasons false)) world =
       some (.ok false, world)
 
-/-- Path derivation precedes the IO-error handler. Its failures and divergence
-must escape without becoming false or losing any world state. Source: base/loading.jl:4438-4455. -/
+/-- The object path is derived inside the IO-error handler, after the cache is opened and its
+header is read. Its failure still escapes unless the handler counts it as an IO or system error,
+its divergence is kept, and the stream is closed first. Source: base/loading.jl:4438-4455. -/
 def ChecksumNowPathFailure : Prop :=
   ∀ (X Y E D CI CF V Stream : Type) (slots : Nat)
     (o : LOps X Y (ChecksumExternalError E) D CI CF V)
@@ -3058,13 +3059,22 @@ def ChecksumNowPathFailure : Prop :=
     (dictCarrier : JuliaLean.base.set.DictRuntime ChecksumKey)
     (tupleCarrier : JuliaLean.base.tuple.Ops FileIdentity)
     (layout : ChecksumKeyLayout) (path : JuliaLean.Strings.JStr)
-    (world : ChecksumState X D CI CF slots),
+    (world : ChecksumState X D CI CF slots) (stream : Stream) (header : JIHeader)
+    (opened headed : World X D CI CF),
+    StateT.run (ExceptT.run (ops.openRead path.bytes)) world.loading = some (.ok stream, opened) →
+    StateT.run (ExceptT.run (read_cache_header o ops stream)) opened = some (.ok (some header), headed) →
     let observed := StateT.run (ExceptT.run
       (JuliaLean.base.loading.Models1Group10.checksums_valid_now o ops logging candidates
         dictCarrier tupleCarrier layout path)) world
-    match StateT.run (ExceptT.run (checksumObjectCachePath o candidates path)) world.loading with
+    match StateT.run (ExceptT.run (checksumObjectCachePath o candidates path)) headed with
     | none => observed = none
-    | some (.error error, next) => observed = some (.error error, {world with loading := next})
+    | some (.error error, next) =>
+        ((∃ failure, error = .ext (.stringFailure failure)) ∨
+          (ops.isIOError error = false ∧ ops.isSystemError error = false)) →
+        match StateT.run (ExceptT.run (ops.close stream)) next with
+        | none => observed = none
+        | some (.error _, _) => True
+        | some (.ok _, last) => observed = some (.error error, {world with loading := last})
     | some (.ok _, _) => True
 
 end JuliaLean.Proofs.base.loading.Models1Group10
@@ -3252,25 +3262,164 @@ private theorem checksumM_bind_lift_error {X Y E D CI CF V α β : Type} {slots 
       some (.error err, { world with loading := next }) := by
   rw [checksumM_bind_lift_run, h]
 
+private theorem checksumLift_run {X Y E D CI CF V α : Type} {slots : Nat} {o : LOps X Y E D CI CF V}
+    (act : LM o α) (world : JuliaLean.base.loading.Models1Group10.ChecksumState X D CI CF slots) :
+    StateT.run (ExceptT.run (JuliaLean.base.loading.Models1Group10.liftChecksumLoading o act)) world =
+      match StateT.run (ExceptT.run act) world.loading with
+      | none => none
+      | some (result, next) => some (result, { world with loading := next }) := rfl
+
+section ChecksumWrappers
+variable {X Y E D CI CF V α : Type} {slots : Nat} {o : LOps X Y E D CI CF V}
+  (body : JuliaLean.base.loading.Models1Group10.ChecksumM o slots α)
+  (world : JuliaLean.base.loading.Models1Group10.ChecksumState X D CI CF slots)
+
+private theorem checksumCatch_none
+    (handler : LErr E → JuliaLean.base.loading.Models1Group10.ChecksumM o slots α)
+    (h : StateT.run (ExceptT.run body) world = none) :
+    StateT.run (ExceptT.run
+      (JuliaLean.base.loading.Models1Group10.checksumCatch o body handler)) world = none := by
+  simp only [StateT.run] at h
+  simp [JuliaLean.base.loading.Models1Group10.checksumCatch, bind, StateT.bind, StateT.run, h]
+
+private theorem checksumCatch_error
+    (handler : LErr E → JuliaLean.base.loading.Models1Group10.ChecksumM o slots α) (err : LErr E)
+    (next : JuliaLean.base.loading.Models1Group10.ChecksumState X D CI CF slots)
+    (h : StateT.run (ExceptT.run body) world = some (.error err, next)) :
+    StateT.run (ExceptT.run
+      (JuliaLean.base.loading.Models1Group10.checksumCatch o body handler)) world =
+      StateT.run (ExceptT.run (handler err)) next := by
+  simp only [StateT.run] at h
+  simp [JuliaLean.base.loading.Models1Group10.checksumCatch, bind, StateT.bind, StateT.run, h]
+
+private theorem checksumFinally_none
+    (cleanup : JuliaLean.base.loading.Models1Group10.ChecksumM o slots Unit)
+    (h : StateT.run (ExceptT.run body) world = none) :
+    StateT.run (ExceptT.run
+      (JuliaLean.base.loading.Models1Group10.checksumFinally o body cleanup)) world = none := by
+  simp only [StateT.run] at h
+  simp [JuliaLean.base.loading.Models1Group10.checksumFinally, bind, StateT.bind, StateT.run, h]
+
+private theorem checksumFinally_close_none
+    (cleanup : JuliaLean.base.loading.Models1Group10.ChecksumM o slots Unit) (result : Except (LErr E) α)
+    (next : JuliaLean.base.loading.Models1Group10.ChecksumState X D CI CF slots)
+    (h : StateT.run (ExceptT.run body) world = some (result, next))
+    (hc : StateT.run (ExceptT.run cleanup) next = none) :
+    StateT.run (ExceptT.run
+      (JuliaLean.base.loading.Models1Group10.checksumFinally o body cleanup)) world = none := by
+  simp only [StateT.run] at h hc
+  simp [JuliaLean.base.loading.Models1Group10.checksumFinally, bind, StateT.bind, StateT.run, h, hc]
+
+private theorem checksumFinally_close_ok
+    (cleanup : JuliaLean.base.loading.Models1Group10.ChecksumM o slots Unit) (result : Except (LErr E) α)
+    (next last : JuliaLean.base.loading.Models1Group10.ChecksumState X D CI CF slots)
+    (h : StateT.run (ExceptT.run body) world = some (result, next))
+    (hc : StateT.run (ExceptT.run cleanup) next = some (.ok (), last)) :
+    StateT.run (ExceptT.run
+      (JuliaLean.base.loading.Models1Group10.checksumFinally o body cleanup)) world = some (result, last) := by
+  simp only [StateT.run] at h hc
+  simp [JuliaLean.base.loading.Models1Group10.checksumFinally, bind, StateT.bind, StateT.run, pure,
+    StateT.pure, h, hc]
+end ChecksumWrappers
+
+section ChecksumNow
+variable {X Y E D CI CF V Stream : Type} {slots : Nat}
+  (o : LOps X Y (JuliaLean.base.loading.Models1Group10.ChecksumExternalError E) D CI CF V)
+  (ops : CacheIOOps o Stream) (logging : JuliaLean.base.loading.Models1Group10.ChecksumLogging o slots)
+  (candidates : CacheCandidateOps o)
+  (dictCarrier : JuliaLean.base.set.DictRuntime JuliaLean.base.loading.Models1Group10.ChecksumKey)
+  (tupleCarrier : JuliaLean.base.tuple.Ops JuliaLean.base.loading.Models1Group10.FileIdentity)
+  (layout : JuliaLean.base.loading.Models1Group10.ChecksumKeyLayout) (path : JuliaLean.Strings.JStr)
+  (world : JuliaLean.base.loading.Models1Group10.ChecksumState X D CI CF slots) (stream : Stream)
+  (header : JIHeader) (opened headed : World X D CI CF)
+  (hopen : StateT.run (ExceptT.run (ops.openRead path.bytes)) world.loading = some (.ok stream, opened))
+  (hheader : StateT.run (ExceptT.run (read_cache_header o ops stream)) opened = some (.ok (some header), headed))
+include hopen hheader
+
+private theorem checksumNow_path_none
+    (hstep : StateT.run (ExceptT.run
+      (JuliaLean.base.loading.Models1Group10.checksumObjectCachePath o candidates path)) headed = none) :
+    StateT.run (ExceptT.run (JuliaLean.base.loading.Models1Group10.checksums_valid_now o ops logging
+      candidates dictCarrier tupleCarrier layout path)) world = none := by
+  unfold JuliaLean.base.loading.Models1Group10.checksums_valid_now
+  refine checksumCatch_none _ _ _ ?_
+  rw [checksumM_bind_lift_run, hopen]
+  refine checksumFinally_none _ _ _ ?_
+  rw [checksumM_bind_lift_run, hheader]
+  exact checksumM_bind_lift_none _ _ _ hstep
+
+private theorem checksumNow_close_none (err next)
+    (hstep : StateT.run (ExceptT.run
+      (JuliaLean.base.loading.Models1Group10.checksumObjectCachePath o candidates path)) headed =
+        some (.error err, next))
+    (hclose : StateT.run (ExceptT.run (ops.close stream)) next = none) :
+    StateT.run (ExceptT.run (JuliaLean.base.loading.Models1Group10.checksums_valid_now o ops logging
+      candidates dictCarrier tupleCarrier layout path)) world = none := by
+  unfold JuliaLean.base.loading.Models1Group10.checksums_valid_now
+  refine checksumCatch_none _ _ _ ?_
+  rw [checksumM_bind_lift_run, hopen]
+  refine checksumFinally_close_none _ _ _ (Except.error err) { world with loading := next } ?_ ?_
+  · rw [checksumM_bind_lift_run, hheader]
+    exact checksumM_bind_lift_error _ _ _ _ _ hstep
+  · rw [checksumLift_run, hclose]
+
+private theorem checksumNow_path_error (err next last)
+    (hstep : StateT.run (ExceptT.run
+      (JuliaLean.base.loading.Models1Group10.checksumObjectCachePath o candidates path)) headed =
+        some (.error err, next))
+    (herr : (∃ failure, err = .ext (.stringFailure failure)) ∨
+      (ops.isIOError err = false ∧ ops.isSystemError err = false))
+    (hclose : StateT.run (ExceptT.run (ops.close stream)) next = some (.ok (), last)) :
+    StateT.run (ExceptT.run (JuliaLean.base.loading.Models1Group10.checksums_valid_now o ops logging
+      candidates dictCarrier tupleCarrier layout path)) world =
+      some (.error err, { world with loading := last }) := by
+  unfold JuliaLean.base.loading.Models1Group10.checksums_valid_now
+  refine (checksumCatch_error _ _ _ err { world with loading := last } ?_).trans ?_
+  · rw [checksumM_bind_lift_run, hopen]
+    refine checksumFinally_close_ok _ _ _ (Except.error err) { world with loading := next } _ ?_ ?_
+    · rw [checksumM_bind_lift_run, hheader]
+      exact checksumM_bind_lift_error _ _ _ _ _ hstep
+    · rw [checksumLift_run, hclose]
+  · rcases herr with ⟨failure, rfl⟩ | ⟨hio, hsys⟩
+    · rfl
+    · split
+      · rfl
+      · rfl
+      · rw [hio, hsys]; rfl
+end ChecksumNow
+
 theorem checksumNowPathFailure_proven :
     Models1Group10.ChecksumNowPathFailure := by
   intro X Y E D CI CF V Stream slots o ops logging candidates dictCarrier tupleCarrier layout path world
-  intro observed
+    stream header opened headed hopen hheader observed
   cases hstep : StateT.run (ExceptT.run
-      (JuliaLean.base.loading.Models1Group10.checksumObjectCachePath o candidates path))
-      world.loading with
-  | none => exact checksumM_bind_lift_none _ _ world hstep
+      (JuliaLean.base.loading.Models1Group10.checksumObjectCachePath o candidates path)) headed with
+  | none =>
+      exact checksumNow_path_none o ops logging candidates dictCarrier tupleCarrier layout path world
+        stream header opened headed hopen hheader hstep
   | some p =>
-      rcases p with ⟨res, next⟩
+      obtain ⟨res, next⟩ := p
       cases res with
-      | error err => exact checksumM_bind_lift_error _ _ world err next hstep
       | ok _ => trivial
+      | error err =>
+          intro herr
+          cases hclose : StateT.run (ExceptT.run (ops.close stream)) next with
+          | none =>
+              exact checksumNow_close_none o ops logging candidates dictCarrier tupleCarrier layout path world
+                stream header opened headed hopen hheader err next hstep hclose
+          | some q =>
+              obtain ⟨closed, last⟩ := q
+              cases closed with
+              | error _ => trivial
+              | ok _ =>
+                  exact checksumNow_path_error o ops logging candidates dictCarrier tupleCarrier layout path
+                    world stream header opened headed hopen hheader err next last hstep herr hclose
 
 def entriesModels1Group10Coverage : List Entry := [
   { id := "loading-cache-buildid-open-failure", juliaFile := "base/loading.jl"
     juliaFns := ["parse_cache_buildid(cachepath::String)"]
     statement := "Opening a cache that fails or diverges does not execute reads or cleanup and preserves its failure state."
-    source := "base/loading.jl:2324-2341 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:2489-2506 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven
     prop := ``JuliaLean.Proofs.base.loading.Models1Group10.CacheBuildIdOpenFailure
     thm := some ``JuliaLean.Proofs.base.loading.cacheBuildIdOpenFailure_proven
@@ -3278,7 +3427,7 @@ def entriesModels1Group10Coverage : List Entry := [
   { id := "loading-origin-allocation-fresh", juliaFile := "base/loading.jl"
     juliaFns := ["PkgOrigin()"]
     statement := "Constructing PkgOrigin allocates a fresh all-nothing cell, preserves all existing cells and leaves registry and loading state unchanged."
-    source := "base/loading.jl:3032-3032 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:3299-3299 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven
     prop := ``JuliaLean.Proofs.base.loading.Models1Group10.OriginAllocationFresh
     thm := some ``JuliaLean.Proofs.base.loading.originAllocationFresh_proven
@@ -3286,7 +3435,7 @@ def entriesModels1Group10Coverage : List Entry := [
   { id := "loading-root-registration-lookup-failure", juliaFile := "base/loading.jl"
     juliaFns := ["register_root_module(m::Module)"]
     statement := "A failing first registry lookup escapes unchanged except for releasing the acquired lock."
-    source := "base/loading.jl:3056-3075 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:3323-3342 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven
     prop := ``JuliaLean.Proofs.base.loading.Models1Group10.RootRegistrationLookupFailure
     thm := some ``JuliaLean.Proofs.base.loading.rootRegistrationLookupFailure_proven
@@ -3294,7 +3443,7 @@ def entriesModels1Group10Coverage : List Entry := [
   { id := "loading-reused-module-present", juliaFile := "base/loading.jl"
     juliaFns := ["register_reused_module(m::Module)"]
     statement := "An already present reused module returns false without attempting registration and retains the lookup post-state."
-    source := "base/loading.jl:3079-3083 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:3346-3350 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven
     prop := ``JuliaLean.Proofs.base.loading.Models1Group10.ReusedModulePresentSkipsRegistration
     thm := some ``JuliaLean.Proofs.base.loading.reusedModulePresentSkipsRegistration_proven
@@ -3302,7 +3451,7 @@ def entriesModels1Group10Coverage : List Entry := [
   { id := "loading-unreference-absent", juliaFile := "base/loading.jl"
     juliaFns := ["unreference_module(key::PkgId)"]
     statement := "An absent module returns nothing without a pop or module-order access, preserving the lookup post-state apart from unlocking."
-    source := "base/loading.jl:3115-3123 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:3381-3389 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven
     prop := ``JuliaLean.Proofs.base.loading.Models1Group10.UnreferenceAbsentSkipsPop
     thm := some ``JuliaLean.Proofs.base.loading.unreferenceAbsentSkipsPop_proven
@@ -3310,7 +3459,7 @@ def entriesModels1Group10Coverage : List Entry := [
   { id := "loading-trace-observation-failure", juliaFile := "base/loading.jl"
     juliaFns := ["current_trace_eval_level()"]
     statement := "Failure or divergence of the first TRACE_EVAL observation cannot be replaced by a default trace setting."
-    source := "base/loading.jl:3421-3430 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:3699-3708 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven
     prop := ``JuliaLean.Proofs.base.loading.Models1Group10.TraceObservationFailurePreserved
     thm := some ``JuliaLean.Proofs.base.loading.traceObservationFailurePreserved_proven
@@ -3318,7 +3467,7 @@ def entriesModels1Group10Coverage : List Entry := [
   { id := "loading-empty-nested-precomp-list", juliaFile := "base/loading.jl"
     juliaFns := ["list()"]
     statement := "An empty live precompilation stack formats as empty bytes with the actual stack-read post-state."
-    source := "base/loading.jl:3775-3775 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:4065-4065 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven
     prop := ``JuliaLean.Proofs.base.loading.Models1Group10.EmptyNestedPrecompList
     thm := some ``JuliaLean.Proofs.base.loading.emptyNestedPrecompList_proven
@@ -3326,7 +3475,7 @@ def entriesModels1Group10Coverage : List Entry := [
   { id := "loading-identity-timestamps", juliaFile := "base/loading.jl"
     juliaFns := ["file_identity(st::StatStruct)"]
     statement := "File identities retain both timestamp values exactly, including NaNs and signed zeros."
-    source := "base/loading.jl:4061-4061 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:4380-4380 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven
     prop := ``JuliaLean.Proofs.base.loading.Models1Group10.IdentityTimestampsPreserved
     thm := some ``JuliaLean.Proofs.base.loading.identityTimestampsPreserved_proven
@@ -3334,7 +3483,7 @@ def entriesModels1Group10Coverage : List Entry := [
   { id := "loading-checksum-object-stat-failure", juliaFile := "base/loading.jl"
     juliaFns := ["checksum_key(io::IOStream, ocachefile::Union{Nothing, String})"]
     statement := "An object-stat failure occurs before stream stat and escapes with its original error and post-state."
-    source := "base/loading.jl:4063-4066 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:4382-4385 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven
     prop := ``JuliaLean.Proofs.base.loading.Models1Group10.ChecksumObjectStatFailure
     thm := some ``JuliaLean.Proofs.base.loading.checksumObjectStatFailure_proven
@@ -3342,19 +3491,19 @@ def entriesModels1Group10Coverage : List Entry := [
   { id := "loading-combined-checksum-skip", juliaFile := "base/loading.jl"
     juliaFns := ["checksums_invalid(io::IOStream, cachefile::String, ocachefile::Union{Nothing, String}, reasons; split_checksums::Bool=true)"]
     statement := "Combined-checksum mode with a native image skips all validations and returns false without any state changes."
-    source := "base/loading.jl:4070-4083 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:4389-4402 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven
     prop := ``JuliaLean.Proofs.base.loading.Models1Group10.CombinedChecksumSkip
     thm := some ``JuliaLean.Proofs.base.loading.combinedChecksumSkip_proven
     notes := "Independent invariant added during scratch preparation; unchecked. Runtime and representation boundaries remain explicit." },
   { id := "loading-checksum-now-path-failure", juliaFile := "base/loading.jl"
     juliaFns := ["checksums_valid_now(cachefile::String)"]
-    statement := "Object-cache path derivation occurs outside the IO-error catch and preserves any failure or divergence."
-    source := "base/loading.jl:4119-4133 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    statement := "Once the cache is open and its header is read, a failure of the object-cache path derivation closes the stream and escapes, unless it is an IO or system error, and its divergence is kept."
+    source := "base/loading.jl:4438-4455 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven
     prop := ``JuliaLean.Proofs.base.loading.Models1Group10.ChecksumNowPathFailure
     thm := some ``JuliaLean.Proofs.base.loading.checksumNowPathFailure_proven
-    notes := "Independent invariant added during scratch preparation; unchecked. Runtime and representation boundaries remain explicit." }
+    notes := "Restated for master, where the path is derived inside the IO-error handler and after the header check. Before that it was derived first, outside the handler. A failing close is not covered." }
 ]
 
 end JuliaLean.Proofs.base.loading
@@ -3455,7 +3604,7 @@ def WindowsTrace {P Long Left Right : Type} (selection : AccessibleFileSelection
 /-- Full untyped domain, including arbitrary successful values, all errors,
 mutations and divergence; exactly one isdir call uses the original argument.
 No callee-correctness law is assumed.
-Julia source: base/loading.jl:86-93 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:92-99 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 Julia documentation: doc/src/manual/control-flow.md:790-832; base/loading.jl:90. -/
 def AccessibleDirCorrect : Prop :=
   ∀ (E W P Other : Type) (ops : FsDispatchOps (ObservationM E W) P Other)
@@ -3471,7 +3620,7 @@ def AccessibleDirCorrect : Prop :=
 /-- Full untyped domain, including arbitrary successful values, all errors,
 mutations and divergence; exactly one isfile call uses the original argument.
 No callee-correctness law is assumed.
-Julia source: base/loading.jl:95-102 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:101-108 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 Julia documentation: doc/src/manual/control-flow.md:790-832; base/loading.jl:90. -/
 def AccessibleFileCorrect : Prop :=
   ∀ (E W P Other : Type) (ops : FsDispatchOps (ObservationM E W) P Other)
@@ -3487,7 +3636,7 @@ def AccessibleFileCorrect : Prop :=
 /-- Full untyped domain, including arbitrary successful values, all errors,
 mutations and divergence; exactly one ispath call uses the original argument.
 No callee-correctness law is assumed.
-Julia source: base/loading.jl:104-111 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:110-117 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 Julia documentation: doc/src/manual/control-flow.md:790-832; base/loading.jl:90. -/
 def AccessiblePathCorrect : Prop :=
   ∀ (E W P Other : Type) (ops : FsDispatchOps (ObservationM E W) P Other)
@@ -3504,7 +3653,7 @@ def AccessiblePathCorrect : Prop :=
 method's entire observation, including IOError, passes through unchanged.
 All types, callees and worlds are quantified without laws. This registration
 also covers the actual selectedAccessibleFile helper.
-Julia source: base/loading.jl:8-10,95-102 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:8-10,101-108 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 Julia documentation: doc/src/manual/control-flow.md:790-832. -/
 def UnixCaseSensitiveCorrect : Prop :=
   ∀ (E W P Other : Type) (ops : AccessibleFileOps (ObservationM E W) P Other)
@@ -3526,7 +3675,7 @@ including arbitrary non-Bool values and all failure worlds. Accessibility false
 prevents all path calls; non-Bool accessibility raises the documented condition
 TypeError; custom errors are not caught again. No correctness law is imposed on
 an arbitrary custom method or on a native longpath instantiation.
-Julia source: base/loading.jl:13-16 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:13-22 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 Julia documentation: doc/src/manual/control-flow.md:182-193,326-335,790-832. -/
 def WindowsCaseSensitiveCorrect : Prop :=
   ∀ (E W P Other Long Left Right : Type)
@@ -3641,8 +3790,8 @@ def genericStage {L : Type} : GenericEvent L → Nat
 /-- The Core adapter preserves termination, all returned values, thrown runtime
 values and their final worlds. This registered internal invariant covers the
 adapter on every action, not merely successful destructuring.
-Julia source: base/loading.jl:85 (destructuring); base/tuple.jl:161-172
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:91 (destructuring); base/tuple.jl:161-172
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 def CoreAdapterCorrect : Prop :=
   ∀ (W L A : Type) (action : JuliaLean.base.boot.CoreM W L A) (world : W),
     (action world = none ↔ observe (liftCoreAction action) world = none) ∧
@@ -3656,8 +3805,8 @@ all Core/dispatch errors: completed traces are nonempty prefixes of the source
 stage order, use native indices 1 and 2, forward the first iteration state, and
 preserve the final any result/error. Materialization precedes any. All primitive
 records and dispatch actions are quantified without correctness assumptions.
-Julia source: base/loading.jl:83-87; base/tuple.jl:161-172
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:89-93; base/tuple.jl:161-172
+@ fde6b21ac586989298989da029d63d1825c4ae6a.
 Julia documentation: doc/src/manual/control-flow.md:182-193,326-335;
 doc/src/manual/functions.md (destructuring assignment). -/
 def GenericCaseSensitiveCorrect : Prop :=
@@ -3788,7 +3937,7 @@ def ArgumentFilterInvariant {E W Other : Type}
 and same SHA type identity through arbitrary Base recursion, and preserve all decoder
 errors/effects/divergence. All custom AbstractString/decoded/result carriers and
 all callbacks are universally quantified without correctness laws.
-Julia source: base/loading.jl:114-124 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:120-130 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 Julia documentation: doc/src/manual/methods.md (multiple dispatch);
 base/strings/util.jl:1220-1240 (hex2bytes). -/
 def DigestStringCorrect : Prop :=
@@ -3807,7 +3956,7 @@ def DigestStringCorrect : Prop :=
 /-- Generated parse preserves selected constructor dispatch and its complete return
 value. The Base constructor body is exercised rather than replaced by a callback;
 a selected custom constructor remains a single uncoerced call.
-Julia source: base/loading.jl:114-125 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:120-131 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 Julia documentation: doc/src/manual/methods.md (multiple dispatch). -/
 def ParseDigestCorrect : Prop :=
   ∀ (E W S Decoded Other : Type)
@@ -3825,7 +3974,7 @@ def ParseDigestCorrect : Prop :=
 state effects, returns nothing for that class only, and preserves every other
 result/error and divergence. The trace also prevents skipped/repeated dispatch
 stages and checks unchanged constructor/type/string arguments.
-Julia source: base/loading.jl:114-135 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:120-141 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 Julia documentation: doc/src/manual/control-flow.md:790-832 (selective catch/rethrow). -/
 def TryParseDigestCorrect : Prop :=
   ∀ (E W S Decoded Other : Type)
@@ -3860,7 +4009,7 @@ def traceParsedTomlDefault {E W S Cache Lock Result : Type}
 once with its original argument and the exact global cache/lock identities.
 Every observed outcome and final world, including failure or divergence, passes
 through. No parser/cache correctness assumption is made.
-Julia source: base/loading.jl:299 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:323 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 Julia documentation: doc/src/manual/methods.md (multiple dispatch);
 base/loading.jl:315-323 (constant default objects). -/
 def ParsedTomlDefaultCorrect : Prop :=
@@ -3879,7 +4028,7 @@ def ParsedTomlDefaultCorrect : Prop :=
 other value reaches first exactly once with its identity intact, and retains its
 complete observed result. This covers non-iterable inputs and custom first methods
 without imposing a correctness law or inventing a package-loading guarantee.
-Julia source: base/loading.jl:449 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:487 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 Julia documentation: doc/src/manual/control-flow.md (conditional evaluation). -/
 def NothingOrFirstCorrect : Prop :=
   ∀ (E W A B : Type) (ops : FirstDispatchOps (ObservationM E W) A B) (world : W),
@@ -3899,7 +4048,7 @@ def NothingOrFirstCorrect : Prop :=
 /-- Protected terminal observations of the package callees. Before/after worlds
 make mutation continuity and failure-state preservation independently observable;
 open dispatch cannot edit the separate event log.
-Julia source: base/loading.jl:767-780 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:851-864 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:851-864 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function package_get_here(project_file, name::String)
 --     # if `where` matches the project, use [deps] section as manifest, and stop searching
@@ -3931,7 +4080,7 @@ inductive PackageEvent (E W P U Other Proj CompareOther : Type) where
 /-- Observe one arbitrary action and retain its input world, outcome and output
 world. This instrumentation changes neither the action nor its error/divergence;
 the caller cannot forge records because it receives only W.
-Julia source: base/loading.jl:767-780 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:851-864 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:851-864 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function package_get_here(project_file, name::String)
 --     # if `where` matches the project, use [deps] section as manifest, and stop searching
@@ -3957,7 +4106,7 @@ def recordPackageStep {E W A Event : Type}
 
 /-- Instrument the two independently selected package_get_here callees, retaining
 all original arguments and terminal effects. No result law is imposed.
-Julia source: base/loading.jl:767-772 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:851-856 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:851-856 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function package_get_here(project_file, name::String)
 --     # if `where` matches the project, use [deps] section as manifest, and stop searching
@@ -3982,7 +4131,7 @@ def tracePackageHere {E W P U Other Proj CompareOther : Type}
 
 /-- Retain Base versus custom selection while protecting the observations of
 either branch. The Base branch still executes package_get_here itself.
-Julia source: base/loading.jl:774-780 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:858-864 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:858-864 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function package_get(project_file, where::Union{Nothing, PkgId}, name::String)
 --     if where !== nothing
@@ -4006,7 +4155,7 @@ def tracePackageHereDispatch {E W P U Other Proj CompareOther : Type}
 
 /-- Instrument the identity/comparison guard and the complete selected here path.
 The comparison records the exact concrete PkgId and no Boolean coercion.
-Julia source: base/loading.jl:774-780 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:858-864 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:858-864 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function package_get(project_file, where::Union{Nothing, PkgId}, name::String)
 --     if where !== nothing
@@ -4037,7 +4186,7 @@ are the requested name, with no further world change. Otherwise the terminal
 constructor or custom observation is passed through, including arbitrary errors.
 These are independent field, identity and continuity constraints; this relation
 does not call the implementation or its installed PkgId constructor.
-Julia source: base/loading.jl:767-772 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:851-856 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:851-856 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function package_get_here(project_file, name::String)
 --     # if `where` matches the project, use [deps] section as manifest, and stop searching
@@ -4064,7 +4213,7 @@ def PackageHereTrace {E W P U Other Proj CompareOther : Type}
 /-- Divergence can originate only in a reached open callee: the dependency lookup
 or, after a returned non-nothing value, its selected constructor. This liveness
 condition assumes no termination or correctness law for either callee.
-Julia source: base/loading.jl:767-772 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:851-856 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:851-856 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function package_get_here(project_file, name::String)
 --     # if `where` matches the project, use [deps] section as manifest, and stop searching
@@ -4090,7 +4239,7 @@ spuriously nonterminating implementation. The String bound is carried by JStr;
 all other values, worlds and effects are universally quantified without laws.
 Julia documentation: doc/src/manual/control-flow.md:326-335;
 base/pkgid.jl:3-10 (PkgId fields and nothing constructor).
-Julia source: base/loading.jl:767-772 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:851-856 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:851-856 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function package_get_here(project_file, name::String)
 --     # if `where` matches the project, use [deps] section as manifest, and stop searching
@@ -4115,7 +4264,7 @@ the selected here trace. Contextual runs use the stored context name first,
 forward that identity result to comparison with the original PkgId, and cannot
 reach the here lookup after a failed or rejecting guard. The relation records
 all intermediate worlds and terminal outcomes independently of executable code.
-Julia source: base/loading.jl:774-780 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:858-864 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:858-864 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function package_get(project_file, where::Union{Nothing, PkgId}, name::String)
 --     if where !== nothing
@@ -4158,7 +4307,7 @@ The property also covers selectedPackageGetHere through both Base and custom
 selection, including the concrete nothing constructor fields.
 Julia documentation: doc/src/manual/control-flow.md:182-193,326-335;
 base/pkgid.jl:3-10 (stored fields and nothing constructor).
-Julia source: base/loading.jl:774-780 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:858-864 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:858-864 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function package_get(project_file, where::Union{Nothing, PkgId}, name::String)
 --     if where !== nothing
@@ -4267,7 +4416,7 @@ def WorkspaceManifestCorrect : Prop :=
 /-- Protected observations of each selected find_source_file call, retaining
 its arguments, input world, complete result or exception, and output world.
 Selected callees receive W and cannot edit the separate event log.
-Julia source: base/loading.jl:1346-1350 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1442-1446 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:1442-1446 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function find_source_file(path::AbstractString)
 --     (isabspath(path) || isfile(path)) && return path
@@ -4290,7 +4439,7 @@ inductive FindSourceEvent (E W S Joined PredicateOther ResultOther : Type) where
 /-- Instrument all five independently selected calls without constraining their
 results, mutations, exceptions, or divergence. Native globals and all five
 joinpath arguments are retained separately, including the exact original S.
-Julia source: base/loading.jl:1346-1350 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1442-1446 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 def traceFindSource {E W S Joined PredicateOther ResultOther : Type}
     (ops : FindSourceOps (ObservationM E W) S Joined PredicateOther ResultOther) :
     FindSourceOps
@@ -4323,7 +4472,7 @@ The literal constraints state code units directly, without calling the model's
 literal definitions. Arbitrary normpath results and all reached errors are
 terminal observations, including their mutations. This is a Prop relation on
 observations, not an executable expected-result implementation.
-Julia source: base/loading.jl:1346-1350 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1442-1446 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 inductive FindSourceTrace {E W S Joined PredicateOther ResultOther : Type}
     (bindir datarootdir : JuliaLean.Strings.JStr) (path : S) :
     W → Except (DispatchError E) (FindSourceValue S ResultOther) → W →
@@ -4405,7 +4554,7 @@ inductive FindSourceTrace {E W S Joined PredicateOther ResultOther : Type}
 
 /-- The five source call positions, including the exact joined value used by
 the final check and normalization. No implementation result is computed here.
-Julia source: base/loading.jl:1346-1350 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1442-1446 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 inductive FindSourcePoint (Joined : Type) where
   | absolute
   | pathFile
@@ -4417,7 +4566,7 @@ inductive FindSourcePoint (Joined : Type) where
 Only false predicates reach the joined-path construction; only a true final
 predicate reaches normalization. Failed or non-Bool observations have no next
 position. The relation makes no callee-correctness or termination assumption.
-Julia source: base/loading.jl:1346-1350 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1442-1446 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 inductive FindSourceReachable {E W S Joined PredicateOther ResultOther : Type}
     (ops : FindSourceOps (ObservationM E W) S Joined PredicateOther ResultOther)
     (path : S) (initial : W) : FindSourcePoint Joined → W → Prop where
@@ -4445,7 +4594,7 @@ inductive FindSourceReachable {E W S Joined PredicateOther ResultOther : Type}
 /-- Nontermination requires a diverging selected call at a source-reachable
 position, with the exact intermediate argument and world. This relation never
 calls findSourceFile and computes no expected successful result.
-Julia source: base/loading.jl:1346-1350 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1442-1446 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 def FindSourceDiverges {E W S Joined PredicateOther ResultOther : Type}
     (ops : FindSourceOps (ObservationM E W) S Joined PredicateOther ResultOther)
     (path : S) (world : W) : Prop :=
@@ -4469,7 +4618,7 @@ callee. Every carrier, state, selected callee, and effect is universally
 quantified; the final normpath observation may be nothing, any S, any other
 value, any exception, or divergence.
 Julia documentation: doc/src/manual/control-flow.md:180-205,259-272,326-335.
-Julia source: base/loading.jl:1346-1350 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1442-1446 @ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 def FindSourceFileCorrect : Prop :=
   findSourceJuliaLiteral.bytes = [106, 117, 108, 105, 97] ∧
   findSourceBaseLiteral.bytes = [98, 97, 115, 101] ∧
@@ -4487,8 +4636,8 @@ def FindSourceFileCorrect : Prop :=
 /-- Protected observations of the generic index closure and its installed Core
 constructor. Raw Core errors retain their values, while dispatch errors retain
 the existing tagged classes; every event includes its input and output worlds.
-Julia source: base/loading.jl:1503-1509 (captured context 1401-1415)
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1606-1612 (captured context 1401-1415)
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:1501-1515 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function sort_cachefile_candidates!(paths::Vector{String}, pkgimages::Vector{Bool})
 --     length(paths) > 1 || return paths
@@ -4521,8 +4670,8 @@ inductive SortByEvent (W L I : Type) where
 /-- Observe a primitive Core action without changing its runtime exception,
 result, final world or divergence. The separate log is unavailable to that
 action. This is the Core counterpart of recordPackageStep.
-Julia source: base/loading.jl:1503-1509 (captured context 1401-1415)
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1606-1612 (captured context 1401-1415)
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:1501-1515 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function sort_cachefile_candidates!(paths::Vector{String}, pkgimages::Vector{Bool})
 --     length(paths) > 1 || return paths
@@ -4558,8 +4707,8 @@ operations. NamedTuple_names uses only tuple, core, typeOf, applyType and
 splatnew. The first three remain the original pure representation operations;
 the two effectful operations are observed. All unused fields of otherCore remain
 universally quantified and are never called.
-Julia source: base/loading.jl:1503-1509 (captured context 1401-1415)
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1606-1612 (captured context 1401-1415)
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:1501-1515 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function sort_cachefile_candidates!(paths::Vector{String}, pkgimages::Vector{Bool})
 --     length(paths) > 1 || return paths
@@ -4599,8 +4748,8 @@ are exactly pkgimage then mtime, the values retain that order, the actual tuple
 type is used, and the primitive outcome/world passes through. No field-access
 law is assumed of an arbitrary Core record, and the expected output does not
 call NamedTuple_names or sortBy.
-Julia source: base/loading.jl:1503-1509 (captured context 1401-1415)
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1606-1612 (captured context 1401-1415)
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:1501-1515 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function sort_cachefile_candidates!(paths::Vector{String}, pkgimages::Vector{Bool})
 --     length(paths) > 1 || return paths
@@ -4636,8 +4785,8 @@ def SortByConstructionTrace {W L I : Type} (core : JuliaLean.base.boot.CoreOps W
 /-- A fixed-field NamedTuple construction cannot introduce divergence unless
 one of its reached primitive operations diverges. Errors are terminating
 outcomes, not an artificial lack of progress.
-Julia source: base/loading.jl:1503-1509 (captured context 1401-1415)
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1606-1612 (captured context 1401-1415)
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:1501-1515 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function sort_cachefile_candidates!(paths::Vector{String}, pkgimages::Vector{Bool})
 --     length(paths) > 1 || return paths
@@ -4671,8 +4820,8 @@ both reads, then pass the actual path value to mtime. The first failing step
 terminates with its unchanged exception/world; successful values reach the
 fixed-field constructor in order. No native index or result specialization is
 assumed by this observation language.
-Julia source: base/loading.jl:1503-1509 (captured context 1401-1415)
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1606-1612 (captured context 1401-1415)
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:1501-1515 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function sort_cachefile_candidates!(paths::Vector{String}, pkgimages::Vector{Bool})
 --     length(paths) > 1 || return paths
@@ -4716,8 +4865,8 @@ equivalence excludes spontaneous looping and skipped divergent callees. No
 correctness law is imposed on dispatch or Core operations.
 Julia documentation: doc/src/manual/functions.md:377-393 (named tuple fields);
 base/boot.jl:1070-1072 (fixed-name constructor).
-Julia source: base/loading.jl:1503-1509 (captured context 1401-1415)
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1606-1612 (captured context 1401-1415)
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:1501-1515 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function sort_cachefile_candidates!(paths::Vector{String}, pkgimages::Vector{Bool})
 --     length(paths) > 1 || return paths
@@ -4758,8 +4907,8 @@ def SortByCorrect : Prop :=
 /-- Protected generic comparator observations. All property reads are separate
 events, including the second reads of pkgimage after a true inequality. Their
 values can differ because getters and comparison can mutate the world.
-Julia source: base/loading.jl:1503-1509 (captured context 1401-1415)
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1606-1612 (captured context 1401-1415)
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:1501-1515 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function sort_cachefile_candidates!(paths::Vector{String}, pkgimages::Vector{Bool})
 --     length(paths) > 1 || return paths
@@ -4788,8 +4937,8 @@ inductive SortLtEvent (E W V Other : Type) where
 /-- Instrument each selected generic comparator operation independently. The
 caller sees only its own world; result/error and before/after worlds are recorded
 without assuming that property access or comparison is pure.
-Julia source: base/loading.jl:1503-1509 (captured context 1401-1415)
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1606-1612 (captured context 1401-1415)
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:1501-1515 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function sort_cachefile_candidates!(paths::Vector{String}, pkgimages::Vector{Bool})
 --     length(paths) > 1 || return paths
@@ -4819,8 +4968,8 @@ def traceSortLt {E W V Other : Type} (ops : SortLtOps (ObservationM E W) V Other
 /-- The comparison branch must freshly read the indicated field on a then b;
 less-than receives those fresh results and its entire terminal observation is
 returned. An earlier getter failure prevents all later calls.
-Julia source: base/loading.jl:1503-1509 (captured context 1401-1415)
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1606-1612 (captured context 1401-1415)
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:1501-1515 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function sort_cachefile_candidates!(paths::Vector{String}, pkgimages::Vector{Bool})
 --     length(paths) > 1 || return paths
@@ -4855,8 +5004,8 @@ def SortLtBranchTrace {E W V Other : Type} (a b : V) (field : SortProperty)
 a non-Bool raises at that guard and no branch getter runs. A true result requires
 two new pkgimage reads, whereas false requires the mtime reads. Final less-than
 results remain arbitrary values rather than becoming another Boolean guard.
-Julia source: base/loading.jl:1503-1509 (captured context 1401-1415)
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1606-1612 (captured context 1401-1415)
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:1501-1515 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function sort_cachefile_candidates!(paths::Vector{String}, pkgimages::Vector{Bool})
 --     length(paths) > 1 || return paths
@@ -4895,8 +5044,8 @@ def SortLtTrace {E W V Other : Type} (a b : V) (world : W)
 /-- A reached comparison branch diverges exactly when one of its two fresh
 property reads or its final less-than call diverges; all error outcomes remain
 terminating observations.
-Julia source: base/loading.jl:1503-1509 (captured context 1401-1415)
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1606-1612 (captured context 1401-1415)
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:1501-1515 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function sort_cachefile_candidates!(paths::Vector{String}, pkgimages::Vector{Bool})
 --     length(paths) > 1 || return paths
@@ -4932,8 +5081,8 @@ forwarding and complete terminal state/result transparency. No result or
 correctness law is assumed for getproperty, != or <.
 Julia documentation: doc/src/manual/control-flow.md:182-193 (Boolean conditions);
 doc/src/manual/interfaces.md (custom property access).
-Julia source: base/loading.jl:1503-1509 (captured context 1401-1415)
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027. -/
+Julia source: base/loading.jl:1606-1612 (captured context 1401-1415)
+@ fde6b21ac586989298989da029d63d1825c4ae6a. -/
 -- Source: base/loading.jl:1501-1515 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function sort_cachefile_candidates!(paths::Vector{String}, pkgimages::Vector{Bool})
 --     length(paths) > 1 || return paths
@@ -8477,322 +8626,53 @@ def TomlEgalIdentityCorrect : Prop :=
       otherCore.same left right = core.same left right →
       tomlEgalIdentity otherCore left right = tomlEgalIdentity core left right
 
-/-- Protected observations of each selected call and Core iterator-field
-read. Native length tags are retained, and arbitrary membership/negation
-results remain visible. Before/after worlds include failure effects.
-Julia source: base/loading.jl:4876-4883. -/
--- Source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- function toml_egal(A::AbstractDict, B::AbstractDict)
---     isa(A,IdDict) != isa(B,IdDict) && return false
---     length(A)::Int != length(B)::Int && return false
---     for pair in A
---         !in(pair, B, toml_egal) && return false
+/-- `toml_egal` agrees with structural equality on TOML values. Leaves use `===` and big integers
+`==`. Vectors must have the same length and egal elements. Dictionaries with distinct keys must
+have the same key set and egal values under every key, whatever the order of the entries. Values
+of different kinds are never egal.
+Julia source: base/loading.jl:5211-5234. -/
+-- Source: base/loading.jl:5211-5234 @ fde6b21ac586989298989da029d63d1825c4ae6a
+-- # This custom equality predicate is analogous to `===`, except that it also
+-- # compares mutable containers structurally. This allows us to differentiate
+-- # `1.0` / `1` / `true` in Preferences, despite these being normally `isequal`
+-- toml_egal(@nospecialize(A), @nospecialize(B)) = A === B
+-- toml_egal(A::BigInt, B::BigInt) = A == B # a large integer is parsed to a new object each time
+-- 
+-- # Restrict these methods to the container types produced by the TOML parser, so that
+-- # methods added by packages cannot invalidate the loading code through them.
+-- function toml_egal(A::Vector, B::Vector)
+--     length(A) != length(B) && return false
+--     for i in eachindex(A, B)
+--         !toml_egal(A[i], B[i]) && return false
 --     end
 --     return true
 -- end
--- /Source
-inductive TomlDictEvent (W L : Type) where
-  | length (value : GenericValue L) (before : W)
-      (outcome : Except (DispatchError (GenericValue L)) (TomlLengthValue L)) (after : W)
-  | first (iterator : GenericValue L) (before : W)
-      (outcome : Except (DispatchError (GenericValue L)) (Option (GenericValue L))) (after : W)
-  | next (iterator state : GenericValue L) (before : W)
-      (outcome : Except (DispatchError (GenericValue L)) (Option (GenericValue L))) (after : W)
-  | field (value index : GenericValue L) (before : W)
-      (outcome : Except (GenericValue L) (GenericValue L)) (after : W)
-  | member (pair dictionary : GenericValue L) (comparator : TomlComparator) (before : W)
-      (outcome : Except (DispatchError (GenericValue L)) (DispatchValue (GenericValue L))) (after : W)
-  | notOther (value : GenericValue L) (before : W)
-      (outcome : Except (DispatchError (GenericValue L)) (DispatchValue (GenericValue L))) (after : W)
-
-/-- Instrument every open dictionary operation without changing its
-result/error/world. Core field reads are observed through the installed
-primitive adapter; pure isa, selectors and TypeError fields retain their
-original representation. Unused fields of otherCore stay arbitrary.
-Julia source: base/loading.jl:4876-4883. -/
--- Source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- function toml_egal(A::AbstractDict, B::AbstractDict)
---     isa(A,IdDict) != isa(B,IdDict) && return false
---     length(A)::Int != length(B)::Int && return false
---     for pair in A
---         !in(pair, B, toml_egal) && return false
---     end
---     return true
--- end
--- /Source
-def traceTomlDict {W L : Type} (ops : TomlEgalOps W L)
-    (otherCore : JuliaLean.base.boot.CoreOps (W × List (TomlDictEvent W L)) L) :
-    TomlEgalOps (W × List (TomlDictEvent W L)) L where
-  core := { otherCore with
-    toLeafOps := ops.core.toLeafOps
-    isa := ops.core.isa
-    core := ops.core.core
-    obj := ops.core.obj
-    str := ops.core.str
-    int := ops.core.int
-    getfield := fun value index => recordSortCoreStep (.field value index) (ops.core.getfield value index) }
-  idDictType := ops.idDictType
-  iterateFirst := fun iterator => recordPackageStep (.first iterator) (ops.iterateFirst iterator)
-  iterateNext := fun iterator state => recordPackageStep (.next iterator state) (ops.iterateNext iterator state)
-  length := fun value => recordPackageStep (.length value) (ops.length value)
-  member := fun pair dictionary comparator =>
-    recordPackageStep (.member pair dictionary comparator) (ops.member pair dictionary comparator)
-  notOther := fun value => recordPackageStep (.notOther value) (ops.notOther value)
-
-/-- Every listed observation must actually arise from its named primitive
-or selected callee at the recorded world. This is an observation relation,
-not an assumption that any callee obeys a semantic correctness law.
-Julia source: base/loading.jl:4876-4883. -/
--- Source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- function toml_egal(A::AbstractDict, B::AbstractDict)
---     isa(A,IdDict) != isa(B,IdDict) && return false
---     length(A)::Int != length(B)::Int && return false
---     for pair in A
---         !in(pair, B, toml_egal) && return false
---     end
---     return true
--- end
--- /Source
-def TomlDictEventsRealized {W L : Type} (ops : TomlEgalOps W L)
-    (events : List (TomlDictEvent W L)) : Prop :=
-  ∀ event, event ∈ events →
-    match event with
-    | .length value before outcome after => observe (ops.length value) before = some (outcome, after)
-    | .first iterator before outcome after => observe (ops.iterateFirst iterator) before = some (outcome, after)
-    | .next iterator state before outcome after => observe (ops.iterateNext iterator state) before = some (outcome, after)
-    | .field value index before outcome after =>
-        ops.core.getfield value index before = some (match outcome with
-          | .ok result => .ok (result, after)
-          | .error error => .error (error, after))
-    | .member pair dictionary comparator before outcome after =>
-        observe (ops.member pair dictionary comparator) before = some (outcome, after)
-    | .notOther value before outcome after => observe (ops.notOther value) before = some (outcome, after)
-
-/-- The negated guard uses a concrete Boolean complement for native Bool.
-An arbitrary other value reaches exactly one selected ! call; its errors pass
-through, a native Bool is consumed, and a non-Bool raises at the condition.
-Julia source: base/loading.jl:4876-4883. -/
--- Source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- function toml_egal(A::AbstractDict, B::AbstractDict)
---     isa(A,IdDict) != isa(B,IdDict) && return false
---     length(A)::Int != length(B)::Int && return false
---     for pair in A
---         !in(pair, B, toml_egal) && return false
---     end
---     return true
--- end
--- /Source
-def TomlNegationTrace {W L : Type} (input : DispatchValue (GenericValue L)) (world : W)
-    (result : Except (DispatchError (GenericValue L)) Bool) (finalWorld : W)
-    (events : List (TomlDictEvent W L)) : Prop :=
-  match input with
-  | .bool true => events = [] ∧ result = .ok false ∧ finalWorld = world
-  | .bool false => events = [] ∧ result = .ok true ∧ finalWorld = world
-  | .other value =>
-      ∃ outcome,
-        events = [.notOther value world outcome finalWorld] ∧
-        match outcome with
-        | .error error => result = .error error
-        | .ok (.bool flag) => result = .ok flag
-        | .ok (.other _) => result = .error .typeError
-
-/-- An iteration prefix reads value before state and passes the yielded
-value unchanged to in with the original right dictionary and exact comparator.
-This builds only a specification event list, not a model computation.
-Julia source: base/loading.jl:4876-4883. -/
--- Source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- function toml_egal(A::AbstractDict, B::AbstractDict)
---     isa(A,IdDict) != isa(B,IdDict) && return false
---     length(A)::Int != length(B)::Int && return false
---     for pair in A
---         !in(pair, B, toml_egal) && return false
---     end
---     return true
--- end
--- /Source
-def TomlDictItemPrefix {W L : Type} (core : JuliaLean.base.boot.CoreOps W L)
-    (iteration pair state right : GenericValue L) (world pairWorld stateWorld : W)
-    (outcome : Except (DispatchError (GenericValue L)) (DispatchValue (GenericValue L)))
-    (memberWorld : W) : List (TomlDictEvent W L) :=
-  [.field iteration (JuliaLean.base.boot.intV core (JInt.lit .i64 1)) world (.ok pair) pairWorld,
-   .field iteration (JuliaLean.base.boot.intV core (JInt.lit .i64 2)) pairWorld (.ok state) stateWorld,
-   .member pair right .tomlEgal stateWorld outcome memberWorld]
-
-/-- An independent finite trace language for the dictionary loop. It
-allows no reads after an error, no iterator advance after rejection, and no
-replacement of a supplied state or yielded pair. The recursive constructor
-requires one real iterate-next event before the next iteration. There is no
-fuel or finite-container premise.
-Julia source: base/loading.jl:4876-4883. -/
--- Source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- function toml_egal(A::AbstractDict, B::AbstractDict)
---     isa(A,IdDict) != isa(B,IdDict) && return false
---     length(A)::Int != length(B)::Int && return false
---     for pair in A
---         !in(pair, B, toml_egal) && return false
---     end
---     return true
--- end
--- /Source
-inductive TomlDictLoopTrace {W L : Type} (core : JuliaLean.base.boot.CoreOps W L)
-    (left right : GenericValue L) : Option (GenericValue L) → W →
-    Except (DispatchError (GenericValue L)) Bool → W → List (TomlDictEvent W L) → Prop where
-  | empty (world : W) : TomlDictLoopTrace core left right none world (.ok true) world []
-  | valueError (iteration error : GenericValue L) (world finalWorld : W) :
-      TomlDictLoopTrace core left right (some iteration) world (.error (.other error)) finalWorld
-        [.field iteration (JuliaLean.base.boot.intV core (JInt.lit .i64 1)) world (.error error) finalWorld]
-  | stateError (iteration pair error : GenericValue L) (world pairWorld finalWorld : W) :
-      TomlDictLoopTrace core left right (some iteration) world (.error (.other error)) finalWorld
-        [.field iteration (JuliaLean.base.boot.intV core (JInt.lit .i64 1)) world (.ok pair) pairWorld,
-         .field iteration (JuliaLean.base.boot.intV core (JInt.lit .i64 2)) pairWorld (.error error) finalWorld]
-  | memberError (iteration pair state : GenericValue L)
-      (world pairWorld stateWorld finalWorld : W) (error : DispatchError (GenericValue L)) :
-      TomlDictLoopTrace core left right (some iteration) world (.error error) finalWorld
-        (TomlDictItemPrefix core iteration pair state right world pairWorld stateWorld (.error error) finalWorld)
-  | negationError (iteration pair state : GenericValue L)
-      (world pairWorld stateWorld memberWorld finalWorld : W)
-      (member : DispatchValue (GenericValue L)) (error : DispatchError (GenericValue L))
-      (negEvents : List (TomlDictEvent W L))
-      (negation : TomlNegationTrace member memberWorld (.error error) finalWorld negEvents) :
-      TomlDictLoopTrace core left right (some iteration) world (.error error) finalWorld
-        (TomlDictItemPrefix core iteration pair state right world pairWorld stateWorld (.ok member) memberWorld ++ negEvents)
-  | rejected (iteration pair state : GenericValue L)
-      (world pairWorld stateWorld memberWorld finalWorld : W)
-      (member : DispatchValue (GenericValue L)) (negEvents : List (TomlDictEvent W L))
-      (negation : TomlNegationTrace member memberWorld (.ok true) finalWorld negEvents) :
-      TomlDictLoopTrace core left right (some iteration) world (.ok false) finalWorld
-        (TomlDictItemPrefix core iteration pair state right world pairWorld stateWorld (.ok member) memberWorld ++ negEvents)
-  | nextError (iteration pair state : GenericValue L)
-      (world pairWorld stateWorld memberWorld negWorld finalWorld : W)
-      (member : DispatchValue (GenericValue L)) (error : DispatchError (GenericValue L))
-      (negEvents : List (TomlDictEvent W L))
-      (negation : TomlNegationTrace member memberWorld (.ok false) negWorld negEvents) :
-      TomlDictLoopTrace core left right (some iteration) world (.error error) finalWorld
-        (TomlDictItemPrefix core iteration pair state right world pairWorld stateWorld (.ok member) memberWorld ++
-          negEvents ++ [.next left state negWorld (.error error) finalWorld])
-  | advance (iteration pair state : GenericValue L)
-      (world pairWorld stateWorld memberWorld negWorld nextWorld finalWorld : W)
-      (member : DispatchValue (GenericValue L)) (next : Option (GenericValue L))
-      (result : Except (DispatchError (GenericValue L)) Bool)
-      (negEvents rest : List (TomlDictEvent W L))
-      (negation : TomlNegationTrace member memberWorld (.ok false) negWorld negEvents)
-      (tail : TomlDictLoopTrace core left right next nextWorld result finalWorld rest) :
-      TomlDictLoopTrace core left right (some iteration) world result finalWorld
-        (TomlDictItemPrefix core iteration pair state right world pairWorld stateWorld (.ok member) memberWorld ++
-          negEvents ++ [.next left state negWorld (.ok next) nextWorld] ++ rest)
-
-/-- Independently specified native Int assertion failure: the exact
-TypeError fields retain the offending value and expected Int64 type. This
-relation does not invoke the model assertion helper or Core typeassert.
-Julia source: base/loading.jl:4876-4883. -/
--- Source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- function toml_egal(A::AbstractDict, B::AbstractDict)
---     isa(A,IdDict) != isa(B,IdDict) && return false
---     length(A)::Int != length(B)::Int && return false
---     for pair in A
---         !in(pair, B, toml_egal) && return false
---     end
---     return true
--- end
--- /Source
-def IsTomlIntAssertionError {W L : Type} (core : JuliaLean.base.boot.CoreOps W L)
-    (value : GenericValue L) (result : Except (DispatchError (GenericValue L)) Bool) : Prop :=
-  result = .error (.other (.leaf (core.obj
-    (.typeError (.symbol "typeassert") (.leaf (core.str "")) (.leaf (core.core "Int64")) value))))
-
-/-- Both lengths are observed left to right and asserted without
-conversion. A failed first assertion prevents the right length call. Native
-values are compared mathematically in this property, without a positivity
-premise, and only equal native lengths reach the iterator.
-Julia source: base/loading.jl:4876-4883. -/
--- Source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- function toml_egal(A::AbstractDict, B::AbstractDict)
---     isa(A,IdDict) != isa(B,IdDict) && return false
---     length(A)::Int != length(B)::Int && return false
---     for pair in A
---         !in(pair, B, toml_egal) && return false
---     end
---     return true
--- end
--- /Source
-def TomlDictLengthsTrace {W L : Type} (core : JuliaLean.base.boot.CoreOps W L)
-    (left right : GenericValue L) (world : W)
-    (result : Except (DispatchError (GenericValue L)) Bool) (finalWorld : W)
-    (events : List (TomlDictEvent W L)) : Prop :=
-  (∃ error, events = [.length left world (.error error) finalWorld] ∧ result = .error error) ∨
-  (∃ value, events = [.length left world (.ok (.notInt value)) finalWorld] ∧
-    IsTomlIntAssertionError core value result) ∨
-  (∃ leftLength leftWorld rightOutcome rightWorld suffix,
-    events = [.length left world (.ok (.nativeInt leftLength)) leftWorld,
-      .length right leftWorld rightOutcome rightWorld] ++ suffix ∧
-    match rightOutcome with
-    | .error error => suffix = [] ∧ result = .error error ∧ finalWorld = rightWorld
-    | .ok (.notInt value) => suffix = [] ∧ IsTomlIntAssertionError core value result ∧ finalWorld = rightWorld
-    | .ok (.nativeInt rightLength) =>
-        (leftLength.val ≠ rightLength.val ∧ suffix = [] ∧ result = .ok false ∧ finalWorld = rightWorld) ∨
-        (leftLength.val = rightLength.val ∧ ∃ firstOutcome firstWorld rest,
-          suffix = [.first left rightWorld firstOutcome firstWorld] ++ rest ∧
-          match firstOutcome with
-          | .error error => rest = [] ∧ result = .error error ∧ finalWorld = firstWorld
-          | .ok current => TomlDictLoopTrace core left right current firstWorld result finalWorld rest))
-
-/-- The independent method trace begins with the native IdDict distinction.
-Different kinds return false without any selected call; matching kinds enter
-the length and iteration protocol. Native isa values are used directly.
-Julia source: base/loading.jl:4876-4883. -/
--- Source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- function toml_egal(A::AbstractDict, B::AbstractDict)
---     isa(A,IdDict) != isa(B,IdDict) && return false
---     length(A)::Int != length(B)::Int && return false
---     for pair in A
---         !in(pair, B, toml_egal) && return false
---     end
---     return true
--- end
--- /Source
-def TomlDictTrace {W L : Type} (ops : TomlEgalOps W L)
-    (left right : GenericValue L) (world : W)
-    (result : Except (DispatchError (GenericValue L)) Bool) (finalWorld : W)
-    (events : List (TomlDictEvent W L)) : Prop :=
-  (ops.core.isa left ops.idDictType ≠ ops.core.isa right ops.idDictType ∧
-    events = [] ∧ result = .ok false ∧ finalWorld = world) ∨
-  (ops.core.isa left ops.idDictType = ops.core.isa right ops.idDictType ∧
-    TomlDictLengthsTrace ops.core left right world result finalWorld events)
-
-/-- For every dictionary subtype and arbitrary selected callees, terminal
-observations are exactly the realized finite traces admitted by the independent
-protocol. This checks all errors, native assertions, malformed iteration
-results, state forwarding, comparator identity, custom ! behavior and early
-exit. The divergence equivalence requires the absence of any realized finite
-trace, so even infinite custom iteration is included without a fuel bound or
-callee-termination assumption. No model body computes the expected result.
-Julia documentation: doc/src/manual/interfaces.md:29-54;
-doc/src/manual/control-flow.md:182-193.
-Julia source: base/loading.jl:4876-4883. -/
--- Source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- function toml_egal(A::AbstractDict, B::AbstractDict)
---     isa(A,IdDict) != isa(B,IdDict) && return false
---     length(A)::Int != length(B)::Int && return false
---     for pair in A
---         !in(pair, B, toml_egal) && return false
+-- 
+-- function toml_egal(A::Dict{String,Any}, B::Dict{String,Any})
+--     length(A) != length(B) && return false
+--     for (k, v) in A
+--         haskey(B, k) || return false
+--         !toml_egal(v, B[k]) && return false
 --     end
 --     return true
 -- end
 -- /Source
 def TomlEgalDictCorrect : Prop :=
-  ∀ (W L : Type) (ops : TomlEgalOps W L)
-      (otherCore : JuliaLean.base.boot.CoreOps (W × List (TomlDictEvent W L)) L)
-      (left right : GenericValue L) (world : W),
-    (∀ result finalWorld events,
-      observe (tomlEgalDict (traceTomlDict ops otherCore) left right) (world, []) =
-          some (result, (finalWorld, events)) ↔
-        TomlDictTrace ops left right world result finalWorld events ∧
-        TomlDictEventsRealized ops events) ∧
-    (observe (tomlEgalDict ops left right) world = none ↔
-      ¬ ∃ result finalWorld events,
-        TomlDictTrace ops left right world result finalWorld events ∧
-        TomlDictEventsRealized ops events)
-
+  ∀ (Leaf : Type) (same : Leaf → Leaf → Bool),
+    (∀ a b, tomlEgal same (.leaf a) (.leaf b) = same a b) ∧
+    (∀ a b, tomlEgal same (.bigint a) (.bigint b) = true ↔ a = b) ∧
+    (∀ as bs, tomlEgal same (.array as) (.array bs) = true ↔
+      as.length = bs.length ∧ ∀ (i : Nat) a b, as[i]? = some a → bs[i]? = some b →
+        tomlEgal same a b = true) ∧
+    (∀ as bs, (as.map (·.1)).Nodup → (bs.map (·.1)).Nodup →
+      (tomlEgal same (.dict as) (.dict bs) = true ↔
+        ∀ key, match TomlValue.get? as key, TomlValue.get? bs key with
+          | none, none => True
+          | some a, some b => tomlEgal same a b = true
+          | _, _ => False)) ∧
+    (∀ a bs, tomlEgal same (.leaf a) (.array bs) = false ∧ tomlEgal same (.array bs) (.leaf a) = false) ∧
+    (∀ a bs, tomlEgal same (.leaf a) (.dict bs) = false ∧ tomlEgal same (.dict bs) (.leaf a) = false) ∧
+    (∀ as bs, tomlEgal same (.array as) (.dict bs) = false ∧ tomlEgal same (.dict bs) (.array as) = false)
 
 
 /-- Protected observations separate real Base expansion leaves, one
@@ -8991,7 +8871,7 @@ open JuliaLean.base.loading (World LOps LM LErr)
 /-- Observe the existing loading effect carrier without altering its
 exception representation or losing the world attached to a failure.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -9003,7 +8883,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 def observePrecompilable {E W A : Type}
@@ -9014,7 +8894,7 @@ def observePrecompilable {E W A : Type}
 /-- Distinguish runtime type-construction values, the native C Int32
 result, and an arbitrary custom method result. These are observation tags.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -9026,7 +8906,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 inductive PrecompilableKind where
@@ -9037,7 +8917,7 @@ inductive PrecompilableKind where
 /-- Native C results retain their fixed-width carrier. Type construction
 and arbitrary custom returns preserve their entire runtime value domains.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -9049,7 +8929,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 def PrecompilableResponse (L : Type) : PrecompilableKind → Type
@@ -9061,7 +8941,7 @@ def PrecompilableResponse (L : Type) : PrecompilableKind → Type
 function identities. Separate final Base and custom requests make selection
 observable. No request stands for Typeof or the entire wrapper body.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -9073,7 +8953,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 inductive PrecompilableRequest (L : Type) : PrecompilableKind → Type where
@@ -9089,7 +8969,7 @@ inductive PrecompilableRequest (L : Type) : PrecompilableKind → Type where
 complete result or exception and both worlds. Witnesses are subsequently
 checked against actual observations, not accepted as correctness premises.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -9101,7 +8981,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 structure PrecompilableEvent (W L : Type) where
@@ -9114,7 +8994,7 @@ structure PrecompilableEvent (W L : Type) where
 /-- Read a successful earlier runtime value without manufacturing a
 default for an absent, failed or differently typed observation.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -9126,7 +9006,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 def precompilableValueAt {W L : Type}
@@ -9139,7 +9019,7 @@ def precompilableValueAt {W L : Type}
 Base does so only for a type-valued argument; its ordinary typeof branch is
 pure. This is source dispatch metadata, not a selected-callee result law.
 Julia source: base/loading.jl:5563-5569; base/boot.jl:297-309. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -9151,7 +9031,7 @@ Julia source: base/loading.jl:5563-5569; base/boot.jl:297-309. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 def precompilableHasTypeofCall {W L : Type}
@@ -9170,7 +9050,7 @@ must use the preceding signature and its actual Base/custom selection.
 Every causal reference is strictly earlier than its request slot.
 Julia documentation: base/boot.jl:297-309.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -9182,7 +9062,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 def PrecompilableRequestAllowed {W L : Type}
@@ -9222,7 +9102,7 @@ def PrecompilableRequestAllowed {W L : Type}
 /-- World continuity retains mutations before all errors. An empty
 prefix has the same incoming and outgoing world.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -9234,7 +9114,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 inductive PrecompilableWorldChain {W L : Type} :
@@ -9248,7 +9128,7 @@ inductive PrecompilableWorldChain {W L : Type} :
 /-- Each event occupies its unique allowed source slot. No operation
 can appear after the selected unary query or custom method.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -9260,7 +9140,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 def PrecompilableCallOrder {W L : Type}
@@ -9275,7 +9155,7 @@ def PrecompilableCallOrder {W L : Type}
 /-- Only a successful event may precede another source operation.
 Its result kind and slot are checked independently by the request protocol.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -9287,7 +9167,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 def PrecompilableSucceeded {W L : Type} (event : PrecompilableEvent W L) : Prop :=
@@ -9300,7 +9180,7 @@ nonzero classification of the final signed Int32 C result, or the exact
 arbitrary custom return. A successful type construction cannot terminate
 the wrapper early. No Bool coercion is imposed on a custom result.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -9312,7 +9192,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 def PrecompilableLastResult {W L : Type} (event : PrecompilableEvent W L)
@@ -9328,7 +9208,7 @@ def PrecompilableLastResult {W L : Type} (event : PrecompilableEvent W L)
 source arguments and continuous worlds before its one legal terminal event.
 All invalid tuple fields and native failures remain in the input domain.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -9340,7 +9220,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 def PrecompilableTerminal {W L : Type}
@@ -9362,7 +9242,7 @@ def PrecompilableTerminal {W L : Type}
 This is not an expected-result function for the wrapper or its signature
 helper. It uses the existing Core adapter and typed C interface unchanged.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -9374,7 +9254,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 def precompilableRequestAction {X Y D CI CF Version L : Type}
@@ -9397,7 +9277,7 @@ def precompilableRequestAction {X Y D CI CF Version L : Type}
 existential trace cannot invent results, turn a failure into success, or
 forge a before/after world; all call implementations are universally quantified.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -9409,7 +9289,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 def PrecompilableActualEvents {X Y D CI CF Version L : Type}
@@ -9426,7 +9306,7 @@ def PrecompilableActualEvents {X Y D CI CF Version L : Type}
 A later divergence cannot be reached after an earlier error. The length
 excludes any already-completed final query/custom call.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -9438,7 +9318,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 def PrecompilableReachedPrefix {X Y D CI CF Version L : Type}
@@ -9459,7 +9339,7 @@ def PrecompilableReachedPrefix {X Y D CI CF Version L : Type}
 application, type-application splat, C query or selected custom method.
 Earlier worlds and values satisfy the same independent source protocol.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -9471,7 +9351,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 def PrecompilableDivergence {X Y D CI CF Version L : Type}
@@ -9492,7 +9372,7 @@ The expected side inspects only action world, not another invocation of the
 adapter. This detects changes to any successful value, exact exception
 payload, failure world or divergence and is conjoined in all public properties.
 Julia source: base/loading.jl:5563-5569; base/boot.jl:297-309. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -9504,7 +9384,7 @@ Julia source: base/loading.jl:5563-5569; base/boot.jl:297-309. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 def PrecompilableCoreAdapterCorrect : Prop :=
@@ -9530,7 +9410,7 @@ actual primitive observations; divergence has exactly a reached-call origin.
 This covers the signature helper, the lossless Core adapter and actual reuse
 of installed isprecompilable_type. Obsolete pure adapters are never consulted.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -9542,7 +9422,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 def IsPrecompilableFunctionCorrect : Prop :=
@@ -9637,9 +9517,9 @@ def PrecompileFunctionMethodCorrect : Prop :=
 /-- Protected requests distinguish installed Core field access from
 selected calls and retain the exact function identity and argument list.
 Julia source: base/loading.jl:5604-5608. -/
--- Source: base/loading.jl:5248-5252 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5604-5608 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function precompile(@nospecialize(argt::Type), m::Method)
---     atype, sparams = typeintersect_env(argt, m.sig)
+--     atype, sparams = typeintersect_env(hint_call_signature(argt), m.sig)
 --     mi = Base.Compiler.specialize_method(m, atype, sparams)
 --     return precompile(mi)
 -- end
@@ -9651,9 +9531,9 @@ inductive PrecompileMethodCall (L : Type) where
 /-- Every completed operation retains its result or complete error,
 plus the worlds before and after the operation. No pair/Bool result is imposed.
 Julia source: base/loading.jl:5604-5608. -/
--- Source: base/loading.jl:5248-5252 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5604-5608 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function precompile(@nospecialize(argt::Type), m::Method)
---     atype, sparams = typeintersect_env(argt, m.sig)
+--     atype, sparams = typeintersect_env(hint_call_signature(argt), m.sig)
 --     mi = Base.Compiler.specialize_method(m, atype, sparams)
 --     return precompile(mi)
 -- end
@@ -9669,9 +9549,9 @@ Core field errors are embedded exactly as in the installed adapter. Integer
 representations are retained, and every other Core field is unused. Selected
 code can mutate W but has no access to the separately maintained event list.
 Julia source: base/loading.jl:5604-5608. -/
--- Source: base/loading.jl:5248-5252 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5604-5608 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function precompile(@nospecialize(argt::Type), m::Method)
---     atype, sparams = typeintersect_env(argt, m.sig)
+--     atype, sparams = typeintersect_env(hint_call_signature(argt), m.sig)
 --     mi = Base.Compiler.specialize_method(m, atype, sparams)
 --     return precompile(mi)
 -- end
@@ -9693,9 +9573,9 @@ def tracePrecompileMethod {W L : Type} (ops : PrecompileMethodOps W L)
 /-- Only actual successful prior observations supply later arguments.
 Absent observations and failures never produce fabricated default values.
 Julia source: base/loading.jl:5604-5608. -/
--- Source: base/loading.jl:5248-5252 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5604-5608 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function precompile(@nospecialize(argt::Type), m::Method)
---     atype, sparams = typeintersect_env(argt, m.sig)
+--     atype, sparams = typeintersect_env(hint_call_signature(argt), m.sig)
 --     mi = Base.Compiler.specialize_method(m, atype, sparams)
 --     return precompile(mi)
 -- end
@@ -9714,9 +9594,9 @@ result supplies a state. Specialization has the exact Compiler namespace tag
 and original Method. The last call receives precisely its unrestricted result.
 Julia source: base/loading.jl:5604-5608.
 Julia documentation: doc/src/manual/functions.md:394-432. -/
--- Source: base/loading.jl:5248-5252 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5604-5608 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function precompile(@nospecialize(argt::Type), m::Method)
---     atype, sparams = typeintersect_env(argt, m.sig)
+--     atype, sparams = typeintersect_env(hint_call_signature(argt), m.sig)
 --     mi = Base.Compiler.specialize_method(m, atype, sparams)
 --     return precompile(mi)
 -- end
@@ -9754,9 +9634,9 @@ def PrecompileMethodCallAllowed {W L : Type} (ops : PrecompileMethodOps W L)
 /-- Event worlds connect in execution order even when a selected
 method or a native projection fails. The relation itself performs no call.
 Julia source: base/loading.jl:5604-5608. -/
--- Source: base/loading.jl:5248-5252 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5604-5608 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function precompile(@nospecialize(argt::Type), m::Method)
---     atype, sparams = typeintersect_env(argt, m.sig)
+--     atype, sparams = typeintersect_env(hint_call_signature(argt), m.sig)
 --     mi = Base.Compiler.specialize_method(m, atype, sparams)
 --     return precompile(mi)
 -- end
@@ -9772,9 +9652,9 @@ inductive PrecompileMethodWorldChain {W L : Type} :
 /-- Every observed operation has its own source slot and operands.
 No third iteration, extra state projection or extra precompile call is allowed.
 Julia source: base/loading.jl:5604-5608. -/
--- Source: base/loading.jl:5248-5252 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5604-5608 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function precompile(@nospecialize(argt::Type), m::Method)
---     atype, sparams = typeintersect_env(argt, m.sig)
+--     atype, sparams = typeintersect_env(hint_call_signature(argt), m.sig)
 --     mi = Base.Compiler.specialize_method(m, atype, sparams)
 --     return precompile(mi)
 -- end
@@ -9788,9 +9668,9 @@ def PrecompileMethodCallOrder {W L : Type} (ops : PrecompileMethodOps W L)
 outcome is returned, with its actual final world. Success requires all nine
 operations; any reached error stops at its original projection or call site.
 Julia source: base/loading.jl:5604-5608. -/
--- Source: base/loading.jl:5248-5252 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5604-5608 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function precompile(@nospecialize(argt::Type), m::Method)
---     atype, sparams = typeintersect_env(argt, m.sig)
+--     atype, sparams = typeintersect_env(hint_call_signature(argt), m.sig)
 --     mi = Base.Compiler.specialize_method(m, atype, sparams)
 --     return precompile(mi)
 -- end
@@ -9810,9 +9690,9 @@ def PrecompileMethodTerminal {W L : Type} (ops : PrecompileMethodOps W L)
 /-- Observe one actual primitive/selected leaf for reachability.
 This dispatches a single recorded request, not the enclosing Julia algorithm.
 Julia source: base/loading.jl:5604-5608. -/
--- Source: base/loading.jl:5248-5252 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5604-5608 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function precompile(@nospecialize(argt::Type), m::Method)
---     atype, sparams = typeintersect_env(argt, m.sig)
+--     atype, sparams = typeintersect_env(hint_call_signature(argt), m.sig)
 --     mi = Base.Compiler.specialize_method(m, atype, sparams)
 --     return precompile(mi)
 -- end
@@ -9827,9 +9707,9 @@ def precompileMethodCallAction {W L : Type} (ops : PrecompileMethodOps W L)
 with their original arguments and complete mutation history. No callee law
 or assumption of well-formed intermediate results is used.
 Julia source: base/loading.jl:5604-5608. -/
--- Source: base/loading.jl:5248-5252 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5604-5608 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function precompile(@nospecialize(argt::Type), m::Method)
---     atype, sparams = typeintersect_env(argt, m.sig)
+--     atype, sparams = typeintersect_env(hint_call_signature(argt), m.sig)
 --     mi = Base.Compiler.specialize_method(m, atype, sparams)
 --     return precompile(mi)
 -- end
@@ -9846,9 +9726,9 @@ def PrecompileMethodReachedPrefix {W L : Type} (ops : PrecompileMethodOps W L)
 /-- Divergence has an actually reached selected-call or primitive
 origin. An earlier failure cannot reach a later divergent operation.
 Julia source: base/loading.jl:5604-5608. -/
--- Source: base/loading.jl:5248-5252 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5604-5608 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function precompile(@nospecialize(argt::Type), m::Method)
---     atype, sparams = typeintersect_env(argt, m.sig)
+--     atype, sparams = typeintersect_env(hint_call_signature(argt), m.sig)
 --     mi = Base.Compiler.specialize_method(m, atype, sparams)
 --     return precompile(mi)
 -- end
@@ -9872,9 +9752,9 @@ missing or repeated calls, coercions and lost failure effects. No correctness
 law for any selected method or runtime primitive is assumed.
 Julia source: base/loading.jl:5604-5608.
 Julia documentation: doc/src/manual/functions.md:394-432. -/
--- Source: base/loading.jl:5248-5252 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5604-5608 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function precompile(@nospecialize(argt::Type), m::Method)
---     atype, sparams = typeintersect_env(argt, m.sig)
+--     atype, sparams = typeintersect_env(hint_call_signature(argt), m.sig)
 --     mi = Base.Compiler.specialize_method(m, atype, sparams)
 --     return precompile(mi)
 -- end
@@ -10566,6 +10446,141 @@ theorem tomlEgalIdentityCorrect_proven :
     Models2Group4.TomlEgalIdentityCorrect := by
   intro W L core left right
   exact ⟨rfl, rfl, fun _ h => h⟩
+
+-- 41b. toml_egal on vectors and dictionaries
+section TomlEgal
+open JuliaLean.base.loading.Models2Group4
+
+private theorem subset_of_nodup_length {α : Type} [BEq α] [LawfulBEq α] : ∀ (xs ys : List α), xs.Nodup →
+    (∀ x ∈ xs, x ∈ ys) → ys.length ≤ xs.length → ∀ y ∈ ys, y ∈ xs
+  | [], ys, _, _, hl, y, hy => by
+    cases ys with
+    | nil => exact hy
+    | cons _ _ => simp at hl
+  | x :: xs, ys, hn, hs, hl, y, hy => by
+    have hn' := List.nodup_cons.mp hn
+    by_cases hyx : y = x
+    · subst hyx; exact List.mem_cons_self ..
+    · have hx : x ∈ ys := hs x (List.mem_cons_self ..)
+      have hlen := List.length_erase_of_mem hx
+      have hpos := List.length_pos_of_mem hx
+      refine List.mem_cons_of_mem _ (subset_of_nodup_length xs (ys.erase x) hn'.2 ?_ ?_ y ?_)
+      · intro z hz
+        have hzx : z ≠ x := fun h => hn'.1 (h ▸ hz)
+        exact (List.mem_erase_of_ne hzx).mpr (hs z (List.mem_cons_of_mem _ hz))
+      · simp at hl; omega
+      · exact (List.mem_erase_of_ne hyx).mpr hy
+
+private theorem tomlGet_isSome {Leaf : Type} (es : List (Bytes × TomlValue Leaf)) (k : Bytes) :
+    (TomlValue.get? es k).isSome = true ↔ k ∈ es.map (·.1) := by
+  unfold TomlValue.get?
+  simp [Option.isSome_map, List.find?_isSome]
+
+private theorem egalElements_iff {Leaf : Type} (same : Leaf → Leaf → Bool) :
+    ∀ (as bs : List (TomlValue Leaf)), tomlEgalElements same as bs = true ↔
+      ∀ (i : Nat) a b, as[i]? = some a → bs[i]? = some b → tomlEgal same a b = true
+  | [], bs => by simp [tomlEgalElements]
+  | a :: as, [] => by simp [tomlEgalElements]
+  | a :: as, b :: bs => by
+    rw [tomlEgalElements, Bool.and_eq_true, egalElements_iff same as bs]
+    constructor
+    · rintro ⟨h0, h⟩ i x y hx hy
+      cases i with
+      | zero => simp at hx hy; subst hx hy; exact h0
+      | succ i => exact h i x y (by simpa using hx) (by simpa using hy)
+    · intro h
+      exact ⟨h 0 a b rfl rfl, fun i x y hx hy => h (i + 1) x y (by simpa using hx) (by simpa using hy)⟩
+
+private theorem egalEntries_iff {Leaf : Type} (same : Leaf → Leaf → Bool) (bs : List (Bytes × TomlValue Leaf)) :
+    ∀ (as : List (Bytes × TomlValue Leaf)), tomlEgalEntries same as bs = true ↔
+      ∀ e ∈ as, ∃ b, TomlValue.get? bs e.1 = some b ∧ tomlEgal same e.2 b = true
+  | [] => by simp [tomlEgalEntries]
+  | (k, v) :: rest => by
+    rw [tomlEgalEntries, Bool.and_eq_true, egalEntries_iff same bs rest, List.forall_mem_cons]
+    refine and_congr_left fun _ => ?_
+    cases TomlValue.get? bs k <;> simp
+
+private theorem tomlGet_of_mem {Leaf : Type} : ∀ (es : List (Bytes × TomlValue Leaf)), (es.map (·.1)).Nodup →
+    ∀ e ∈ es, TomlValue.get? es e.1 = some e.2
+  | [], _, e, he => by cases he
+  | (k, v) :: rest, hn, e, he => by
+    rw [List.map_cons, List.nodup_cons] at hn
+    unfold TomlValue.get?
+    rcases List.mem_cons.mp he with rfl | he
+    · simp
+    · have hk : k ≠ e.1 := fun h => hn.1 (List.mem_map.mpr ⟨e, he, h.symm⟩)
+      rw [List.find?_cons_of_neg (by simpa using hk)]
+      exact tomlGet_of_mem rest hn.2 e he
+
+private theorem mem_of_tomlGet {Leaf : Type} (es : List (Bytes × TomlValue Leaf)) (k : Bytes) (v : TomlValue Leaf)
+    (h : TomlValue.get? es k = some v) : (k, v) ∈ es := by
+  unfold TomlValue.get? at h
+  rw [Option.map_eq_some_iff] at h
+  obtain ⟨e, he, rfl⟩ := h
+  have hk := List.find?_some he
+  have := List.mem_of_find?_eq_some he
+  simp at hk
+  rw [← hk]; exact this
+
+theorem tomlEgalDictCorrect_proven : Models2Group4.TomlEgalDictCorrect := by
+  intro Leaf same
+  refine ⟨fun _ _ => by rw [tomlEgal], fun _ _ => by rw [tomlEgal]; simp, ?_, ?_, ?_, ?_, ?_⟩
+  · intro as bs
+    rw [tomlEgal, Bool.and_eq_true, egalElements_iff]; simp
+  · intro as bs ha hb
+    rw [tomlEgal, Bool.and_eq_true, egalEntries_iff]
+    constructor
+    · rintro ⟨hl, h⟩ key
+      have hl : as.length = bs.length := by simpa using hl
+      cases hka : TomlValue.get? as key with
+      | some a =>
+        obtain ⟨b, hb', he⟩ := h _ (mem_of_tomlGet as key a hka)
+        simp only at hb'
+        rw [hb']; exact he
+      | none =>
+        cases hkb : TomlValue.get? bs key with
+        | none => trivial
+        | some b =>
+          have hmem := (tomlGet_isSome bs key).mp (by rw [hkb]; rfl)
+          have hsub : ∀ x ∈ as.map (·.1), x ∈ bs.map (·.1) := by
+            intro x hx
+            obtain ⟨e, he, rfl⟩ := List.mem_map.mp hx
+            obtain ⟨b', hb', _⟩ := h e he
+            exact (tomlGet_isSome bs e.1).mp (by rw [hb']; rfl)
+          have := subset_of_nodup_length _ _ ha hsub (by simp [hl]) key hmem
+          have := (tomlGet_isSome as key).mpr this
+          rw [hka] at this; simp at this
+    · intro h
+      have key1 : ∀ e ∈ as, ∃ b, TomlValue.get? bs e.1 = some b ∧ tomlEgal same e.2 b = true := by
+        intro e he
+        have hk := h e.1
+        rw [tomlGet_of_mem as ha e he] at hk
+        cases hkb : TomlValue.get? bs e.1 with
+        | none => rw [hkb] at hk; exact hk.elim
+        | some b => rw [hkb] at hk; exact ⟨b, rfl, hk⟩
+      refine ⟨?_, key1⟩
+      have s1 : ∀ x ∈ as.map (·.1), x ∈ bs.map (·.1) := by
+        intro x hx
+        obtain ⟨e, he, rfl⟩ := List.mem_map.mp hx
+        obtain ⟨b, hb', _⟩ := key1 e he
+        exact (tomlGet_isSome bs e.1).mp (by rw [hb']; rfl)
+      have s2 : ∀ x ∈ bs.map (·.1), x ∈ as.map (·.1) := by
+        intro x hx
+        have hk := h x
+        have hs := (tomlGet_isSome bs x).mpr hx
+        cases hka : TomlValue.get? as x with
+        | some a => exact (tomlGet_isSome as x).mp (by rw [hka]; rfl)
+        | none =>
+          rw [hka] at hk
+          cases hkb : TomlValue.get? bs x with
+          | none => rw [hkb] at hs; simp at hs
+          | some b => rw [hkb] at hk; exact hk.elim
+      have hperm := (List.perm_ext_iff_of_nodup ha hb).mpr fun x => ⟨s1 x, s2 x⟩
+      have := hperm.length_eq
+      simpa using this
+  all_goals (intros; constructor <;> simp [tomlEgal])
+
+end TomlEgal
 
 -- 42. models2-g4-include-dependency-internal
 private theorem observe_recordSortCoreStep {W L α Event : Type}
@@ -13471,10 +13486,10 @@ def entriesModels2Group4 : List Entry := [
     source := "base/loading.jl:5211-5214"
     status := .proven, prop := ``JuliaLean.Proofs.base.loading.Models2Group4.TomlEgalIdentityCorrect, thm := some ``JuliaLean.Proofs.base.loading.tomlEgalIdentityCorrect_proven },
   { id := "loading-toml-egal-dict"
-    juliaFile := "base/loading.jl", juliaFns := ["toml_egal(A::AbstractDict, B::AbstractDict)"]
-    statement := "Actual iterator recursion preserves native IdDict/Int checks, raw fields, exact comparator identity, arbitrary selected membership/negation, errors, state and realized finite-trace/divergence correspondence."
-    source := "base/loading.jl:4876-4883; doc/src/manual/interfaces.md:29-54"
-    status := .todo, prop := ``JuliaLean.Proofs.base.loading.Models2Group4.TomlEgalDictCorrect, thm := none },
+    juliaFile := "base/loading.jl", juliaFns := ["toml_egal(A::Vector, B::Vector)", "toml_egal(A::Dict{String,Any}, B::Dict{String,Any})"]
+    statement := "toml_egal is structural equality on TOML values: leaves by ===, big integers by ==, vectors elementwise with equal lengths, dictionaries with distinct keys by equal key sets and egal values whatever the entry order, and never true across kinds."
+    source := "base/loading.jl:5211-5234"
+    status := .proven, prop := ``JuliaLean.Proofs.base.loading.Models2Group4.TomlEgalDictCorrect, thm := some ``JuliaLean.Proofs.base.loading.tomlEgalDictCorrect_proven },
   { id := "loading-expand-compiler-path"
     juliaFile := "base/loading.jl", juliaFns := ["expand_compiler_path"]
     statement := "Preserve full generic indexing, native global String arguments, lastindex/colon/slice calls, exact native prefix tuple and Base.iterate/Core.tuple splat identities; retain arbitrary results, first failures, state and reached-callee divergence."
@@ -13541,7 +13556,7 @@ def CompilabilityRuntimeResult : Prop :=
     (o : LOps X Y E D CI CF V)
     (ops : CompilerMethodOps o Function FunctionType ArgTypes Signature Method StaticParams MethodInstance)
     (argtype : Signature) (before : World X D CI CF),
-    match StateT.run (ExceptT.run (ops.isCompilable argtype)) before with
+    match StateT.run (ExceptT.run (ops.hintCallSignature argtype >>= ops.isCompilable)) before with
     | none => StateT.run (ExceptT.run (isprecompilable_type o ops argtype)) before = none
     | some (.error error, after) =>
         StateT.run (ExceptT.run (isprecompilable_type o ops argtype)) before = some (.error error, after)
@@ -13611,8 +13626,8 @@ private theorem action_bind_run {X Y E D CI CF V α β : Type} {o : LOps X Y E D
 theorem compilabilityRuntimeResult_proven : CompilabilityRuntimeResult := by
   intro X Y E D CI CF V Function FunctionType ArgTypes Signature Method StaticParams MethodInstance o ops argtype before
   unfold isprecompilable_type
-  rw [action_bind_run]
-  cases observed : StateT.run (ExceptT.run (ops.isCompilable argtype)) before with
+  rw [← bind_assoc, action_bind_run (ops.hintCallSignature argtype >>= ops.isCompilable)]
+  cases observed : StateT.run (ExceptT.run (ops.hintCallSignature argtype >>= ops.isCompilable)) before with
   | none => rfl
   | some pair =>
     rcases pair with ⟨result, after⟩
@@ -13634,37 +13649,37 @@ def entries : List Entry := [
   { id := "loading-direct-precompilable-recognized", juliaFile := "base/loading.jl"
     juliaFns := ["precompilableerror(::PrecompilableError)"]
     statement := "A direct PrecompilableError is recognized as a precompilation refusal."
-    source := "base/loading.jl:2791 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:3046 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven, prop := ``DirectPrecompilableRecognized, thm := some ``directPrecompilableRecognized_proven },
   { id := "loading-unrelated-exception-not-precompilable", juliaFile := "base/loading.jl"
     juliaFns := ["precompilableerror(@nospecialize ex)"]
     statement := "The catch-all precompilableerror method returns false for every exception passed to that method."
-    source := "base/loading.jl:2793 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:3048 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven, prop := ``UnrelatedExceptionNotPrecompilable, thm := some ``unrelatedExceptionNotPrecompilable_proven },
   { id := "loading-absent-reason-collector", juliaFile := "base/loading.jl"
     juliaFns := ["record_reason(::Nothing, ::Symbol)"]
     statement := "An absent reason collector accepts any rejection reason and returns nothing."
-    source := "base/loading.jl:4695 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:5035 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven, prop := ``AbsentReasonCollector, thm := some ``absentReasonCollector_proven },
   { id := "loading-absent-reasons-no-message", juliaFile := "base/loading.jl"
     juliaFns := ["list_reasons(::Nothing; full::Bool=false)"]
     statement := "An absent reason collector produces an empty message for either verbosity setting."
-    source := "base/loading.jl:4768 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:5108 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven, prop := ``AbsentReasonsHaveNoMessage, thm := some ``absentReasonsHaveNoMessage_proven },
   { id := "loading-cache-edition-consecutive", juliaFile := "base/loading.jl"
     juliaFns := ["cache_edition(::Tuple{Int,Int})"]
     statement := "Syntax editions 13 through 268 have consecutive cache codes 0 through 255, independently of major version."
-    source := "base/loading.jl:4859-4861 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:5207-5209 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven, prop := ``CacheEditionConsecutive, thm := some ``cacheEditionConsecutive_proven },
   { id := "loading-compilability-runtime-result", juliaFile := "base/loading.jl"
     juliaFns := ["isprecompilable(@nospecialize(argt::Type))"]
     statement := "Zero C admission status means false and every nonzero status means true; query errors, state and nontermination are preserved."
-    source := "base/loading.jl:5211-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:5567-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven, prop := ``CompilabilityRuntimeResult, thm := some ``compilabilityRuntimeResult_proven },
   { id := "loading-explicit-method-world-success", juliaFile := "base/loading.jl"
     juliaFns := ["precompile(mi::MethodInstance, world::UInt=get_world_counter())"]
     statement := "With an explicit world, the MethodInstance overload returns true after successful C compilation and retains that call's post-state."
-    source := "base/loading.jl:5234-5235 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027"
+    source := "base/loading.jl:5590-5591 @ fde6b21ac586989298989da029d63d1825c4ae6a"
     status := .proven, prop := ``ExplicitMethodWorldSuccess, thm := some ``explicitMethodWorldSuccess_proven }
 ]
 
