@@ -1,6 +1,6 @@
 # Differential test of the Lean model of Compiler/src/ssair/EscapeAnalysis.jl (and the union-find
 # of Compiler/src/ssair/disjoint_set.jl) against the pinned Julia
-# (f755f49a9e41380d7da126b3c1db9fe7f83dd027).
+# (fde6b21ac586989298989da029d63d1825c4ae6a).
 #
 # Run from julia-base, after `lake build compilerdiff`:
 #     $JULIA difftest/compiler/escape.jl --cases 20000 --seed 1
@@ -10,7 +10,7 @@
 #   lat   the lattice on generated `EscapeInfo`s: `==`, `⊑ₑ`, `⊏ₑ`, `⋤ₑ`, `⊔ₑ`,
 #         `merge_alias_info`, the queries (`has_no_escape`, `has_arg_escape`,
 #         `has_return_escape` with and without `pc`, `has_thrown_escape` with and without `pc`,
-#         `has_all_escape`, `ArgEscapeInfo`, `has_no_escape ∘ ignore_argescape`), the four
+#         `has_all_escape`, `ArgEscapeInfo`, `has_no_escape ∘ ignore_argescape`), the three
 #         `ignore_*` constructors, `from_interprocedural` and the `ArgEscapeInfo` queries.
 #         Inputs are biased to the edges: `⊥`, `⊤` and its egal copies, an `EscapeInfo` equal to
 #         `⊥` but not egal to it, the constant `BitSet`s and fresh sets with the same contents
@@ -31,8 +31,8 @@
 #         after several optimizer passes, with the native or a random escape cache.
 #
 # For `ir` and `real` the whole final state is compared: every `EscapeInfo` (with the identity
-# of the `Liveness`/`ThrownEscape` constants), the union-find `parents` and `ranks`, the alias
-# partition, `getaliases` of every index in turn, and `ArgEscapeCache(estate)`. Errors are
+# of the `Liveness`/`ThrownEscape` constants), the union-find `parents` and `ranks`, `nextalias`,
+# the alias partition, `getaliases` of every index in turn, and `ArgEscapeCache(estate)`. Errors are
 # compared by exception type. The type-dependent queries the analysis makes are computed here
 # with the pinned Compiler and passed to the model (see the model's docstring).
 #
@@ -49,8 +49,16 @@
 #                        of which 20 throw)
 #   seed 6, 5000 cases (2026-11-10, after the proof-only review fixes; model unchanged):
 #                        AGREE 5000/5000
+#   2026-12-24, compilerdiff at the fde6b21 model, pinned Julia 1.15.0-DEV fde6b21ac5 (one
+#   escape information per alias set, `nextalias` compared too):
+#   seed 1, 20000 cases: AGREE 20000/20000 (lat 9054, ir 8622 of which 584 throw, real 2324
+#                        of which 11 throw)
+#   seed 2, 20000 cases: AGREE 20000/20000 (lat 9105, ir 8518 of which 578 throw, real 2377
+#                        of which 18 throw)
+#   seed 3, 20000 cases: AGREE 20000/20000 (lat 8973, ir 8574 of which 572 throw, real 2453
+#                        of which 20 throw)
 #   The `real` cases that throw all throw `BoundsError`. The ones inspected are at
-#   EscapeAnalysis.jl:1020: a random `ArgEscapeCache` for a vararg callee aliases the vararg
+#   EscapeAnalysis.jl:1011: a random `ArgEscapeCache` for a vararg callee aliases the vararg
 #   slot, and the `:invoke` passes fewer arguments than the method's `nargs` (a lead, not yet
 #   shown with a cache the native interpreter makes).
 
@@ -161,7 +169,7 @@ function rand_info(rng, c::LatCtx)
     r < 0.22 && return EA.NoEscape()
     r < 0.26 && return EA.ArgEscape()
     r < 0.30 && return (x = EA.ReturnEscape(pc); push!(c.pool, x.Liveness); x)
-    r < 0.33 && return EA.AllReturnEscape()
+    r < 0.33 && return EA.EscapeInfo(EA.NoEscape(); ReturnEscape=true, Liveness=EA.TOP_LIVENESS)
     r < 0.37 && return EA.ThrownEscape(pc)
     r < 0.40 && return EA.EscapeInfo(false, false, BitSet(), false, BitSet())
     r < 0.42 && return EA.EscapeInfo(true, true, BitSet(-1), true, BitSet(-1:0))
@@ -212,8 +220,8 @@ function gen_lat(rng, id, io)
               jb(EA.has_thrown_escape(x, pc)), tryv(() -> jb(EA.has_all_escape(x))),
               string(EA.ArgEscapeInfo(x).escape_bits),
               jb(EA.has_no_escape(EA.ignore_argescape(x)))]
-        igs = [enc_info(EA.ignore_argescape(x), xl), enc_info(EA.ignore_thrownescapes(x), xl),
-               enc_info(EA.ignore_aliasinfo(x), xl), enc_info(EA.ignore_liveness(x), xl)]
+        igs = [enc_info(EA.ignore_argescape(x), xl), enc_info(EA.ignore_aliasinfo(x), xl),
+               enc_info(EA.ignore_liveness(x), xl)]
         jo("v" => ja(qs), "ig" => ja(igs))
     elseif op == "mai"
         jo("v" => enc_alias(EA.merge_alias_info(x.AliasInfo, y.AliasInfo)))
@@ -293,7 +301,7 @@ function fake_cache(rng, nargs::Int)
                           ThrownEscape=rand(rng, Bool) ? BitSet(3) : EA.BOT_THROWN_ESCAPE)
     end
     for _ in 1:rand(rng, 0:2)
-        nargs ≥ 2 && union!(st.aliasset, rand(rng, 1:nargs), rand(rng, 1:nargs))
+        nargs ≥ 2 && EA.propagate_alias_change!(st, EA.AliasChange(rand(rng, 1:nargs), rand(rng, 1:nargs)))
     end
     return EA.ArgEscapeCache(st)
 end
@@ -507,9 +515,8 @@ function enc_stmt(ir, pc, 𝕃ₒ, cachef)
                     fx === nothing || (ox = string(fx))
                 end
             end
-            sn = fk == "setfield!" && length(a) == 4 &&
-                CC.setfield!_nothrow(𝕃ₒ, CC.argextype(a[2], ir), CC.argextype(a[3], ir),
-                                     CC.argextype(a[4], ir))
+            sn = fk == "setfield!" && 4 ≤ length(a) ≤ 5 &&
+                CC.setfield!_nothrow(𝕃ₒ, [CC.argextype(a[i], ir) for i in 2:length(a)]...)
             cc = "null"
             if length(a) ≥ 2
                 ct = CC.argextype(a[2], ir)
@@ -604,7 +611,8 @@ function expected_ir(ir, nargs, 𝕃ₒ, cachef)
     par = ja(estate.aliasset.parents); rk = ja(estate.aliasset.ranks)
     # Copy only the union-find: a `deepcopy` would also copy the constant `BitSet`s that the
     # analysis compares with `===`.
-    fresh_aliases() = EA.EscapeState(estate.escapes, deepcopy(estate.aliasset), estate.nargs)
+    fresh_aliases() = EA.EscapeState(estate.escapes, deepcopy(estate.aliasset),
+                                       estate.nextalias, estate.nargs)
     ac = try
         c = EA.ArgEscapeCache(fresh_aliases())
         jo("e" => ja([string(a.escape_bits) for a in c.argescapes]),
@@ -619,7 +627,8 @@ function expected_ir(ir, nargs, 𝕃ₒ, cachef)
         r = EA.getaliases(i, st)
         push!(ga, r === nothing ? "null" : ja(r))
     end
-    return jo("es" => es, "part" => part, "par" => par, "rk" => rk, "ac" => ac, "ga" => ja(ga))
+    return jo("es" => es, "part" => part, "par" => par, "rk" => rk,
+              "na" => ja(estate.nextalias), "ac" => ac, "ga" => ja(ga))
 end
 
 const INTERP = CC.NativeInterpreter()
