@@ -53,11 +53,14 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.optimize.RsiimoAtReservedBit
   theorem: JuliaLean.Proofs.Compiler.src.optimize.rsiimoAtReservedBit_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  # Fixed by removing the comment. The Lean statement about bit 15 stays refuted; this theorem
+  # says that no flag uses bit 15.
+  proof: JuliaLean.Proofs.Compiler.src.optimize.no_flag_at_15
   output: |
-    1.15.0-DEV.184 f755f49a9e41380d7da126b3c1db9fe7f83dd027
-    comment line: optimize.jl:44
+    1.15.0-DEV.1444 fde6b21ac586989298989da029d63d1825c4ae6a
+    comment line: not found
     IR_FLAG_RSIIMO = 1 << 20
     flags at bit 15: 0
-    REPRODUCED compiler-inlining-rsiimo-reserved-comment
+    NOT REPRODUCED compiler-inlining-rsiimo-reserved-comment

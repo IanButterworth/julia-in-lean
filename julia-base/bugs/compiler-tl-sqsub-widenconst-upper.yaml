@@ -99,10 +99,14 @@ lean:
   theorem: JuliaLean.Proofs.Compiler.src.typelattice.sqsubWidenconstUpperTypeinf_refuted
 covers: [compiler-tl-sqsub-any-top-optimizer]
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  # Every element whose widening is not Any. The general statement is still refuted, by
+  # compiler-tl-sqsub-any-below-unionall. repro/compiler-tl-sqsub-widenconst-upper-hang.jl also
+  # prints NOT REPRODUCED.
+  proof: JuliaLean.Proofs.Compiler.src.typelattice.sqsubWidenconstUpperOrdinary_proven
   output: |
     widenconst(PartialTypeVar(T)) = TypeVar
-    typeinf: PartialTypeVar ⊑ TypeVar = true, TypeVar ⊑ Union{Nothing, TypeVar} = true, PartialTypeVar ⊑ Union{Nothing, TypeVar} = false
-    optimizer: PartialTypeVar ⊑ Any = false
-    REPRODUCED compiler-tl-sqsub-widenconst-upper
+    typeinf: PartialTypeVar ⊑ TypeVar = true, TypeVar ⊑ Union{Nothing, TypeVar} = true, PartialTypeVar ⊑ Union{Nothing, TypeVar} = true
+    optimizer: PartialTypeVar ⊑ Any = true
+    NOT REPRODUCED compiler-tl-sqsub-widenconst-upper

@@ -231,6 +231,39 @@ theorem tmergeInterConditionalsSpec_proven : TmergeInterConditionalsSpec := by
       have := hw _ _ _ hx; subst x
       exact ⟨_, h⟩
 
+/-- `tmerge(::ConditionalsLattice, c, c)` for a `Conditional` with `isdefined`, the element
+`@isdefined x` gives (`Compiler/src/abstractinterpretation.jl:3767`): when the layer below merges
+the then type and the else type with themselves unchanged, `c` comes back with its `isdefined`
+flag. The then and else types may be the same or different. `mkConditional` is the constructor: it
+gives `c` itself, as for every `Conditional` that Julia built. -/
+def TmergeIsdefinedIdempotent : Prop :=
+  ∀ p n E slot d (t e : LElt) b, Gives (mkConditional slot d t e true) (.conditional slot d t e true) →
+    Gives (tmerge n E p t t) t → Gives (tmerge n E p e e) e →
+    Gives (eltEgal n E t t) true → Gives (eltEgal n E e e) true → Gives (eltEgal n E t e) b →
+    Gives (tmerge (n + 1) E (.conditionals p) (.conditional slot d t e true) (.conditional slot d t e true))
+      (.conditional slot d t e true)
+
+theorem tmergeIsdefinedIdempotent_proven : TmergeIsdefinedIdempotent := by
+  intro p n E slot d t e b hmk ht he htt hee hte s r s' h
+  simp only [tmerge, isConditionalT, LElt.isConditional, ite_true, Bool.and_self,
+    isSameConditionals, beq_self_eq_true, pure_bind] at h
+  obtain ⟨x, s₁, hx, h⟩ := bind_ok_inv h
+  have := ht _ _ _ hx; subst x
+  obtain ⟨x, s₂, hx, h⟩ := bind_ok_inv h
+  have := he _ _ _ hx; subst x
+  obtain ⟨x, s₃, hx, h⟩ := bind_ok_inv h
+  have := hte _ _ _ hx; subst x
+  cases b
+  · simp only [Bool.not_false, ite_true] at h
+    exact hmk _ _ _ h
+  · simp only [Bool.not_true, Bool.false_eq_true, ite_false] at h
+    obtain ⟨x, s₄, hx, h⟩ := bind_ok_inv h
+    have := htt _ _ _ hx; subst x
+    obtain ⟨x, s₅, hx, h⟩ := bind_ok_inv h
+    have := hee _ _ _ hx; subst x
+    simp only [Bool.and_self, ite_true] at h
+    exact (pure_ok_inv h).1
+
 /-! ## `tmerge(::AnyMustAliasesLattice)` -/
 
 /-- `tmerge(::AnyMustAliasesLattice, a, b)` (`Compiler/src/typelimits.jl:636-654`), on

@@ -70,7 +70,12 @@ def entries : List Entry := [
     source := "lattice law inference relies on: tmerge(a, a) ⊑ a (compiler/PLAYBOOK.md); tmerge is a lattice join (Compiler/src/abstractlattice.jl:115-122)"
     status := .refuted, prop := ``TmergeIdempotentTypeinf, thm := some ``tmergeIdempotentTypeinf_refuted
     issue := "none found (queries: tmerge Conditional isdefined; isdefined Conditional merge; @isdefined UndefVarError effects nothrow phi; Conditional isdefined tmerge; isdefined conditional lost; PRs: isdefined Conditional, Conditional isdefined, isdefined refinement slot, tmerge conditional); related #55545, #62212"
-    notes := "Counterexample Conditional(1, 0, Int, Int; isdefined=true), the element `@isdefined x` gives: tmerge returns Bool. With different then/else types the rebuilt Conditional drops isdefined. Visible on master: a merge of two `@isdefined(x)` results makes inference keep an UndefVarError path (repro/typelimits-tmerge-conditional-idempotent.jl); 1.13.3 shows the same tmerge result but infers the reproducer as nothrow." },
+    notes := "Counterexample Conditional(1, 0, Int, Int) without isdefined: tmerge returns Bool. Both branches refine the slot to the same type, so nothing that depends on the branch is lost, and no visible effect is known. The visible bug, that merging two `@isdefined(x)` results kept an UndefVarError path, is fixed at fde6b21ac586 (julia#65327): see typelimits-tmerge-isdefined-idempotent." },
+  { id := "typelimits-tmerge-isdefined-idempotent", juliaFile := F
+    juliaFns := ["tmerge(::ConditionalsLattice, typea, typeb)"]
+    statement := "On ConditionalsLattice, tmerge(c, c) is c for a Conditional with isdefined set, given that the layer below merges its then type and its else type with themselves unchanged."
+    source := "comment Compiler/src/typelimits.jl:575 (an `@isdefined` result still refines the slot when both branches have the same type)"
+    status := .proven, prop := ``TmergeIsdefinedIdempotent, thm := some ``tmergeIsdefinedIdempotent_proven },
   { id := "typelimits-tmerge-limited-upper-bound", juliaFile := F
     juliaFns := ["tmerge_limited(::InferenceLattice, typea, typeb)", "merge_causes(causesa, causesb)"]
     statement := "On typeinf_lattice, tmerge of two LimitedAccuracy elements is ⊒ both arguments."
@@ -83,7 +88,7 @@ def entries : List Entry := [
     statement := "On typeinf_lattice, tmerge(a, b) is ⊒ both arguments."
     source := "lattice law: tmerge is an upper bound (Compiler/src/abstractlattice.jl:115-122)"
     status := .todo, prop := ``TmergeUpperBoundTypeinf, thm := none
-    notes := "False on the pinned Julia beyond the LimitedAccuracy entry, both times through ⊑ (Compiler/src/typelattice.jl, not this file): tmerge(PartialTypeVar(T), Const(1)) = Union{Int, TypeVar}, and ⊑(::ConstsLattice, ::PartialTypeVar, b) is b === TypeVar || a === b (typelattice.jl:561-562), already filed as compiler-tl-sqsub-widenconst-upper (no result of tmerge can be ⊒ both PartialTypeVar and Const(1), so this is that bug, not a separate tmerge bug); tmerge(Const(true), Conditional(s, X, Y)) = Conditional(s, Any, Y), and Const(true) ⊑ Conditional needs elsetype === Union{} (typelattice.jl:434-442). The Lean refutation needs jl_type_union and the JLTypeLattice fast path, which reach jl_egal and Std.Range loops; both are defined by well-founded recursion and do not reduce. Not filed." },
+    notes := "False on Julia fde6b21ac586 beyond the LimitedAccuracy entry, through ⊑ (Compiler/src/typelattice.jl:423, not this file): with T = Union{Int, S} where S, tmerge(Any, T) is T, and Any ⊑ T is false. That is compiler-tl-sqsub-any-below-unionall, not a separate tmerge bug. It was the only failure among all pairs of 46 sample elements. The two failures known at f755f49a9e41 (PartialTypeVar with Const(1), and Const(true) with a Conditional) are fixed. The Lean refutation needs the JLTypeLattice fast path, which reaches jl_egal; it is defined by well-founded recursion and does not reduce." },
   { id := "typelimits-tmerge-upper-bound-jltype", juliaFile := F
     juliaFns := ["tmerge(::JLTypeLattice, typea::AnyType, typeb::AnyType)", "tmerge_types_slow", "tuplemerge"]
     statement := "On JLTypeLattice, tmerge(a, b) is a supertype of both types."
@@ -109,17 +114,17 @@ def entries : List Entry := [
   { id := "typelimits-union-count-abstract", juliaFile := F
     juliaFns := ["union_count_abstract(x::Union)", "union_count_abstract(x)"]
     statement := "union_count_abstract(t) is at most unionlen(t), and equals it when no member of the union is a dispatch element."
-    source := "Compiler/src/typelimits.jl:357-358, used by issimpleenoughtype (318-323)"
+    source := "Compiler/src/typelimits.jl:357-358, used by issimpleenoughtype (360-365)"
     status := .proven, prop := ``UnionCountAbstractSpec, thm := some ``unionCountAbstractSpec_proven },
   { id := "typelimits-issimpleenoughtype-bound", juliaFile := F
     juliaFns := ["issimpleenoughtype(t)"]
     statement := "A type issimpleenoughtype accepts is its type name's wrapper, or has at most 3 union members, at most 2 of them non-dispatch, and union complexity at most 3."
-    source := "Compiler/src/typelimits.jl:7-8,318-323"
+    source := "Compiler/src/typelimits.jl:7-8,360-365"
     status := .proven, prop := ``IssimpleenoughtypeBound, thm := some ``issimpleenoughtypeBound_proven },
   { id := "typelimits-issimpleenoughtype-complete", juliaFile := F
     juliaFns := ["issimpleenoughtype(t)"]
     statement := "Every type with at most 3 union members, at most 2 of them non-dispatch, and union complexity at most 3 is simple enough."
-    source := "Compiler/src/typelimits.jl:7-8,318-323"
+    source := "Compiler/src/typelimits.jl:7-8,360-365"
     status := .proven, prop := ``IssimpleenoughtypeComplete, thm := some ``issimpleenoughtypeComplete_proven },
   { id := "typelimits-n-initialized-partialstruct", juliaFile := F
     juliaFns := ["n_initialized(pstruct::PartialStruct)"]
@@ -249,9 +254,19 @@ def entries : List Entry := [
     status := .proven, prop := ``IssimplertypePartialStruct, thm := some ``issimplertypePartialStruct_proven },
   { id := "typelimits-is-derived-type-branches", juliaFile := F
     juliaFns := ["is_derived_type(t, c, mindepth)"]
-    statement := "is_derived_type(t, c, d) without free typevars: d ≤ 1 when t === c; otherwise, with Varargs unwrapped, found in either Union member, in a UnionAll's bound or body, in a Type{T}'s T, for another DataType as a strict supertype (t a DataType) or in a parameter at d - 1, and false for anything else."
-    source := "Compiler/src/typelimits.jl:37-109"
+    statement := "is_derived_type(t, c, d) without free typevars: d ≤ 1 when t === c; otherwise, with Varargs unwrapped, found in either Union member, in a UnionAll's bound or body, in a Type{T}'s T at d - 1, for another DataType when d ≤ 1 and t is a DataType that is_derived_supertype accepts, or in a parameter at d - 1, and false for anything else."
+    source := "Compiler/src/typelimits.jl:37-74"
     status := .proven, prop := ``IsDerivedTypeBranches, thm := some ``isDerivedTypeBranches_proven },
+  { id := "typelimits-is-derived-supertype-exact", juliaFile := F
+    juliaFns := ["is_derived_supertype(t::DataType, c::DataType)", "derived_depth(t, depths::IdDict{Any,Int})"]
+    statement := "is_derived_supertype(t, c) is false when t is not a strict supertype of c below Any, and otherwise is derived_depth(t) <= derived_depth(c)."
+    source := "Compiler/src/typelimits.jl:76-86"
+    status := .proven, prop := ``IsDerivedSupertypeExact, thm := some ``isDerivedSupertypeExact_proven },
+  { id := "typelimits-type-more-complex-tuple-values", juliaFile := F
+    juliaFns := ["type_more_complex(t, c, sources, depth, tupledepth, allowed_tuplelen)"]
+    statement := "For two tuple values (such as the names of a NamedTuple type), type_more_complex(t, c) is true when t has more elements than c, and otherwise exactly when some element of t is not === to any element of c."
+    source := "Compiler/src/typelimits.jl:302-311"
+    status := .proven, prop := ``TypeMoreComplexTupleValues, thm := some ``typeMoreComplexTupleValues_proven },
   { id := "typelimits-type-more-complex-branches", juliaFile := F
     juliaFns := ["type_more_complex(t, c, sources, depth, tupledepth, allowed_tuplelen)"]
     statement := "type_more_complex past its trivial cases, branch by branch: the TypeVar, Union, Int, Type{T} and DataType rules, including the parameter-by-parameter loop (true exactly when some tP[i] is more complex than cP[i + ntail]) and true for a DataType against a non-DataType."

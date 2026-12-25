@@ -80,12 +80,14 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.optimize.ThresholdAtLeastDefault
   theorem: JuliaLean.Proofs.Compiler.src.optimize.thresholdAtLeastDefault_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  # The first two threshold lines are the script's own wrapping arithmetic, not the compiler's.
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  proof: JuliaLean.Proofs.Compiler.src.optimize.thresholdAtLeastDefault_proven
   output: |
-    1.15.0-DEV.184 f755f49a9e41380d7da126b3c1db9fe7f83dd027
+    1.15.0-DEV.1444 fde6b21ac586989298989da029d63d1825c4ae6a
     threshold with tuple bonus: -9223372036854775559
     threshold with @inline: -20
     default threshold: tuplefn calls left = 0, plainfn calls left = 0
-    typemax threshold: tuplefn calls left = 1, plainfn calls left = 0
-    REPRODUCED compiler-inlining-threshold-overflow
+    typemax threshold: tuplefn calls left = 0, plainfn calls left = 0
+    NOT REPRODUCED compiler-inlining-threshold-overflow

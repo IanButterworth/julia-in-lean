@@ -191,7 +191,8 @@ def isLongTy : LElt → Bool
 
 /-- The branches of `nfields_tfunc` (`Compiler/src/tfuncs.jl:624-646`) on a native-type argument,
 by its unwrapped `widenconst`: `Type{T}` with a unique `T` folds to `nfields(T)`; an abstract
-`DataType` is `Int`; a concrete struct type other than a tuple is `Const` of its field count; a
+`DataType` is `Int`; any other `DataType` except a `NamedTuple` is `Const` of its
+`datatype_fieldcount`, or `Int` when that is `nothing`, so that a
 tuple type is `Const` of its length without a `Vararg` and `Int` with one; a `Union` is `Int` when
 its first member gives `Int`, and otherwise the `tmerge` of both members; anything else
 (`Union{}`, a `TypeVar`) is `Int`. -/
@@ -204,10 +205,11 @@ def NfieldsTfuncBranches : Prop :=
     (∀ name ps, unwrapUnionall xt = .datatype name ps →
       (∀ s₂, (isabstracttype T.E (.datatype name ps)).run s₁ = .ok (true, s₂) →
         (nfieldsTfunc (n + 1) T L (.ty t0)).run s = .ok (.ty longType, s₂)) ∧
-      (∀ s₂, (isabstracttype T.E (.datatype name ps)).run s₁ = .ok (false, s₂) →
-        (name == tupleName) = false → (name == namedTupleName) = false →
+      (∀ s₂ r s₃, (isabstracttype T.E (.datatype name ps)).run s₁ = .ok (false, s₂) →
+        (name == namedTupleName) = false →
+        (datatypeFieldcount T.E (.datatype name ps)).run s₂ = .ok (r, s₃) →
         (nfieldsTfunc (n + 1) T L (.ty t0)).run s =
-          (T.tn name >>= fun i => pure (LElt.const (.long i.names.length))).run s₂) ∧
+          .ok (match r with | none => .ty longType | some k => .const (.long k), s₃)) ∧
       (∀ s₂, (isabstracttype T.E (.datatype name ps)).run s₁ = .ok (false, s₂) →
         (name == tupleName) = true → isvatuple (.datatype name ps) = true →
         (nfieldsTfunc (n + 1) T L (.ty t0)).run s = .ok (.ty longType, s₂)) ∧
@@ -225,7 +227,7 @@ def NfieldsTfuncBranches : Prop :=
 
 theorem nfieldsTfuncBranches_proven : NfieldsTfuncBranches := by
   intro n T L t0 s xt s₁ hw
-  refine ⟨fun hc p s₂ hp => ?_, fun name ps hu => ⟨fun s₂ ha => ?_, fun s₂ ha h1 h2 => ?_,
+  refine ⟨fun hc p s₂ hp => ?_, fun name ps hu => ⟨fun s₂ ha => ?_, fun s₂ r s₃ ha h1 h2 => ?_,
     fun s₂ ha h1 h2 => ?_, fun s₂ ha h1 h2 => ?_⟩, fun a b hu a' s₂ na s₃ ha hn => ⟨fun hl => ?_,
     fun hl => ?_⟩, fun hc hd hun => ?_⟩
   all_goals
@@ -239,13 +241,19 @@ theorem nfieldsTfuncBranches_proven : NfieldsTfuncBranches := by
     rw [run_bind_ok ha]; try rfl
   · show (isabstracttype T.E (.datatype name ps) >>= _).run s₁ = _
     rw [run_bind_ok ha]
-    simp only [h1, h2, Bool.not_false, ite_true, Bool.false_eq_true, ite_false]; try rfl
+    simp only [h1, Bool.not_false, ite_true, Bool.false_eq_true, ite_false]
+    show (datatypeFieldcount T.E (.datatype name ps) >>= _).run s₂ = _
+    rw [run_bind_ok h2]; cases r <;> rfl
   · show (isabstracttype T.E (.datatype name ps) >>= _).run s₁ = _
     rw [run_bind_ok ha]
-    simp only [h1, h2, Bool.not_false, ite_true]; try rfl
+    obtain rfl : name = tupleName := by simpa using h1
+    show (datatypeFieldcount T.E (.datatype tupleName ps) >>= _).run s₂ = _
+    rw [run_bind_ok (datatypeFieldcount_tuple ha s₂), h2]; rfl
   · show (isabstracttype T.E (.datatype name ps) >>= _).run s₁ = _
     rw [run_bind_ok ha]
-    simp only [h1, h2, Bool.not_false, ite_true, Bool.false_eq_true, ite_false]; try rfl
+    obtain rfl : name = tupleName := by simpa using h1
+    show (datatypeFieldcount T.E (.datatype tupleName ps) >>= _).run s₂ = _
+    rw [run_bind_ok (datatypeFieldcount_tuple ha s₂), h2]; rfl
   · show (unwraptv n a >>= _).run s₁ = _
     rw [run_bind_ok ha]
     show (nfieldsTfunc n T L (.ty a') >>= _).run s₂ = _
@@ -523,18 +531,18 @@ theorem getfieldTfuncArgsPass_proven : GetfieldTfuncArgsPass := by
       unfold JuliaLean.Compiler.orM; rw [run_bind_ok h₁]; exact h₂
     refine (stbind_run_ok hor).trans ?_; try rfl
   · simp only [getfieldTfunc, hv, Bool.not_true, Bool.false_eq_true, ite_false]
-  · simp only [getfieldTfunc]
+  · simp only [getfieldTfunc, hv, Bool.false_eq_true, ite_false]
     rw [StateT.run_bind, hw]
     dsimp only [bind, Except.bind]
     refine (stbind_run_ok h₁).trans ?_
-    simp only [Bool.not_true, Bool.false_eq_true, ite_false, hv, Bool.not_false, ite_true]
+    simp only [Bool.not_true, Bool.false_eq_true, ite_false]
     refine (stbind_run_ok hu).trans ?_
     refine (stbind_run_ok h₂).trans ?_; try rfl
-  · simp only [getfieldTfunc]
+  · simp only [getfieldTfunc, hv, Bool.false_eq_true, ite_false]
     rw [StateT.run_bind, hw]
     dsimp only [bind, Except.bind]
     refine (stbind_run_ok h₁).trans ?_
-    simp only [Bool.not_true, Bool.false_eq_true, ite_false, hv, Bool.not_false, ite_true]
+    simp only [Bool.not_true, Bool.false_eq_true, ite_false]
     refine (stbind_run_ok hu).trans ?_
     refine (stbind_run_ok h₂).trans ?_; try rfl
 

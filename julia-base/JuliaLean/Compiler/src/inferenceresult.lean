@@ -43,7 +43,7 @@ def atIdx (xs : List LElt) (i : Int) : CM LElt :=
     | none => jlThrow "BoundsError" "argtypes"
 
 /-- `argtype_by_index(argtypes, i)`, which the functions of this file call. It is defined in
-`Compiler/src/abstractinterpretation.jl:2166-2174` (f755f49a9e41380d7da126b3c1db9fe7f83dd027):
+`Compiler/src/abstractinterpretation.jl:2176-2184` (fde6b21ac586989298989da029d63d1825c4ae6a):
 ```julia
 function argtype_by_index(argtypes::Vector{Any}, i::Int)
     n = length(argtypes)
@@ -90,7 +90,7 @@ def elimFreeTypevars (t : Val) : Val :=
 /-- `most_general_argtypes(method, specTypes)`, with `nargs` the method's `nargs` (`none` for
 `method === nothing`).
 
-Julia source: Compiler/src/inferenceresult.jl:162-202 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/inferenceresult.jl:162-201 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function most_general_argtypes(method::Union{Method,Nothing}, @nospecialize(specTypes))
     params = (unwrap_unionall(specTypes)::DataType).parameters
@@ -105,7 +105,6 @@ function most_general_argtypes(method::Union{Method,Nothing}, @nospecialize(spec
     # we already handled the last element of `cache_argtypes` (and decremented `nargs` so that
     # we don't overwrite the result of that work here).
     tail_index = min(nargtypes, nargs)
-    local lastatype
     for i = 1:nargtypes
         atyp = mi_argtypes[i]
         wasva = false
@@ -124,12 +123,12 @@ function most_general_argtypes(method::Union{Method,Nothing}, @nospecialize(spec
         end
         mi_argtypes[i] = atyp
         if wasva
-            lastatype = atyp
+            # the vararg also covers the positional arguments after it
+            for j = (tail_index+1):(nargs-1)
+                mi_argtypes[j] = atyp
+            end
             mi_argtypes[end] = Vararg{widenconst(atyp)}
         end
-    end
-    for i = (tail_index+1):(nargs-1)
-        mi_argtypes[i] = lastatype
     end
     return mi_argtypes
 end
@@ -148,7 +147,6 @@ def mostGeneralArgtypes (n : Nat) (E : CEnv) (nargs? : Option Nat) (specTypes : 
     if lastp.isVararg then
       mi := mi ++ Array.replicate (nargs - mi.size) none
   let tailIndex := min nargtypes nargs
-  let mut lastatype : Option LElt := none
   for i in [1:nargtypes + 1] do
     let mut atyp := params[i - 1]!
     let mut wasva := false
@@ -162,12 +160,10 @@ def mostGeneralArgtypes (n : Nat) (E : CEnv) (nargs? : Option Nat) (specTypes : 
       else pure (.ty (elimFreeTypevars (← rewrapUnionallJ n E atyp specTypes)))
     mi := mi.set! (i - 1) (some e)
     if wasva then
-      lastatype := some e
+      for j in [tailIndex + 1:nargs] do
+        if j > mi.size then jlThrow "BoundsError" "mi_argtypes"
+        mi := mi.set! (j - 1) (some e)
       mi := mi.set! (mi.size - 1) (some (.ty (← jlVararg n E (← widenconst n E e))))
-  for i in [tailIndex + 1:nargs] do
-    let some la := lastatype | jlThrow "UndefVarError" "lastatype"
-    if i > mi.size then jlThrow "BoundsError" "mi_argtypes"
-    mi := mi.set! (i - 1) (some la)
   mi.toList.mapM fun
     | some e => pure e
     | none => jlThrow "UndefRefError" "mi_argtypes"
@@ -211,8 +207,8 @@ function get_nospecializeinfer_argtypes(argtypes::Vector{Any}, cache_argtypes::V
     return new_argtypes
 end
 ```
-The mask is a nonnegative `Int32` and `i_arg ≤ nargs - 1`, so the shifted bit is the mask's bit
-`i_arg - 1`. -/
+The mask is an `Int32`. It is -1 when every argument is `@nospecialize`d. `&` with the `Int`
+`1 << (i_arg - 1)` sign-extends it to 64 bits, so `nospecialize` here is that 64-bit pattern. -/
 def getNospecializeinferArgtypes (nospecializeinfer : Bool) (nospecialize : Nat) (nargs : Nat)
     (argtypes cacheArgtypes : List LElt) : CM (List LElt) := do
   if !(nospecializeinfer && nospecialize != 0) then return argtypes
@@ -627,14 +623,14 @@ def constpropCacheLookup (n : Nat) (E : CEnv) (L : Lattice) (mi : ObjId) (miVa :
   constpropLookupLoop n E L mi miVa givenArgtypes world 0 false cache
 
 /-- The `overridden_by_const` flags `const_prop_call` stores with a fresh const-prop result: position
-`i` is overridden when the key's argument type is not `===` to the matching cache argument type.
-The key is `argtypes`, the result of `matching_cache_argtypes` and `get_nospecializeinfer_argtypes`.
-Defined in `Compiler/src/abstractinterpretation.jl:1509-1514`
-(f755f49a9e41380d7da126b3c1db9fe7f83dd027):
+`i` is overridden when the key's argument type, with a `Vararg` unwrapped, is not `===` to the
+matching cache argument type. The key is `argtypes`, the result of `matching_cache_argtypes` and
+`get_nospecializeinfer_argtypes`. Defined in `Compiler/src/abstractinterpretation.jl:1508-1513`
+(fde6b21ac586989298989da029d63d1825c4ae6a):
 ```julia
     overridden_by_const = falses(length(argtypes))
     for i = 1:length(argtypes)
-        if argtypes[i] !== argtype_by_index(cache_argtypes, i)
+        if unwrapva(argtypes[i]) !== argtype_by_index(cache_argtypes, i)
             overridden_by_const[i] = true
         end
     end
@@ -646,7 +642,7 @@ def overriddenByConstFlags (n : Nat) (E : CEnv) (argtypes cacheArgtypes : List L
   for i in [1:argtypes.length + 1] do
     let a ← atIdx argtypes i
     let c ← argtypeByIndex cacheArgtypes i
-    ov := ov ++ [!(← eltEgal n E a c)]
+    ov := ov ++ [!(← eltEgal n E (unwrapvaLElt a) c)]
   return ov
 
 end JuliaLean.Compiler

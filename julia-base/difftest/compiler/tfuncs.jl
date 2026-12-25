@@ -1,5 +1,5 @@
 # Differential test of the Lean model of Compiler/src/tfuncs.jl (JuliaLean/Compiler/src/tfuncs.lean)
-# against the pinned Julia (f755f49a9e41380d7da126b3c1db9fe7f83dd027), plus a soundness smoke test
+# against the pinned Julia (fde6b21ac586989298989da029d63d1825c4ae6a), plus a soundness smoke test
 # that calls the builtins on sampled values.
 #
 # Run from julia-base, after `lake build compilerdiff`:
@@ -52,6 +52,11 @@
 #   Total 59835/59835; the unmodelled cases are the same kinds as above plus 6
 #   `current_scope_tfunc` cases. The violations are again only the tuple-vararg-type and
 #   subtype-bottom-lhs bugs.
+#   2026-12-24, after the port to master, compilerdiff at the fde6b21 model, Julia
+#   1.15.0-DEV.1444 fde6b21ac5:
+#   seed 1, 30000 cases: AGREE 29915/29915, 85 unmodelled; SOUND checked=16437 violations=0
+#   seed 2, 30000 cases: AGREE 29899/29899, 101 unmodelled; SOUND checked=16536 violations=0
+#   The three bugs above are fixed on master. Unmodelled: getfield, isdefined, current_scope.
 
 include(joinpath(@__DIR__, "common.jl"))
 using .LatticeSer

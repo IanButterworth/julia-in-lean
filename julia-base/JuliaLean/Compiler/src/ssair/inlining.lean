@@ -20,7 +20,7 @@ Modelling choices:
   `IR_FLAG_*` constants of `JuliaLean.Compiler.Optimize`.
 * Which statement a rewrite produces is a tag (`EarlyResult`), not the new statement.
 
-All sources are at master `f755f49a9e41380d7da126b3c1db9fe7f83dd027`.
+All sources are at master `fde6b21ac586989298989da029d63d1825c4ae6a`.
 -/
 
 namespace JuliaLean.Compiler.Inlining
@@ -77,7 +77,7 @@ inductive EarlyResult where
 function early_inline_special_case(ir::IRCode, stmt::Expr, flag::UInt32,
                                    @nospecialize(type), sig::Signature, state::InliningState)
     OptimizationParams(state.interp).inlining || return nothing
-    (; f, ft, argtypes) = sig
+    (; f, argtypes) = sig
 
     if isa(type, Const) # || isconstType(type)
         val = type.val
@@ -247,7 +247,7 @@ def linearInlineEligible (nblocks : Nat) (term : Terminator) : Bool :=
 `inline_flags` of enclosing call-site regions, outermost first: `true` for `@inline`
 (`Expr(:inline, true)` pushes 1), `false` for `@noinline` (`Expr(:noinline, true)` pushes 0).
 
-Julia source: src/method.c:524-527 and 612-615
+Julia source: src/method.c:524-527 and 665-668
 ```c
     // isempty(inline_flags): no user callsite inline annotation
     // last(inline_flags) == 1: callsite inline region

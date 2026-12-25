@@ -364,7 +364,7 @@ def ignorelimited : LElt → LElt
 
 /-- `widenconst(x)`
 
-Julia source: Compiler/src/typelattice.jl:730-749 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelattice.jl:730-747 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 """
     widenconst(x) -> t::Type
@@ -372,12 +372,10 @@ Julia source: Compiler/src/typelattice.jl:730-749 @ f755f49a9e41380d7da126b3c1db
 Widens extended lattice element `x` to native `Type` representation.
 """
 widenconst(::AnyConditional) = Bool
-widenconst(a::AnyMustAlias) = widenconst(widenmustalias(a))
-# a closed type value widens to the egality kind, mirroring how `jl_inst_arg_tuple_type`
-# keys runtime dispatch (`Const(v) ⊑ TypeEgal{v} ⊑ Type{v}`); an open one only to its
-# `==`-class `Type{v}`
-widenconst(c::Const) = (v = c.val; isa(v, Type) ?
-    (has_free_typevars(v) ? Type{v} : Core.TypeEgal{v}) : typeof(v))
+widenconst(a::AnyMustAlias) = widenconst_split(widenmustalias(a))
+# a type value widens to the egality kind, mirroring how `jl_inst_arg_tuple_type`
+# keys runtime dispatch (`Const(v) ⊑ TypeEgal{v} ⊑ Type{v}`)
+widenconst(c::Const) = (v = c.val; isa(v, Type) ? Core.TypeEgal{v} : typeof(v))
 widenconst(::PartialTypeVar) = TypeVar
 widenconst(t::Core.PartialStruct) = t.typ
 widenconst(t::PartialOpaque) = t.typ
@@ -394,11 +392,10 @@ def widenconst (n : Nat) (E : CEnv) (x : LElt) : CM Val :=
   | n + 1 =>
   match x with
   | .conditional .. | .interConditional .. => pure boolTy
-  | .mustAlias _ _ _ _ f | .interMustAlias _ _ _ f => widenconst n E f
-  | .const v =>
-    if v.isType then
-      if hasFreeTypevars v then mkTypeEq n E v else mkTypeEgal v
-    else pure (typeOf v)
+  | .mustAlias _ _ _ _ f | .interMustAlias _ _ _ f =>
+    -- `widenconst_split(f)`, which only tests the common cases of `widenconst` first
+    widenconst n E f
+  | .const v => if v.isType then mkTypeEgal v else pure (typeOf v)
   | .partialTypeVar .. => pure tvarType
   | .partialStruct typ .. => pure typ
   | .partialOpaque typ .. => pure typ
@@ -412,13 +409,14 @@ def widenconst (n : Nat) (E : CEnv) (x : LElt) : CM Val :=
 
 /-- `widenconst_split(x)`
 
-Julia source: Compiler/src/typelattice.jl:758-764 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelattice.jl:756-763 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function widenconst_split(@nospecialize x)
     isa(x, AnyType) && return x
     isa(x, Const) && return widenconst(x)
     isa(x, PartialStruct) && return widenconst(x)
     isa(x, AnyConditional) && return Bool
+    isa(x, MustAlias) && return widenconst(x)
     return widenconst(x)
 end
 ```
@@ -428,6 +426,7 @@ def widenconstSplit (n : Nat) (E : CEnv) (x : LElt) : CM Val := do
   if x.isConst then return ← widenconst n E x
   if x.isPartialStruct then return ← widenconst n E x
   if x.isAnyConditional then return boolTy
+  if x.isMustAlias then return ← widenconst n E x
   widenconst n E x
 
 /-- `isalreadyconst(t)`
@@ -578,7 +577,7 @@ Julia source: Compiler/src/typelattice.jl:401-418 @ fde6b21ac586989298989da029d6
 end
 ```
 
-Julia source: Compiler/src/typelattice.jl:420-445 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelattice.jl:420-444 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecializeinfer function ⊑(lattice::AnyConditionalsLattice, @nospecialize(a), @nospecialize(b))
     # Fast paths for common cases
@@ -596,11 +595,10 @@ Julia source: Compiler/src/typelattice.jl:420-445 @ f755f49a9e41380d7da126b3c1db
         a = Bool
     elseif isa(b, ConditionalT)
         if isa(a, Const) && isa(a.val, Bool)
-           if (a.val === true && b.thentype === Any && b.elsetype === Bottom) ||
-              (a.val === false && b.elsetype === Any && b.thentype === Bottom)
-               # this Conditional contains distinctly no lattice information, and is simply an alternative representation of the Const Bool used for internal tracking purposes
-               return true
-           end
+            thentype, elsetype = a.val ? (Any, Bottom) : (Bottom, Any)
+            a = isa(b, Conditional) ? Conditional(b.slot, b.ssadef, thentype, elsetype) :
+                                      InterConditional(b.slot, thentype, elsetype)
+            return issubconditional(lattice, a, b)
         end
         return false
     end
@@ -624,7 +622,7 @@ Julia source: Compiler/src/typelattice.jl:446-457 @ fde6b21ac586989298989da029d6
 end
 ```
 
-Julia source: Compiler/src/typelattice.jl:460-545 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelattice.jl:459-544 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecializeinfer function ⊑(lattice::PartialsLattice, @nospecialize(a), @nospecialize(b))
     if isa(a, PartialStruct)
@@ -690,7 +688,7 @@ Julia source: Compiler/src/typelattice.jl:460-545 @ f755f49a9e41380d7da126b3c1db
             end
             return true
         end
-        return false
+        return a === Union{}
     end
     if isa(a, PartialOpaque)
         if isa(b, PartialOpaque)
@@ -700,7 +698,7 @@ Julia source: Compiler/src/typelattice.jl:460-545 @ f755f49a9e41380d7da126b3c1db
         end
         return ⊑(widenlattice(lattice), widenconst(a), b)
     elseif isa(b, PartialOpaque)
-        return false
+        return a === Union{}
     end
     if isa(a, PartialTask)
         if isa(b, PartialTask)
@@ -708,13 +706,13 @@ Julia source: Compiler/src/typelattice.jl:460-545 @ f755f49a9e41380d7da126b3c1db
         end
         return ⊑(widenlattice(lattice), Task, b)
     elseif isa(b, PartialTask)
-        return false
+        return a === Union{}
     end
     return ⊑(widenlattice(lattice), a, b)
 end
 ```
 
-Julia source: Compiler/src/typelattice.jl:547-567 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelattice.jl:546-567 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecializeinfer function ⊑(lattice::ConstsLattice, @nospecialize(a), @nospecialize(b))
     if isa(a, Const)
@@ -729,11 +727,12 @@ Julia source: Compiler/src/typelattice.jl:547-567 @ f755f49a9e41380d7da126b3c1db
         if issingletontype(a)
             return a.instance === b.val
         end
-        return false
+        return a === Union{}
     elseif isa(a, PartialTypeVar)
-        return b === TypeVar || a === b
+        isa(b, PartialTypeVar) && return a === b
+        return ⊑(widenlattice(lattice), TypeVar, b)
     elseif isa(b, PartialTypeVar)
-        return false
+        return a === Union{}
     end
     return ⊑(widenlattice(lattice), a, b)
 end
@@ -772,12 +771,13 @@ def sqsub (n : Nat) (E : CEnv) (L : Lattice) (a b : LElt) : CM Bool :=
       else if isConditionalT inter b then
         if let .const aval := a then
           if let some ab := asBool? aval then
-            let (bt, be) := match b with
-              | .conditional _ _ t e _ | .interConditional _ t e => (t, e)
-              | _ => (b, b)
-            if (ab && bt.isAny && be.isBottom) || (!ab && be.isAny && bt.isBottom) then
-              -- this Conditional contains distinctly no lattice information
-              return true
+            let (thentype, elsetype) : LElt × LElt :=
+              if ab then (.ty anyType, .ty .bottom) else (.ty .bottom, .ty anyType)
+            let a' ← match b with
+              | .conditional slot ssadef .. => mkConditional slot ssadef thentype elsetype
+              | .interConditional slot .. => pure (.interConditional slot thentype elsetype)
+              | _ => pure b
+            return ← issubconditional le L a' b
         return false
       le p a b
     | .mustAliases p | .interMustAliases p => do
@@ -841,7 +841,7 @@ def sqsub (n : Nat) (E : CEnv) (L : Lattice) (a b : LElt) : CM Bool :=
               bfi := match bfi with | .ty t => .ty (unwrapva t) | x => x
             if !(← le L (.const (← getfieldVal aval i)) bfi) then return false
           return true
-        return false
+        return a.isBottom
       if let .partialOpaque atyp aenv apar asrc := a then
         if let .partialOpaque btyp benv bpar bsrc := b then
           if !(apar == bpar && asrc == bsrc) then return false
@@ -849,13 +849,13 @@ def sqsub (n : Nat) (E : CEnv) (L : Lattice) (a b : LElt) : CM Bool :=
           return ← le L aenv benv
         return ← le p (.ty atyp) b
       else if b.isPartialOpaque then
-        return false
+        return a.isBottom
       if let .partialTask afetch := a then
         if let .partialTask bfetch := b then
           return ← le L afetch bfetch
         return ← le p (.ty taskType) b
       else if b.isPartialTask then
-        return false
+        return a.isBottom
       le p a b
     | .consts => do
       if let .const aval := a then
@@ -868,18 +868,17 @@ def sqsub (n : Nat) (E : CEnv) (L : Lattice) (a b : LElt) : CM Bool :=
         if let .ty aT := a then
           if ← issingletontype n E aT then
             return ← egal n E (singletonInstance E aT) bval
-        return false
+        return a.isBottom
       else if a.isPartialTypeVar then
-        if let .ty bt := b then
-          if bt == tvarType then return true
-        return ← eltEgal n E a b
+        if b.isPartialTypeVar then return ← eltEgal n E a b
+        return ← le .jlType (.ty tvarType) b
       else if b.isPartialTypeVar then
-        return false
+        return a.isBottom
       le .jlType a b
 
 /-- `is_lattice_bool(lattice, typ)`
 
-Julia source: Compiler/src/typelattice.jl:285 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelattice.jl:285-285 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecializeinfer is_lattice_bool(lattice::AbstractLattice, @nospecialize(typ)) = typ !== Bottom && ⊑(lattice, typ, Bool)
 ```
@@ -1345,12 +1344,58 @@ def smerge (n : Nat) (E : CEnv) (tmerge : Lattice → LElt → LElt → CM LElt)
   | none, _ => return sb
   | _, none => return sa
 
+/-- `renumber_slotwrapper(typ, from, to, join_pc)`. `VarTable` is `Vector{VarState}`.
+
+Julia source: Compiler/src/typelattice.jl:769-786 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+# If the referenced `ssadef` lost dominance, renumber to the effective phi node
+# where sound or otherwise drop the wrapper. This effectively checks the slotwrapper
+# validity at the CFG join point, where dominance was lost.
+@nospecializeinfer function renumber_slotwrapper(@nospecialize(typ), from::VarTable, to::VarTable, join_pc::Int)
+    w = ignorelimited(typ)
+    (isa(w, Conditional) || isa(w, MustAlias)) || return typ
+    w.ssadef == 0 && return typ # the initial value of an argument is never redefined
+    ssadef = from[w.slot].ssadef
+    w.ssadef == ssadef == to[w.slot].ssadef && return typ
+    if w.ssadef != ssadef
+        w = widenslotwrapper(w)
+    elseif isa(w, Conditional)
+        w = Conditional(w.slot, join_pc, w.thentype, w.elsetype; w.isdefined)
+    else
+        w = MustAlias(w.slot, join_pc, w.vartyp, w.fldidx, w.fldtyp)
+    end
+    return isa(typ, LimitedAccuracy) ? LimitedAccuracy(w, typ.causes) : w
+end
+```
+`w.ssadef == ssadef == to[w.slot].ssadef` reads `to` only when the first comparison holds. -/
+def renumberSlotwrapper (typ : LElt) (frm to : List VarState) (joinPc : Int) : CM LElt := do
+  let w := ignorelimited typ
+  let (slot, wdef) ← match w with
+    | .conditional slot d .. | .mustAlias slot d .. => pure (slot, d)
+    | _ => return typ
+  if wdef == 0 then return typ
+  let ssadef := (← jlIndex frm slot.toNat).ssadef
+  if wdef == ssadef then
+    if ssadef == (← jlIndex to slot.toNat).ssadef then return typ
+  let w' ← if wdef != ssadef then widenslotwrapper w else match w with
+    | .conditional _ _ t e d => mkConditional slot joinPc t e d
+    | .mustAlias _ _ v i f => mkMustAlias slot joinPc v i f
+    | _ => pure w
+  match typ with
+  | .limitedAccuracy _ cs cid => mkLimitedAccuracy w' (some (cs, cid))
+  | _ => return w'
+
 /-- `schanged(lattice, n, o, join_pc)`
 
-Julia source: Compiler/src/typelattice.jl:777-778 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelattice.jl:795-801 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
-@nospecializeinfer @inline schanged(lattice::AbstractLattice, @nospecialize(n), @nospecialize(o), join_pc::Int) =
-    (n !== o) && (o === NOT_FOUND || (n !== NOT_FOUND && !(n.undef <= o.undef && (n.ssadef === o.ssadef || o.ssadef === join_pc) && ⊑(lattice, n.typ, o.typ))))
+@nospecializeinfer @inline function schanged(lattice::AbstractLattice, @nospecialize(n), @nospecialize(o), join_pc::Int)
+    n === o && return false
+    o === NOT_FOUND && return true
+    n === NOT_FOUND && return false
+    nv, ov = n::VarState, o::VarState
+    return !(nv.undef <= ov.undef && (nv.ssadef === ov.ssadef || ov.ssadef === join_pc) && ⊑(lattice, nv.typ, ov.typ))
+end
 ```
 -/
 def schanged (fuel : Nat) (E : CEnv) (L : Lattice) (n o : Option VarState) (joinPc : Int) :
@@ -1372,10 +1417,18 @@ def schanged (fuel : Nat) (E : CEnv) (L : Lattice) (n o : Option VarState) (join
 
 /-- `stupdate!(lattice, state, changes, join_pc)`, returning the new state and `changed`.
 
-Julia source: Compiler/src/typelattice.jl:780-796 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelattice.jl:803-831 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function stupdate!(lattice::AbstractLattice, state::VarTable, changes::VarTable, join_pc::Int)
     changed = false
+    for i = 1:length(state) # before any `ssadef` in `state` is merged
+        oldtype = state[i]
+        oldtyp = renumber_slotwrapper(oldtype.typ, state, changes, join_pc)
+        if oldtyp !== oldtype.typ
+            state[i] = VarState(oldtyp, oldtype.ssadef, oldtype.undef)
+            changed = true
+        end
+    end
     for i = 1:length(state)
         newtype = changes[i]
         oldtype = state[i]
@@ -1384,6 +1437,10 @@ function stupdate!(lattice::AbstractLattice, state::VarTable, changes::VarTable,
         # that would exist at the beginning of the BasicBlock.
         #
         # This effectively applies the "path-convergence criterion" for SSA construction.
+        #
+        # A slot wrapper follows the definition of its slot through the merge.
+        newtyp = renumber_slotwrapper(newtype.typ, changes, state, join_pc)
+        newtyp === newtype.typ || (newtype = VarState(newtyp, newtype.ssadef, newtype.undef))
         if schanged(lattice, newtype, oldtype, join_pc)
             state[i] = smerge(lattice, oldtype, newtype, join_pc)
             changed = true
@@ -1394,15 +1451,24 @@ end
 ```
 -/
 def stupdate (n : Nat) (E : CEnv) (tmerge : Lattice → LElt → LElt → CM LElt) (L : Lattice)
-    (state changes : List (Option VarState)) (joinPc : Int) :
-    CM (List (Option VarState) × Bool) := do
+    (state changes : List VarState) (joinPc : Int) : CM (List VarState × Bool) := do
   let mut state := state
   let mut changed := false
   for i in [0:state.length] do
-    let newtype ← jlIndex changes (i + 1)
     let oldtype := state[i]!
-    if ← schanged n E L newtype oldtype joinPc then
-      state := state.set i (← smerge n E tmerge L oldtype newtype joinPc)
+    let oldtyp ← renumberSlotwrapper oldtype.typ state changes joinPc
+    if !(← eltEgal n E oldtyp oldtype.typ) then
+      state := state.set i ⟨oldtyp, oldtype.ssadef, oldtype.undef⟩
+      changed := true
+  for i in [0:state.length] do
+    let mut newtype ← jlIndex changes (i + 1)
+    let oldtype := state[i]!
+    let newtyp ← renumberSlotwrapper newtype.typ changes state joinPc
+    if !(← eltEgal n E newtyp newtype.typ) then
+      newtype := ⟨newtyp, newtype.ssadef, newtype.undef⟩
+    if ← schanged n E L (some newtype) (some oldtype) joinPc then
+      if let some st ← smerge n E tmerge L (some oldtype) (some newtype) joinPc then
+        state := state.set i st
       changed := true
   return (state, changed)
 

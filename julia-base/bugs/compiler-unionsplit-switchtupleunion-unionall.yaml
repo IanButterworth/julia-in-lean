@@ -70,9 +70,10 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.typeutils.SwitchtupleunionCovers
   theorem: JuliaLean.Proofs.Compiler.src.typeutils.switchtupleunionCovers_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
   reproduced: true
   output: |
+    1.15.0-DEV.1444 fde6b21ac586989298989da029d63d1825c4ae6a
     switchtupleunion(B) = Any[Tuple{R{T}, T} where T, Tuple{T, T} where T]
     x isa B = true, x isa Union{rs...} = false
     B <: Union{rs...} = false

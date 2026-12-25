@@ -82,11 +82,13 @@ lean:
   theorem: JuliaLean.Proofs.Compiler.Tfuncs.getfieldTfuncSound_refuted
   notes: "Found by the soundness smoke test of difftest/compiler/tfuncs.jl. The Lean counterexample evaluates builtin_tfunction(getfield, [Tuple{Int64}, Const(1), Const(false), Vararg{Bool}]) = Union{} and getfield((1,), 1, false) = 1 in the model."
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  # Proves the fixed rule. The full soundness statement, GetfieldTfuncSound, is still todo.
+  proof: JuliaLean.Proofs.Compiler.Tfuncs.getfieldVarargFlag_proven
   output: |
-    return_types(gb, (Tuple{Int}, Vararg{Bool})) = Union{}
+    return_types(gb, (Tuple{Int}, Vararg{Bool})) = Symbol
     gb((1,)) = :reached
-    builtin_tfunction(getfield, [Tuple{Int}, Const(1), Const(false), Vararg{Bool}]) = Union{}
-    child running f((1,), Bool[]) with f(x, v) = (getfield(x, 1, false, v...); :reached): died, termsignal 4
-    REPRODUCED compiler-tfuncs-vararg-optional-arg-bottom
+    builtin_tfunction(getfield, [Tuple{Int}, Const(1), Const(false), Vararg{Bool}]) = Int64
+    child running f((1,), Bool[]) with f(x, v) = (getfield(x, 1, false, v...); :reached): returned
+    NOT REPRODUCED compiler-tfuncs-vararg-optional-arg-bottom

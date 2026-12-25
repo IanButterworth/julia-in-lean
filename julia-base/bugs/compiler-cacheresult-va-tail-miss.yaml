@@ -82,10 +82,13 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.inferenceresult.ConstpropKeyRehits
   theorem: JuliaLean.Proofs.Compiler.src.inferenceresult.constpropKeyRehits_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  # Proves the Vararg tail case. The full statement, ConstpropKeyRehits, is still refuted, by an
+  # argument type that is disjoint from the signature. No call passes one.
+  proof: JuliaLean.Proofs.Compiler.src.inferenceresult.vaTailRehits_proven
   output: |
-    1.15.0-DEV.184 f755f49a9e41380d7da126b3c1db9fe7f83dd027
-    varargs callee: 3 const-prop entries: Vector{Any}[[Core.Const(Main.g), Core.Const(1), Vararg{Int64}], [Core.Const(Main.g), Core.Const(1), Vararg{Int64}], [Core.Const(Main.g), Core.Const(1), Vararg{Int64}]]
+    1.15.0-DEV.1444 fde6b21ac586989298989da029d63d1825c4ae6a
+    varargs callee: 1 const-prop entries: Vector{Any}[[Core.Const(Main.g), Core.Const(1), Vararg{Int64}]]
     fixed-arity callee: 1 const-prop entries: Vector{Any}[[Core.Const(Main.h), Core.Const(1), Int64, Int64]]
-    REPRODUCED compiler-cacheresult-va-tail-miss
+    NOT REPRODUCED compiler-cacheresult-va-tail-miss

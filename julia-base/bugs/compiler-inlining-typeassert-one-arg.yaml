@@ -63,11 +63,12 @@ lean:
   theorem: JuliaLean.Proofs.Compiler.src.optimize.statementCostNoThrow_refuted
 covers: [compiler-inlining-statement-cost-nothrow]
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  proof: JuliaLean.Proofs.Compiler.src.optimize.statementCostNoThrow_proven
   output: |
-    1.15.0-DEV.184 f755f49a9e41380d7da126b3c1db9fe7f83dd027
+    1.15.0-DEV.1444 fde6b21ac586989298989da029d63d1825c4ae6a
     statement 2: (typeassert)(_2)
-    statement_or_branch_cost: BoundsError: attempt to access 2-element Vector{Any} at index [3]
-    code_typed(g, (Int, Bool)): BoundsError: attempt to access 2-element Vector{Any} at index [3]
-    REPRODUCED compiler-inlining-typeassert-one-arg
+    statement_or_branch_cost: no error
+    code_typed(g, (Int, Bool)): no error
+    NOT REPRODUCED compiler-inlining-typeassert-one-arg

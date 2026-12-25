@@ -64,7 +64,7 @@ def fieldOf (C : ConstLayout) (x : Val) (i : Nat) : CM (Option Val) :=
 
 /-- `count_const_size(x, count_self)`
 
-Julia source: Compiler/src/utilities.jl:37-75 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/utilities.jl:32-72 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function count_const_size(@nospecialize(x), count_self::Bool = true)
     (x isa Type || x isa Core.TypeName || x isa Symbol) && return 0
@@ -96,17 +96,21 @@ function count_const_size(@nospecialize(x), count_self::Bool = true)
     dtfd = DataTypeFieldDesc(dt)
     for i = 1:Int(datatype_nfields(dt))
         isdefined(x, i) || continue
-        f = getfield(x, i)
-        if !dtfd[i].isptr && datatype_pointerfree(typeof(f))
-            continue
+        isptr = dtfd[i].isptr
+        if !isptr
+            # Don't read inline fields without pointers, since they may never have been assigned
+            ft = fieldtype(dt, i)
+            isa(ft, DataType) && !datatype_pointerfree(ft) || continue
         end
-        sz += count_const_size(f, dtfd[i].isptr)
+        sz += count_const_size(getfield(x, i), isptr)
         sz > MAX_INLINE_CONST_SIZE && return MAX_INLINE_CONST_SIZE + 1
     end
     return sz
 end
 ```
-`sizeof(Ptr{Cvoid})` is 8 (64-bit). -/
+`sizeof(Ptr{Cvoid})` is 8 (64-bit). For an inline field the model tests `typeof(getfield(x, i))`
+instead of `fieldtype(dt, i)`: an inline field whose declared type is a `DataType` has exactly
+that type, and one declared as a `Union` holds a value without pointers, so both tests skip it. -/
 def countConstSize (n : Nat) (E : CEnv) (C : ConstLayout) (x : Val) (countSelf : Bool := true) :
     CM Nat :=
   match n with

@@ -22,7 +22,7 @@ modulo `2^n`, and `x % UInt32` of a `UInt8` is `x.toUInt32` (zero extension). Ev
 here is by a constant below the width, where Lean's `<<<`/`>>>` (shift modulo the width) and
 Julia's `<<`/`>>` agree. `Bool % UInt32` is `0` or `1`.
 
-All sources are at master `f755f49a9e41380d7da126b3c1db9fe7f83dd027`.
+All sources are at master `fde6b21ac586989298989da029d63d1825c4ae6a`.
 -/
 
 namespace JuliaLean.Compiler
@@ -170,16 +170,12 @@ function is_better_effects(new::Effects, old::Effects)
     any_improved = false
     if new.consistent == ALWAYS_TRUE
         any_improved |= old.consistent != ALWAYS_TRUE
+    elseif old.consistent == ALWAYS_FALSE
+        any_improved |= new.consistent != ALWAYS_FALSE
+    elseif !iszero(new.consistent & ~old.consistent)
+        return false
     else
-        if !iszero(new.consistent & CONSISTENT_IF_NOTRETURNED)
-            old.consistent == ALWAYS_TRUE && return false
-            any_improved |= iszero(old.consistent & CONSISTENT_IF_NOTRETURNED)
-        elseif !iszero(new.consistent & CONSISTENT_IF_INACCESSIBLEMEMONLY)
-            old.consistent == ALWAYS_TRUE && return false
-            any_improved |= iszero(old.consistent & CONSISTENT_IF_INACCESSIBLEMEMONLY)
-        else
-            return false
-        end
+        any_improved |= new.consistent != old.consistent
     end
     if new.effect_free == ALWAYS_TRUE
         any_improved |= old.effect_free != ALWAYS_TRUE
@@ -249,15 +245,12 @@ def isBetterEffects (new old : Effects) : Bool := Id.run do
   let mut anyImproved := false
   if new.consistent == ALWAYS_TRUE then
     anyImproved := anyImproved || old.consistent != ALWAYS_TRUE
+  else if old.consistent == ALWAYS_FALSE then
+    anyImproved := anyImproved || new.consistent != ALWAYS_FALSE
+  else if new.consistent &&& ~~~old.consistent != 0 then
+    return false
   else
-    if new.consistent &&& CONSISTENT_IF_NOTRETURNED != 0 then
-      if old.consistent == ALWAYS_TRUE then return false
-      anyImproved := anyImproved || old.consistent &&& CONSISTENT_IF_NOTRETURNED == 0
-    else if new.consistent &&& CONSISTENT_IF_INACCESSIBLEMEMONLY != 0 then
-      if old.consistent == ALWAYS_TRUE then return false
-      anyImproved := anyImproved || old.consistent &&& CONSISTENT_IF_INACCESSIBLEMEMONLY == 0
-    else
-      return false
+    anyImproved := anyImproved || new.consistent != old.consistent
   if new.effect_free == ALWAYS_TRUE then
     anyImproved := anyImproved || old.effect_free != ALWAYS_TRUE
   else if new.effect_free == EFFECT_FREE_IF_INACCESSIBLEMEMONLY then
@@ -455,7 +448,7 @@ Julia source: Compiler/src/effects.jl:358-367
 is_consistent_if_notreturned(effects::Effects)         = !iszero(effects.consistent & CONSISTENT_IF_NOTRETURNED)
 is_consistent_if_inaccessiblememonly(effects::Effects) = !iszero(effects.consistent & CONSISTENT_IF_INACCESSIBLEMEMONLY)
 
-is_effect_free_if_inaccessiblememonly(effects::Effects) = !iszero(effects.effect_free & EFFECT_FREE_IF_INACCESSIBLEMEMONLY)
+is_effect_free_if_inaccessiblememonly(effects::Effects) = effects.effect_free === EFFECT_FREE_IF_INACCESSIBLEMEMONLY
 
 is_reset_safe_if_inaccessiblememonly(effects::Effects) = !iszero(effects.reset_safe & RESET_SAFE_IF_INACCESSIBLEMEMONLY)
 
@@ -468,7 +461,7 @@ def isConsistentIfNotreturned (e : Effects) : Bool := e.consistent &&& CONSISTEN
 def isConsistentIfInaccessiblememonly (e : Effects) : Bool :=
   e.consistent &&& CONSISTENT_IF_INACCESSIBLEMEMONLY != 0
 def isEffectFreeIfInaccessiblememonly (e : Effects) : Bool :=
-  e.effect_free &&& EFFECT_FREE_IF_INACCESSIBLEMEMONLY != 0
+  e.effect_free == EFFECT_FREE_IF_INACCESSIBLEMEMONLY
 def isResetSafeIfInaccessiblememonly (e : Effects) : Bool :=
   e.reset_safe &&& RESET_SAFE_IF_INACCESSIBLEMEMONLY != 0
 def isInaccessiblememOrArgmemonly (e : Effects) : Bool := e.inaccessiblememonly == INACCESSIBLEMEM_OR_ARGMEMONLY
@@ -703,23 +696,35 @@ def methodPurityBits (exprs : List (List Bool)) : UInt16 :=
 `exprs` (the open regions, outermost first): argument `j` of each sets bit
 `NUM_IR_FLAGS + j`.
 
-Julia source: src/method.c:617-626
+Julia source: src/method.c:624-639
 ```c
-int n_purity_exprs = purity_exprs->len;
-if (n_purity_exprs > 0) {
-    // apply all purity overrides
-    for (int i = 0; i < n_purity_exprs; i++) {
-        void* purity_expr = purity_exprs->items[i];
-        for (int j = 0; j < NUM_EFFECTS_OVERRIDES; j++) {
-            flag |= jl_unbox_bool(jl_exprarg((jl_value_t*)purity_expr, j)) ? (1 << (NUM_IR_FLAGS+j)) : 0;
+else if (jl_is_expr(st) && ((jl_expr_t*)st)->head == jl_purity_sym) {
+    is_flag_stmt = 1;
+    size_t na = jl_expr_nargs(st);
+    if (na == NUM_EFFECTS_OVERRIDES) {
+        uint32_t purity_flag = 0;
+        for (int k = 0; k < NUM_EFFECTS_OVERRIDES; k++) {
+            if (jl_unbox_bool(jl_exprarg(st, k)))
+                purity_flag |= 1 << (NUM_IR_FLAGS+k);
         }
+        arraylist_push(purity_flags, (void*)(uintptr_t)purity_flag);
     }
-}
+    else {
+        assert(na == 0);
+        arraylist_pop(purity_flags);
+    }
+    bd[j] = jl_nothing;
 ```
-Only argument lists of length `NUM_EFFECTS_OVERRIDES` are pushed (src/method.c:624-640). -/
+Julia source: src/method.c:669-671
+```c
+// apply all purity overrides
+for (size_t i = 0; i < purity_flags->len; i++)
+    flag |= (uint32_t)(uintptr_t)purity_flags->items[i];
+```
+-/
 def statementPurityFlag (exprs : List (List Bool)) : UInt32 :=
   exprs.foldl (init := 0) fun flag args =>
-    (List.range NUM_EFFECTS_OVERRIDES).foldl (init := flag) fun f j =>
+    flag ||| (List.range NUM_EFFECTS_OVERRIDES).foldl (init := 0) fun f j =>
       if args.getD j false then f ||| ((1 : UInt32) <<< (NUM_IR_FLAGS + j).toUInt32) else f
 
 /-- `effects_foldable(effects)`, which decides whether serialization keeps a `CodeInstance`'s
@@ -730,20 +735,23 @@ Julia source: src/staticdata.c:704-713
 static int effects_foldable(uint32_t effects)
 {
     // N.B.: This needs to be kept in sync with Core.Compiler.is_foldable(effects, true)
+    uint32_t noub = (effects >> 10) & 0x03;
     return ((effects & 0x7) == 0) && // is_consistent(effects)
-           (((effects >> 10) & 0x03) == 0) && // is_noub(effects)
+           (noub == 0 || noub == 2) && // is_noub(effects) || is_noub_if_noinbounds(effects)
            (((effects >> 3) & 0x03) == 0) && // is_effect_free(effects)
-           ((effects >> 6) & 0x01); // is_terminates(effects)
+           ((effects >> 6) & 0x01) && // is_terminates(effects)
+           ((effects >> 14) & 0x01); // is_nortcall(effects)
 }
 ```
 -/
 def effectsFoldableC (effects : UInt32) : Bool :=
-  effects &&& 0x7 == 0 && (effects >>> 10) &&& 0x03 == 0 && (effects >>> 3) &&& 0x03 == 0 &&
-    (effects >>> 6) &&& 0x01 != 0
+  let noub := (effects >>> 10) &&& 0x03
+  effects &&& 0x7 == 0 && (noub == 0 || noub == 2) && (effects >>> 3) &&& 0x03 == 0 &&
+    (effects >>> 6) &&& 0x01 != 0 && (effects >>> 14) &&& 0x01 != 0
 
 /-- `effects_ipo_reset_safe(effects)`, which codegen uses to mark a call `julia.reset_safe`.
 
-Julia source: src/codegen.cpp:2516-2525
+Julia source: src/codegen.cpp:2575-2584
 ```c
 // Check whether a set of encoded ipo_purity_bits proves the callee's own IPO
 // effects reset-safe. N.B.: kept in sync with Compiler/src/effects.jl

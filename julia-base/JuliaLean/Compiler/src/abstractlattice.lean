@@ -17,7 +17,7 @@ open JuliaLean.C
 
 /-- `widenlattice(𝕃)`
 
-Julia source: Compiler/src/abstractlattice.jl:12,21,32,43,54,65,76,95 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/abstractlattice.jl:12,21,32,43,54,65,76,95 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 widenlattice(::JLTypeLattice) = error("Type lattice is the least-precise lattice available")
 widenlattice(::ConstsLattice) = JLTypeLattice()
@@ -43,7 +43,7 @@ def Lattice.parent : Lattice → Lattice
 
 /-- `is_valid_lattice_norec(𝕃, elem)`
 
-Julia source: Compiler/src/abstractlattice.jl:13,22,33,44,55,66,77,96 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/abstractlattice.jl:13,22,33,44,55,66,77,96 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 is_valid_lattice_norec(::JLTypeLattice, @nospecialize(elem)) = isa(elem, Type)
 is_valid_lattice_norec(::ConstsLattice, @nospecialize(elem)) = isa(elem, Const) || isa(elem, PartialTypeVar)
@@ -104,7 +104,7 @@ def tmergeField : Lattice → LElt → LElt → CM (Option LElt)
 
 /-- `⊑(::JLTypeLattice, a::AnyType, b::AnyType)`
 
-Julia source: Compiler/src/abstractlattice.jl:153 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/abstractlattice.jl:153-153 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecializeinfer ⊑(::JLTypeLattice, @nospecialize(a::AnyType), @nospecialize(b::AnyType)) = a <: b
 ```

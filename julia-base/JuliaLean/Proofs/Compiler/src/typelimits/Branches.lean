@@ -313,17 +313,69 @@ theorem forIn_firstTrue {α : Type} (l : List α) (g : α → CM Bool) (F : α �
       obtain ⟨h2, -⟩ := pure_ok_inv h; subst h2
       simp [hF]
 
+/-- `forIn_firstTrue` for any body that answers `done (some true)` exactly on the elements with
+`F x`. -/
+theorem forIn_firstTrue' {α : Type} (l : List α)
+    (f : α → Option Bool × Unit → CM (ForInStep (Option Bool × Unit))) (F : α → Bool)
+    (hf : ∀ x ∈ l, ∀ s step s', (f x (none, ())).run s = .ok (step, s') →
+      step = if F x then .done (some true, ()) else .yield (none, ())) :
+    ∀ s st s', (forIn l ((none : Option Bool), ()) f).run s = .ok (st, s') →
+      st.1 = if l.any F then some true else none := by
+  induction l with
+  | nil =>
+    intro s st s' h
+    simp only [List.forIn_nil] at h
+    obtain ⟨h1, -⟩ := pure_ok_inv h; subst h1; rfl
+  | cons x xs ih =>
+    intro s st s' h
+    rw [List.forIn_cons] at h
+    obtain ⟨step, s₁, hs, h⟩ := bind_ok_inv h
+    have := hf x (List.mem_cons_self ..) _ _ _ hs; subst this
+    cases hF : F x
+    · simp only [hF, Bool.false_eq_true, ite_false] at h
+      have := ih (fun y hy => hf y (List.mem_cons_of_mem _ hy)) _ _ _ h
+      simp [hF, this]
+    · simp only [hF, ite_true] at h
+      obtain ⟨h1, -⟩ := pure_ok_inv h; subst h1
+      simp [hF]
+
 /-! ## `is_derived_type` -/
 
-/-- `is_derived_type(t, c, mindepth)` (`Compiler/src/typelimits.jl:37-109`) on `t` and `c` without
+/-- `is_derived_supertype(t, c)` (`Compiler/src/typelimits.jl:76-86`), with `sup` the direct
+supertype of `c`: `false` when the walk up from `sup` does not meet `t` below `Any`, and otherwise
+`derived_depth(t) <= derived_depth(c)`. -/
+def IsDerivedSupertypeExact : Prop :=
+  ∀ n E (t c sup : Val), Gives (supertypeDT n E c) sup →
+    (Gives (superChainHas n E t sup) false → Gives (isDerivedSupertype n E t c) false) ∧
+    (∀ dt dc, Gives (superChainHas n E t sup) true → Gives (derivedDepth n t) dt →
+      Gives (derivedDepth n c) dc → Gives (isDerivedSupertype n E t c) (decide (dt ≤ dc)))
+
+theorem isDerivedSupertypeExact_proven : IsDerivedSupertypeExact := by
+  intro n E t c sup hsup
+  refine ⟨fun hch s r s' h => ?_, fun dt dc hch hdt hdc s r s' h => ?_⟩ <;>
+  · unfold isDerivedSupertype at h
+    obtain ⟨x, s₁, hx, h⟩ := bind_ok_inv h
+    have := hsup _ _ _ hx; subst x
+    obtain ⟨x, s₂, hx, h⟩ := bind_ok_inv h
+    have := hch _ _ _ hx; subst x
+    first
+      | (simp only [Bool.not_false, ite_true] at h; exact (pure_ok_inv h).1)
+      | (simp only [Bool.not_true, Bool.false_eq_true, ite_false] at h
+         obtain ⟨x, s₃, hx, h⟩ := bind_ok_inv h
+         have := hdt _ _ _ hx; subst x
+         obtain ⟨x, s₄, hx, h⟩ := bind_ok_inv h
+         have := hdc _ _ _ hx; subst x
+         exact (pure_ok_inv h).1)
+
+/-- `is_derived_type(t, c, mindepth)` (`Compiler/src/typelimits.jl:37-74`) on `t` and `c` without
 free type variables, given what `===` and the recursive searches answer; `t'` and `c'` are `t` and
 `c` with a `Vararg` unwrapped (lines 47-48):
 * `t === c`: `mindepth ≤ 1`;
 * `c'` a `Union`: found in either member (line 51);
 * `c'` a `UnionAll`: found in the bound or the body (line 55);
-* `c'` a `Type{T}`: found in `T` (line 57);
-* `c'` another `DataType`: `t'` is a strict supertype of `c'` below `Any` (lines 62-68, only when
-  `t'` is a `DataType`), or found in one of the parameters at `mindepth - 1` (lines 72-74);
+* `c'` a `Type{T}`: found in `T` at `mindepth - 1` (lines 57-60);
+* `c'` another `DataType`: `mindepth ≤ 1` and `t'` is a `DataType` that `is_derived_supertype`
+  accepts (line 63), or found in one of the parameters at `mindepth - 1` (lines 64-72);
 * anything else: `false`. -/
 def IsDerivedTypeBranches : Prop :=
   ∀ n E (t c t' c' : Val) d,
@@ -335,12 +387,12 @@ def IsDerivedTypeBranches : Prop :=
         Gives (isDerivedType n E t' cb d) y → Gives (isDerivedType (n + 1) E t c d) (x || y)) ∧
       (∀ i nm lb ub body x y, c' = .unionall i nm lb ub body → Gives (isDerivedType n E t' ub d) x →
         Gives (isDerivedType n E t' body d) y → Gives (isDerivedType (n + 1) E t c d) (x || y)) ∧
-      (∀ T x, c' = .typeeq T → Gives (isDerivedType n E t' T d) x →
+      (∀ T x, c' = .typeeq T → Gives (isDerivedType n E t' T (if d > 0 then d - 1 else d)) x →
         Gives (isDerivedType (n + 1) E t c d) x) ∧
-      (∀ name ps sup ch (F : Val → Bool), c' = .datatype name ps → Gives (supertypeDT n E c') sup →
-        Gives (superChainHas n E t' sup) ch →
+      (∀ name ps ch (F : Val → Bool), c' = .datatype name ps →
+        Gives (isDerivedSupertype n E t' c') ch →
         (∀ p ∈ ps, Gives (isDerivedType n E t' p (if d > 0 then d - 1 else d)) (F p)) →
-        Gives (isDerivedType (n + 1) E t c d) ((t'.isDatatype && ch) || ps.any F)) ∧
+        Gives (isDerivedType (n + 1) E t c d) ((decide (d ≤ 1) && t'.isDatatype && ch) || ps.any F)) ∧
       ((∀ a b, c' ≠ .union a b) → c'.isUnionall = false → isType c' = false → c'.isDatatype = false →
         Gives (isDerivedType (n + 1) E t c d) false))
 
@@ -348,7 +400,7 @@ theorem isDerivedTypeBranches_proven : IsDerivedTypeBranches := by
   intro n E t c t' c' d hf ht hc
   refine ⟨fun he s r s' h => ?_, fun he => ⟨fun ca cb x y hu hx hy s r s' h => ?_,
     fun i nm lb ub body x y hu hx hy s r s' h => ?_, fun T x hu hx s r s' h => ?_,
-    fun name ps sup ch F hu hsup hch hF s r s' h => ?_, fun hnu hnua hnty hnd s r s' h => ?_⟩⟩
+    fun name ps ch F hu hch hF s r s' h => ?_,fun hnu hnua hnty hnd s r s' h => ?_⟩⟩
   · unfold isDerivedType at h
     simp only [hf, Bool.false_eq_true, if_false] at h
     obtain ⟨x, s₁, hx, h⟩ := bind_ok_inv h
@@ -403,12 +455,10 @@ theorem isDerivedTypeBranches_proven : IsDerivedTypeBranches := by
         | some r => pure r
         | none => pure false : CM Bool).run s₀ = .ok (r, s₀') → r = ps.any F := loop
     clear loop
-    cases htd : t'.isDatatype
-    · simp only [htd, Bool.false_eq_true, if_false] at h
+    cases htd : (decide (d ≤ 1) && t'.isDatatype)
+    · simp only [htd, Bool.false_eq_true, if_false, Bool.false_and] at h ⊢
       first | (rw [loop' _ _ _ h]; simp) | (obtain ⟨st, s₉, hst, h⟩ := bind_ok_inv h; have := forIn_firstTrue ps _ F hF _ _ _ hst; rw [this] at h; cases hany : ps.any F <;> simp [hany] at h ⊢ <;> exact (pure_ok_inv h).1)
-    · simp only [htd, if_true] at h
-      obtain ⟨x', s₂, hx', h⟩ := bind_ok_inv h
-      have := hsup _ _ _ hx'; subst x'
+    · simp only [htd, if_true, Bool.true_and] at h ⊢
       obtain ⟨x', s₃, hx', h⟩ := bind_ok_inv h
       have := hch _ _ _ hx'; subst x'
       cases ch
@@ -602,6 +652,46 @@ theorem typeMoreComplexBranches_proven : TypeMoreComplexBranches := by
       | exact absurd rfl (hntv _ _ _ _)
       | exact absurd rfl (hnu _ _)
       | simp [Val.isDatatype] at hcd
+
+/-- `type_more_complex(t, c, ...)` for two tuple values, such as the names of a `NamedTuple` type
+(`Compiler/src/typelimits.jl:302-311`): `true` when `t` has more elements than `c`, and otherwise
+`true` exactly when some element of `t` is not `===` to any element of `c`. -/
+def TypeMoreComplexTupleValues : Prop :=
+  ∀ n E (tty cty : Val) (tfs cfs : List Val) srcs (d td l : Int),
+    Gives (JuliaLean.Compiler.egal n E (.imm tty tfs) (.imm cty cfs)) false →
+    Gives (isDerivedTypeFromAny n E (unwrapUnionall (.imm tty tfs)) srcs d) false →
+    tty.isTupleType = true → cty.isTupleType = true →
+    (cfs.length < tfs.length → Gives (typeMoreComplex (n + 1) E (.imm tty tfs) (.imm cty cfs) srcs d td l) true) ∧
+    (tfs.length ≤ cfs.length → ∀ F : Val → Bool,
+      (∀ x ∈ tfs, Gives (cfs.anyM (JuliaLean.Compiler.egal n E x)) (F x)) →
+      Gives (typeMoreComplex (n + 1) E (.imm tty tfs) (.imm cty cfs) srcs d td l) (tfs.any fun x => !F x))
+
+theorem typeMoreComplexTupleValues_proven : TypeMoreComplexTupleValues := by
+  intro n E tty cty tfs cfs srcs d td l he hdf htt hct
+  have hb : (Val.imm tty tfs == Val.bottom) = false := rfl
+  have hd : ((Val.imm tty tfs).isDatatype && (Val.imm tty tfs).params.isEmpty) = false := rfl
+  have hvt : isvarargtype (Val.imm tty tfs) = false := rfl
+  have hvc : isvarargtype (Val.imm cty cfs) = false := rfl
+  have hut : (Val.imm tty tfs).isUnionall = false := rfl
+  have huc : (Val.imm cty cfs).isUnionall = false := rfl
+  refine ⟨fun hlt s r s' h => ?_, fun hle F hF s r s' h => ?_⟩ <;> tmc_pre <;>
+    simp only [htt, hct, Bool.and_self, ite_true] at h
+  · simp only [gt_iff_lt, hlt, ite_true] at h
+    exact (pure_ok_inv h).1
+  · have hnl : ¬ cfs.length < tfs.length := by omega
+    simp only [gt_iff_lt, hnl, ite_false] at h
+    obtain ⟨st, s₃, hst, h⟩ := bind_ok_inv h
+    have := forIn_firstTrue' tfs _ (fun x => !F x) (by
+      intro x hx s step s' hb
+      obtain ⟨y, t₁, hy, hb⟩ := bind_ok_inv hb
+      have := hF x hx _ _ _ hy; subst y
+      show step = _
+      cases hFx : F x <;> simp only [hFx, Bool.not_false, Bool.not_true, Bool.false_eq_true, ite_false,
+        ite_true] at hb ⊢ <;> exact (pure_ok_inv hb).1) _ _ _ hst
+    rw [this] at h
+    show r = _
+    cases hany : tfs.any (fun x => !F x) <;>
+      simp only [hany, Bool.false_eq_true, ite_false, ite_true] at h <;> exact (pure_ok_inv h).1
 
 /-! ## `issimplertype` on a `PartialStruct` -/
 

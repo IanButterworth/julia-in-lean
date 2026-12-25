@@ -119,26 +119,26 @@ def TmergeIdempotent (L : Lattice) : Prop :=
 /-- Idempotence on `typeinf_lattice`. -/
 def TmergeIdempotentTypeinf : Prop := TmergeIdempotent typeinfLattice
 
-/-- `Conditional(1, 0, Int, Int; isdefined=true)`, the element `@isdefined x` gives for a slot
-`x::Int` (`Compiler/src/abstractinterpretation.jl:3767`). -/
-def condIsdefined : LElt := .conditional 1 0 (.ty longType) (.ty longType) true
+/-- `Conditional(1, 0, Int, Int)`: both branches refine the slot to `Int`. -/
+def condSame : LElt := .conditional 1 0 (.ty longType) (.ty longType) false
 
-theorem tmerge_condIsdefined :
-    (tmerge 20 default typeinfLattice condIsdefined condIsdefined).run 0 = .ok (.ty boolTy, 0) := by
+theorem tmerge_condSame :
+    (tmerge 20 default typeinfLattice condSame condSame).run 0 = .ok (.ty boolTy, 0) := by
   eval_with [tmerge_simple_long_long]
 
-theorem sqsub_bool_condIsdefined :
-    (sqsub 20 default typeinfLattice (.ty boolTy) condIsdefined).run 0 = .ok (false, 0) := by
+theorem sqsub_bool_condSame :
+    (sqsub 20 default typeinfLattice (.ty boolTy) condSame).run 0 = .ok (false, 0) := by
   eval_with []
 
-/-- Counterexample: `tmerge(typeinf_lattice, c, c)` for the `@isdefined` conditional `c` returns
-`Bool`. `tmerge(::ConditionalsLattice)` (`Compiler/src/typelimits.jl:551-594`) merges the then and
-else types, finds them equal and falls through to `Bool`, and even when they differ it rebuilds
-the `Conditional` without `isdefined`. `Bool ⋢ c`. -/
+/-- Counterexample: `tmerge(typeinf_lattice, c, c)` for `c = Conditional(1, 0, Int, Int)` returns
+`Bool`: `tmerge(::ConditionalsLattice)` (`Compiler/src/typelimits.jl:551-594`) merges the then and
+else types, finds them equal and falls through to `Bool`, and `Bool ⋢ c`. Such an element carries
+no information that the branch depends on. The `@isdefined` elements, whose refinement was lost
+before, are covered by `TmergeIsdefinedIdempotent`. -/
 theorem tmergeIdempotentTypeinf_refuted : ¬ TmergeIdempotentTypeinf := by
   intro h
-  have h₁ := h 20 20 default condIsdefined 0 (.ty boolTy) 0 tmerge_condIsdefined 0 false 0
-    sqsub_bool_condIsdefined
+  have h₁ := h 20 20 default condSame 0 (.ty boolTy) 0 tmerge_condSame 0 false 0
+    sqsub_bool_condSame
   exact Bool.false_ne_true h₁
 
 end JuliaLean.Proofs.Compiler.src.typelimits

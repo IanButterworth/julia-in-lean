@@ -47,26 +47,51 @@ def isnotbrokensubtype (n : Nat) (E : CEnv) (a b : Val) : CM Bool := do
 
 /-- `argtypes_to_type(argtypes)`
 
-Julia source: Compiler/src/typeutils.jl:40-45 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeutils.jl:40-62 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function argtypes_to_type(argtypes::Vector{Any})
-    argtypes = anymap(@nospecialize(a) -> isvarargtype(a) ? a : widenconst_split(a), argtypes)
-    filter!(@nospecialize(x) -> !isvarargtype(x) || valid_as_lattice(unwrapva(x), true), argtypes)
-    all(@nospecialize(x) -> isvarargtype(x) || valid_as_lattice(x, true), argtypes) || return Bottom
-    return Tuple{argtypes...}
+    n = length(argtypes)
+    types = Vector{Any}(undef, n)
+    nt = 0
+    vararg_at = 0 # where the first `Vararg` is in `types`
+    for i = 1:n
+        a = argtypes[i]
+        if isvarargtype(a)
+            valid_as_lattice(unwrapva(a), true) || continue
+            vararg_at == 0 && (vararg_at = nt + 1)
+        else
+            a = widenconst_split(a)
+            valid_as_lattice(a, true) || return Bottom
+        end
+        types[nt += 1] = a
+    end
+    if vararg_at != 0 && vararg_at != nt
+        # a `Vararg` that is not last is an error, which `apply_type` throws
+        return Tuple{resize!(types, nt)...}
+    end
+    # every parameter was checked above, so skip the checks and the splat of `apply_type`
+    return ccall(:jl_apply_tuple_type_v, Any, (Ptr{Any}, Csize_t), types, nt)
 end
 ```
--/
+`argtypesToTypeParams` is the loop: the parameters kept in `types`, or `none` for the early
+`return Bottom`. Both ways to build the tuple are `jlTuple`: the `Tuple{...}` call throws on a
+`Vararg` that is not last, and `jl_apply_tuple_type_v` only skips checks that would pass. -/
+def argtypesToTypeParams (n : Nat) (E : CEnv) : List LElt → CM (Option (List Val))
+  | [] => return some []
+  | a :: rest => do
+    if a.isVarargElt then
+      let .ty t := a | throw "argtypes_to_type: not a Vararg"
+      if !(← validAsLattice n E (unwrapva t) true) then
+        return ← argtypesToTypeParams n E rest
+      return (← argtypesToTypeParams n E rest).map (t :: ·)
+    let w ← widenconstSplit n E a
+    if !(← validAsLattice n E w true) then return none
+    return (← argtypesToTypeParams n E rest).map (w :: ·)
+
 def argtypesToType (n : Nat) (E : CEnv) (argtypes : List LElt) : CM Val := do
-  let argtypes ← argtypes.mapM fun a => match a with
-    | .ty t => if isvarargtype t then pure t else widenconstSplit n E a
-    | a => widenconstSplit n E a
-  let argtypes ← argtypes.filterM fun x => do
-    if !isvarargtype x then return true
-    validAsLattice n E (unwrapva x) true
-  for x in argtypes do
-    if !(isvarargtype x || (← validAsLattice n E x true)) then return .bottom
-  jlTuple n E argtypes
+  match ← argtypesToTypeParams n E argtypes with
+  | none => return .bottom
+  | some types => jlTuple n E types
 
 /-- `typemax(Int)` -/
 def typemaxInt : Int := 9223372036854775807
@@ -297,7 +322,7 @@ def switchtupleunionL (n : Nat) (E : CEnv) (L : Lattice) (argtypes : List LElt)
 
 /-- `typesubtract(a, b, max_union_splitting)`
 
-Julia source: Compiler/src/typeutils.jl:114-162 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeutils.jl:131-182 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # return an upper-bound on type `a` with type `b` removed
 # and also any contents that are not valid type tags on any objects
@@ -310,8 +335,11 @@ function typesubtract(@nospecialize(a), @nospecialize(b), max_union_splitting::I
     if isa(ua, Union)
         uua = typesubtract(rewrap_unionall(ua.a, a), b, max_union_splitting)
         uub = typesubtract(rewrap_unionall(ua.b, a), b, max_union_splitting)
-        return Union{valid_as_lattice(uua, true) ? uua : Union{},
-                     valid_as_lattice(uub, true) ? uub : Union{}}
+        ret = Union{valid_as_lattice(uua, true) ? uua : Union{},
+                    valid_as_lattice(uub, true) ? uub : Union{}}
+        # wrapping each member on its own can make a variable diagonal and lose values
+        ua !== a && !(a <: Union{ret, b}) && return a
+        return ret
     elseif a isa DataType
         ub = unwrap_unionall(b)
         if ub isa DataType
@@ -362,7 +390,11 @@ def typesubtract (n : Nat) (E : CEnv) (a b : Val) (maxUnionSplitting : Int) : CM
       let uub ← typesubtract n E (← rewrapUnionallJ n E y a) b maxUnionSplitting
       let p1 := if ← validAsLattice n E uua true then uua else .bottom
       let p2 := if ← validAsLattice n E uub true then uub else .bottom
-      return ← jlUnion n E [p1, p2]
+      let ret ← jlUnion n E [p1, p2]
+      -- wrapping each member on its own can make a variable diagonal and lose values
+      if a.isUnionall then
+        if !(← subtypeChecked n E a (← jlUnion n E [ret, b])) then return a
+      return ret
     if let .datatype aname aps := a then
       let ub := b.unwrapUnionall
       if let .datatype ubname ubps := ub then
@@ -395,23 +427,35 @@ def typesubtract (n : Nat) (E : CEnv) (a b : Val) (maxUnionSplitting : Int) : CM
 
 /-- `is_immutable_type(ty)` and `_is_immutable_type(ty)`.
 
-Julia source: Compiler/src/typeutils.jl:462-469 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeutils.jl:476-484 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 is_immutable_type(@nospecialize ty) = _is_immutable_type(unwrap_unionall(ty))
 function _is_immutable_type(@nospecialize ty)
     if isa(ty, Union)
         return _is_immutable_type(ty.a) && _is_immutable_type(ty.b)
     end
+    isa(ty, TypeVar) && return is_immutable_type(ty.ub)
     isType(ty) && return false
     return !isabstracttype(ty) && !ismutabletype(ty)
 end
 ```
 `ismutabletype(t)` (`base/runtime_internals.jl:851-856`) is
-`(t = unwrap_unionall(t); isa(t, DataType) && ismutabletypename(t.name))`. -/
-def isImmutableType_ (E : CEnv) : Val → CM Bool
+`(t = unwrap_unionall(t); isa(t, DataType) && ismutabletypename(t.name))`. The model is one
+function, structural in `ty`: with `unwrap` it is `is_immutable_type`, without it is
+`_is_immutable_type`. -/
+def isImmutableType_ (E : CEnv) (unwrap : Bool) : Val → CM Bool
   | .union a b => do
-    if !(← isImmutableType_ E a) then return false
-    isImmutableType_ E b
+    if !(← isImmutableType_ E false a) then return false
+    isImmutableType_ E false b
+  | .typevar _ _ _ ub => isImmutableType_ E true ub
+  | .unionall id name lb ub body => do
+    if unwrap then return ← isImmutableType_ E true body
+    let ty := Val.unionall id name lb ub body
+    if isType ty then return false
+    if ← isabstracttype E ty then return false
+    match ty.unwrapUnionall with
+    | .datatype name _ => return !(← E.types.typename name).mutable
+    | _ => return true
   | ty => do
     if isType ty then return false
     if ← isabstracttype E ty then return false
@@ -419,7 +463,7 @@ def isImmutableType_ (E : CEnv) : Val → CM Bool
     | .datatype name _ => return !(← E.types.typename name).mutable
     | _ => return true
 
-def isImmutableType (E : CEnv) (ty : Val) : CM Bool := isImmutableType_ E ty.unwrapUnionall
+def isImmutableType (E : CEnv) (ty : Val) : CM Bool := isImmutableType_ E true ty
 
 /-- `is_immutable_argtype(argtype)`
 

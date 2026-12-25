@@ -92,10 +92,12 @@ def typeParameter (t : Val) : CM Val :=
 /-- `Type{t}` (`jl_wrap_Type` via `apply_type`). -/
 def mkTypeEq (n : Nat) (E : CEnv) (t : Val) : CM Val := wrapType n E.types (subOps n E.types) t
 
-/-- `Core.TypeEgal{t}` (`jl_wrap_TypeEgal`). -/
+/-- `Core.TypeEgal{t}` (`jl_wrap_TypeEgal`, src/jltypes.c:4011-4031). `t` may have free type
+variables. -/
 def mkTypeEgal (t : Val) : CM Val := do
-  if !t.isType || t.hasFreeTypevars then jlThrow "TypeError" "TypeEgal parameter"
-  wrapTypeEgal t
+  if !t.isType then jlThrow "TypeError" "TypeEgal parameter"
+  if t == .bottom then return typeofbottomType
+  return .typeegal t
 
 /-- `issingletontype(t)` (`base/runtime_internals.jl:1212`): a `DataType` with an instance and an
 empty pointer-free layout, which only concrete types have (`jl_is_datatype_singleton`). -/
@@ -208,7 +210,7 @@ struct PartialTask
 end
 ```
 
-Julia source: Compiler/src/typelattice.jl:40-57,90-105,126-133,192-199 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelattice.jl:40-57,90-105,126-133,192-199 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 struct Conditional
     slot::Int

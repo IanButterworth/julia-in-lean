@@ -1,7 +1,7 @@
 # Differential test of the Lean models of the inlining cost model and statement flags
 # (JuliaLean/Compiler/src/optimize.lean) and of the inlining decision helpers
 # (JuliaLean/Compiler/src/ssair/inlining.lean) against the pinned Julia
-# (f755f49a9e41380d7da126b3c1db9fe7f83dd027).
+# (fde6b21ac586989298989da029d63d1825c4ae6a).
 #
 # Run from julia-base, after `lake build compilerdiff`:
 #     $JULIA difftest/compiler/inlining.jl --cases 50000 --seed 1
@@ -42,6 +42,10 @@
 #   decision models added): seed 4, 50000 cases: AGREE 50000/50000
 #   2026-11-10, after the review fixes (model unchanged; exact statements added, their Julia checks
 #   are in inlining_props.jl): seed 5, 50000 cases: AGREE 50000/50000
+#   2026-12-24, after the port to master, compilerdiff at the fde6b21 model, Julia
+#   1.15.0-DEV.1444 fde6b21ac5:
+#   seed 1, 30000 cases: AGREE 30000/30000 (pool 500 sources, 13728 statements)
+#   seed 2, 30000 cases: AGREE 30000/30000 (pool 502 sources, 14419 statements)
 #   Each run reaches every statement kind (the pool histogram it prints), the one-argument
 #   `typeassert` BoundsError (80-152 cases per cost op), and every `early_inline_special_case`
 #   and `handle_cases!` outcome. No case is unmodelled. A planted model change (backward-branch
@@ -226,8 +230,14 @@ function gen_expr(rng, names::Vector{String}, depth::Int=0)
         return pick()
     end
     sub() = gen_expr(rng, names, depth + 1)
-    r = rand(rng, 1:50)
+    r = rand(rng, 1:56)
     x = sub(); y = sub()
+    r == 51 && return "string($x...)"
+    r == 52 && return "Core.tuple($x..., $y)"
+    r == 53 && return "Core._apply_iterate(Base.iterate, Core.invoke, (Gen.noinl, Tuple{Any}), ($x,))"
+    r == 54 && return "Core._apply_iterate(Base.iterate, Core.svec, $x)"
+    r == 55 && return "Core.unsafe_memoryrefload(Core.memoryrefnew($x), Int, 1, true)"
+    r == 56 && return "Core.unsafe_memoryrefstore!(Core.memoryrefnew($x), $y, 1, true)"
     return r == 1 ? "($x + $y)" :
            r == 2 ? "($x * $y)" :
            r == 3 ? "($x - 1)" :
@@ -368,6 +378,8 @@ const BUILTIN_KIND = IdDict{Any,String}(Core.getfield => "getfield", Core.tuple 
     Core.getglobal => "getglobal", Core.memoryrefget => "memoryrefget",
     Core.const_memoryrefget => "const_memoryrefget", Core.memoryref_isassigned => "memoryref_isassigned",
     Core.memoryrefset! => "memoryrefset!", Core.memoryrefunset! => "memoryrefunset!",
+    Core.unsafe_memoryrefload => "unsafe_memoryrefload",
+    Core.unsafe_memoryrefstore! => "unsafe_memoryrefstore!", Core._apply_iterate => "_apply_iterate",
     Core.typeassert => "typeassert", Core.invoke => "invoke")
 
 function callee_json(@nospecialize(ftyp))
@@ -398,7 +410,9 @@ function arg_facts(@nospecialize(a), src, sptypes)
         cc = aty isa CC.Const && CC.isconcretedispatch(aty′)
         kn = CC.isknowntype(t)
         ct = CC.isconstType(CC.argextype_widened(a, src, sptypes))
-        return jarr(jb.([de, cc, kn, ct]))
+        fa = CC.singleton_type(t)
+        bf = isa(fa, Core.Builtin) && fa !== Core.invoke
+        return jarr(jb.([de, cc, kn, ct, bf]))
     catch
         return "null"
     end
@@ -602,7 +616,7 @@ const CONSTS = Any[CC.Const(1), CC.Const("str"), CC.Const(:s), CC.Const(nothing)
 ######################
 
 const OPS = [("inl.consts", 0.2), ("inl.hasFlag", 4), ("inl.isStmtInline", 1.5), ("inl.isStmtNoinline", 1.5),
-    ("inl.iscallstmt", 1), ("inl.flagsForEffects", 6), ("inl.plusSaturate", 5), ("inl.clamp", 6),
+    ("inl.iscallstmt", 1), ("inl.flagsForEffects", 6), ("inl.plusSaturate", 5), ("inl.timesSaturate", 4), ("inl.clamp", 6),
     ("inl.encode", 4), ("inl.decode", 2), ("inl.inliningCost", 3), ("inl.isInlineable", 3),
     ("inl.isDeclaredInline", 1.5), ("inl.isDeclaredNoinline", 1.5), ("inl.setInlineable", 0.5),
     ("inl.srcPolicy", 4), ("inl.srcPolicyMI", 3), ("inl.stmtCost", 22), ("inl.stmtCosts", 3),
@@ -802,8 +816,7 @@ function gen_case(rng, id::Int, io::IO, ctx::Ctx)
             CC.IR_FLAG_NOUB, CC.IR_FLAG_NORTCALL, CC.IR_FLAG_RESET_SAFE, CC.IR_FLAG_REFINED, CC.IR_FLAG_UNUSED,
             CC.IR_FLAG_EFIIMO, CC.IR_FLAG_INACCESSIBLEMEM_OR_ARGMEM, CC.IR_FLAG_RSIIMO, CC.IR_FLAGS_EFFECTS,
             CC.IR_FLAGS_REMOVABLE, CC.IR_FLAGS_NEEDS_EA]
-        ys = Int[CC.NUM_IR_FLAGS, CC.SLOT_STATICUNDEF, CC.SLOT_ASSIGNEDONCE, CC.SLOT_USEDUNDEF,
-            CC.MAX_INLINE_COST, CC.MIN_INLINE_COST, CC.SRC_FLAG_DECLARED_INLINE, CC.SRC_FLAG_DECLARED_NOINLINE]
+        ys = Int[CC.NUM_IR_FLAGS, CC.SLOT_ASSIGNEDONCE, CC.MAX_INLINE_COST, CC.MIN_INLINE_COST, CC.SRC_FLAG_DECLARED_INLINE, CC.SRC_FLAG_DECLARED_NOINLINE]
         exp = numsexp(vcat(Int.(xs), ys))
     elseif op == "inl.hasFlag"
         a = rand_flag(rng); b = rand(rng) < 0.6 ? rand(rng, FLAG_BITS) : rand_flag(rng)
@@ -827,6 +840,11 @@ function gen_case(rng, id::Int, io::IO, ctx::Ctx)
         rand(rng) < 0.3 && (x = abs(x) % (typemax(Int) ÷ 2) + typemax(Int) ÷ 2)
         args = [string(x), string(y)]
         exp = guarded(() -> jsonexp(string(CC.plus_saturate(x, y))))
+    elseif op == "inl.timesSaturate"
+        x = rand(rng) < 0.6 ? rand(rng, (0, 1, 4, 19, -1, -19)) : rand_int(rng)
+        y = rand_int(rng)
+        args = [string(x), string(y)]
+        exp = guarded(() -> jsonexp(string(CC.times_saturate(x, y))))
     elseif op == "inl.clamp"
         x = rand_int(rng)
         args = [string(x)]
@@ -974,6 +992,9 @@ function pool_histogram(pool::Vector{IREntry})
                             ("\"k\":\"memoryrefset!\"", "memoryrefset!"), ("\"k\":\"memoryrefunset!\"", "memoryrefunset!"),
                             ("\"k\":\"memoryref_isassigned\"", "memoryref_isassigned"), ("\"k\":\"typeassert\"", "typeassert"),
                             ("\"k\":\"getfield\"", "getfield"), ("\"k\":\"invoke\"", "builtin invoke"),
+                            ("\"k\":\"_apply_iterate\"", "_apply_iterate"),
+                            ("\"k\":\"unsafe_memoryrefload\"", "unsafe_memoryrefload"),
+                            ("\"k\":\"unsafe_memoryrefstore!\"", "unsafe_memoryrefstore!"),
                             ("\"h\":\"fc\",\"sp\":true", "jl_string_ptr"), ("\"h\":\"fc\"", "foreigncall"),
                             ("\"h\":\"fg\"", "foreignglobal"), ("\"h\":\"inv\"", "invoke"),
                             ("\"h\":\"=\"", "assign"), ("\"h\":\"=e\"", "assign expr"), ("\"g\":true", "global assign"),

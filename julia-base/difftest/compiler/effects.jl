@@ -1,5 +1,5 @@
 # Differential test of the Lean model of Compiler/src/effects.jl (JuliaLean/Compiler/src/effects.lean)
-# against the pinned Julia (f755f49a9e41380d7da126b3c1db9fe7f83dd027).
+# against the pinned Julia (fde6b21ac586989298989da029d63d1825c4ae6a).
 #
 # Run from julia-base, after `lake build compilerdiff`:
 #     bash -c $JULIA difftest/compiler/effects.jl \
@@ -30,6 +30,10 @@
 #   seed 2, 50000 cases: AGREE 50000/50000 (189 methodPurity, 194 stmtPurity)
 #   seed 3, 50000 cases: AGREE 50000/50000 (208 methodPurity, 183 stmtPurity)
 #   No case is unmodelled; the model has no unmodelled branch.
+#   2026-12-24, after the port to master, compilerdiff at the fde6b21 model, Julia
+#   1.15.0-DEV.1444 fde6b21ac5:
+#   seed 1, 30000 cases: AGREE 30000/30000 (129 methodPurity, 117 stmtPurity)
+#   seed 2, 30000 cases: AGREE 30000/30000 (103 methodPurity, 119 stmtPurity)
 
 include(joinpath(@__DIR__, "common.jl"))
 using .LatticeSer

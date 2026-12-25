@@ -12,77 +12,19 @@ open JuliaLean.Compiler JuliaLean.C JuliaLean.Proofs.Compiler.Lattice
 
 /-! ## `argtypes_to_type` -/
 
-theorem mapM_rel {α β : Type} (f : α → CM β) :
-    ∀ (l : List α) s r s', (l.mapM f).run s = .ok (r, s') →
-      ListRel (fun a b => ∃ s₁ s₂, (f a).run s₁ = .ok (b, s₂)) l r := by
-  intro l
-  induction l with
-  | nil => intro s r s' h; cases h; exact .nil
-  | cons a l ih =>
-    intro s r s' h
-    rw [List.mapM_cons] at h
-    obtain ⟨b, s₁, hb, h⟩ := run_bind_inv h
-    obtain ⟨bs, s₂, hbs, h⟩ := run_bind_inv h
-    cases h
-    exact .cons ⟨_, _, hb⟩ (ih s₁ bs _ hbs)
-
-/-- `r` is `l` with some elements dropped: each kept element satisfies `P x true`, each dropped one
-`P x false`. -/
-inductive FilterRel {α : Type} (P : α → Bool → Prop) : List α → List α → Prop
-  | nil : FilterRel P [] []
-  | keep {a l r} : P a true → FilterRel P l r → FilterRel P (a :: l) (a :: r)
-  | drop {a l r} : P a false → FilterRel P l r → FilterRel P (a :: l) r
-
-theorem FilterRel.mono {α : Type} {P P' : α → Bool → Prop} {l r : List α} (h : FilterRel P l r)
-    (hm : ∀ x b, P x b → P' x b) : FilterRel P' l r := by
-  induction h with
-  | nil => exact .nil
-  | keep hp _ ih => exact .keep (hm _ _ hp) ih
-  | drop hp _ ih => exact .drop (hm _ _ hp) ih
-
-theorem filterAuxM_rel {α : Type} (p : α → CM Bool) :
-    ∀ (l acc : List α) s r s', (List.filterAuxM p l acc).run s = .ok (r, s') →
-      ∃ k, FilterRel (fun x b => ∃ s₁ s₂, (p x).run s₁ = .ok (b, s₂)) l k ∧ r = k.reverse ++ acc := by
-  intro l
-  induction l with
-  | nil => intro acc s r s' h; cases h; exact ⟨[], .nil, rfl⟩
-  | cons x l ih =>
-    intro acc s r s' h
-    simp only [List.filterAuxM] at h
-    obtain ⟨b, s₁, hb, h⟩ := run_bind_inv h
-    cases b
-    · obtain ⟨k, hk, hr⟩ := ih acc s₁ r s' h
-      exact ⟨k, .drop ⟨_, _, hb⟩ hk, hr⟩
-    · obtain ⟨k, hk, hr⟩ := ih (x :: acc) s₁ r s' h
-      exact ⟨x :: k, .keep ⟨_, _, hb⟩ hk, by rw [hr]; simp⟩
-
-theorem filterM_rel {α : Type} (p : α → CM Bool) (l : List α) {s r s'}
-    (h : (l.filterM p).run s = .ok (r, s')) :
-    FilterRel (fun x b => ∃ s₁ s₂, (p x).run s₁ = .ok (b, s₂)) l r := by
-  simp only [List.filterM] at h
-  obtain ⟨as, s₁, has, h⟩ := run_bind_inv h
-  obtain ⟨k, hk, rfl⟩ := filterAuxM_rel p l [] s as s₁ has
-  cases h
-  simpa using hk
-
 /-- `argtypes_to_type(argtypes)` (`Compiler/src/typeutils.jl:40-62`) on every list of lattice
-elements. Each argument is widened (`widenconst_split`) unless it is a `Vararg`; a `Vararg` whose
-element type is not a valid type tag is dropped (the `filter!`); the result is
-`Tuple{remaining...}` when every remaining non-`Vararg` is a valid type tag, and `Union{}` when one
-is not. The widening of the lattice elements that carry more than a type is stated too: a `Const`
-of a non-type value gives its type, a `PartialStruct` its `typ`, and a native type itself. -/
+elements. A `Vararg` is kept as it is, or dropped when its element type is not a valid type tag;
+every other argument is widened (`widenconst_split`). The result is `Union{}` only when some
+widened argument is not a valid type tag, and otherwise `Tuple{kept...}` (`KeptArg` says that every
+kept argument is valid). The widening of the lattice elements that carry more than a type is stated
+too: a `Const` of a non-type value gives its type, a `PartialStruct` its `typ`, and a native type
+itself. -/
 def ArgtypesToTypeFull : Prop :=
   ArgtypesToTypeSpec ∧
   (∀ n E (args : List LElt), Returns (argtypesToType n E args) (fun r =>
-    ∃ ws, ListRel (fun a w => (a.isVarargElt = true ∧ a = .ty w) ∨
-        (a.isVarargElt = false ∧ ∃ s₁ s₂, (widenconstSplit n E a).run s₁ = .ok (w, s₂))) args ws ∧
-    ∃ fs, FilterRel (fun x b => (isvarargtype x = false ∧ b = true) ∨
-        (isvarargtype x = true ∧ ∃ s₁ s₂, (validAsLattice n E (unwrapva x) true).run s₁ = .ok (b, s₂)))
-        ws fs ∧
-    (((∀ x ∈ fs, isvarargtype x = true ∨ ∃ s₁ s₂, (validAsLattice n E x true).run s₁ = .ok (true, s₂)) ∧
-        ∃ s₁ s₂, (jlTuple n E fs).run s₁ = .ok (r, s₂)) ∨
-     (r = .bottom ∧ ∃ x ∈ fs, isvarargtype x = false ∧
-        ∃ s₁ s₂, (validAsLattice n E x true).run s₁ = .ok (false, s₂))))) ∧
+    (r = .bottom ∧ ∃ a ∈ args, InvalidArg n E a) ∨
+    ∃ ks, ListRel (KeptArg n E) args ks ∧
+      ∃ s₁ s₂, (jlTuple n E (ks.filterMap id)).run s₁ = .ok (r, s₂))) ∧
   (∀ n E (v : Val) s, v.isType = false →
     (widenconstSplit (n + 1) E (.const v)).run s = .ok (typeOf v, s)) ∧
   (∀ n E typ u fs ui fi s,
@@ -93,67 +35,11 @@ theorem argtypesToTypeFull_proven : ArgtypesToTypeFull := by
   refine ⟨argtypesToTypeSpec_proven, fun n E args s r s' h => ?_, fun n E v s hv => ?_,
     fun n E typ u fs ui fi s => rfl, fun n E t s ht => widenconstSplit_ty_run n E t ht s⟩
   · simp only [argtypesToType] at h
-    obtain ⟨ws, s₁, hws, h1⟩ := run_bind_inv h
-    refine ⟨ws, (mapM_rel _ args s ws s₁ hws).mono_mem (fun a _ w hw => ?_), ?_⟩
-    · obtain ⟨s₂, s₃, hw⟩ := hw
-      cases a with
-      | ty t =>
-        simp only at hw
-        cases hv : isvarargtype t
-        · simp only [hv, Bool.false_eq_true, if_false] at hw
-          exact .inr ⟨by simpa [LElt.isVarargElt, isvarargtype] using hv, _, _, hw⟩
-        · simp only [hv, if_true] at hw
-          have hw' : (Except.ok (t, s₂) : Except String (Val × Nat)) = .ok (w, s₃) := hw
-          simp only [Except.ok.injEq, Prod.mk.injEq] at hw'
-          obtain ⟨rfl, -⟩ := hw'
-          exact .inl ⟨by simpa [LElt.isVarargElt, isvarargtype] using hv, rfl⟩
-      | _ => exact .inr ⟨rfl, _, _, hw⟩
-    · obtain ⟨fs, s₂, hfs, h2⟩ := run_bind_inv h1
-      refine ⟨fs, (filterM_rel _ ws hfs).mono (fun x b hb => ?_), ?_⟩
-      · obtain ⟨s₃, s₄, hb⟩ := hb
-        cases hvx : isvarargtype x
-        · simp only [hvx, Bool.not_false, if_true] at hb
-          have hb' : (Except.ok (true, s₃) : Except String (Bool × Nat)) = .ok (b, s₄) := hb
-          simp only [Except.ok.injEq, Prod.mk.injEq] at hb'
-          exact .inl ⟨rfl, hb'.1.symm⟩
-        · simp only [hvx, Bool.not_true, Bool.false_eq_true, if_false] at hb
-          exact .inr ⟨rfl, _, _, hb⟩
-      · obtain ⟨st, s₃, hst, h3⟩ := run_bind_inv h2
-        have key := forIn_test fs (fun x => do
-            let b ← validAsLattice n E x true
-            pure (isvarargtype x || b)) Val.bottom _ ?hF s₂ st s₃ hst
-        case hF =>
-          intro x _ s₀ st₀ s₀' hx
-          obtain ⟨b, s₄, hb, hx⟩ := run_bind_inv hx
-          refine ⟨isvarargtype x || b, ?_, ?_⟩
-          · cases hc : (isvarargtype x || b)
-            · simp only [hc, Bool.not_false, if_true] at hx
-              cases hx; rw [run_bind_ok hb, hc]; rfl
-            · simp only [hc, Bool.not_true, Bool.false_eq_true, if_false] at hx
-              cases hx; rw [run_bind_ok hb, hc]; rfl
-          · cases hc : (isvarargtype x || b)
-            · simp only [hc, Bool.not_false, if_true] at hx
-              cases hx; rfl
-            · simp only [hc, Bool.not_true, Bool.false_eq_true, if_false] at hx
-              cases hx; rfl
-        rcases key with ⟨h5, h4⟩ | ⟨h5, y, hy, h4⟩
-        · simp only [h5] at h3
-          refine .inl ⟨fun x hx => ?_, _, _, h3⟩
-          obtain ⟨s₅, s₆, ht⟩ := h4 x hx
-          obtain ⟨b, s₇, hb, ht⟩ := run_bind_inv ht
-          have ht' : (Except.ok (isvarargtype x || b, s₇) : Except String (Bool × Nat)) = .ok (true, s₆) := ht
-          simp only [Except.ok.injEq, Prod.mk.injEq, Bool.or_eq_true] at ht'
-          rcases ht'.1 with hv | hb'
-          · exact .inl hv
-          · subst hb'; exact .inr ⟨_, _, hb⟩
-        · simp only [h5] at h3
-          cases h3
-          obtain ⟨s₅, s₆, ht⟩ := h4
-          obtain ⟨b, s₇, hb, ht⟩ := run_bind_inv ht
-          have ht' : (Except.ok (isvarargtype y || b, s₇) : Except String (Bool × Nat)) = .ok (false, s₆) := ht
-          simp only [Except.ok.injEq, Prod.mk.injEq, Bool.or_eq_false_iff] at ht'
-          obtain ⟨⟨hv, rfl⟩, -⟩ := ht'
-          exact .inr ⟨rfl, y, hy, hv, _, _, hb⟩
+    obtain ⟨o, s₁, ho, h⟩ := run_bind_inv h
+    have key := argtypesToTypeParams_spec n E args s o s₁ ho
+    cases o with
+    | none => cases h; exact .inl ⟨rfl, key⟩
+    | some fs => obtain ⟨ks, hks, rfl⟩ := key; exact .inr ⟨ks, hks, _, _, h⟩
   · simp [widenconstSplit, LElt.isConst, widenconst, hv]; rfl
 
 /-! ## `unionsplitcost` -/

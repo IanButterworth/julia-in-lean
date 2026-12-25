@@ -13,6 +13,8 @@
 #   inlining_cost(UInt8) 256, below 32 32, is_inlineable(UInt8) 256, CodeInfo/String 35,
 #   non-sources 6, is_declared_* 25, is_stmt_* bits 42008, statement_cost branches 23,
 #   statement_or_branch_cost on CodeInfo 75 and on IRCode 497, statement_costs! 12.
+#   2026-12-24, pinned Julia 1.15.0-DEV.1444 fde6b21ac5: PROPS OK, no failures, same cases except
+#   statement_cost branches 26 (three _apply_iterate cases added).
 
 const CC = Base.Compiler
 using Random
@@ -132,7 +134,11 @@ let I = Core.Intrinsics, cases = []
     push!(cases, (:getfield, sc(Expr(:call, GlobalRef(Core, :getfield), (1, 2), 1)), 0))
     push!(cases, (:tuple, sc(Expr(:call, GlobalRef(Core, :tuple), 1, 2)), 0))
     push!(cases, (:typeassert_const, sc(Expr(:call, GlobalRef(Core, :typeassert), 1, Int)), 1))
-    push!(cases, (:typeassert_one, sc(Expr(:call, GlobalRef(Core, :typeassert), 1)), BoundsError))
+    push!(cases, (:typeassert_one, sc(Expr(:call, GlobalRef(Core, :typeassert), 1)), 4))
+    itr = GlobalRef(Base, :iterate)
+    push!(cases, (:apply_generic, sc(Expr(:call, GlobalRef(Core, :_apply_iterate), itr, GlobalRef(Base, :sin), (1.0,))), pen))
+    push!(cases, (:apply_invoke, sc(Expr(:call, GlobalRef(Core, :_apply_iterate), itr, GlobalRef(Core, :invoke), (1.0,))), pen))
+    push!(cases, (:apply_builtin, sc(Expr(:call, GlobalRef(Core, :_apply_iterate), itr, GlobalRef(Core, :tuple), (1.0,))), 20))
     push!(cases, (:generic_call, sc(Expr(:call, GlobalRef(Base, :sin), 1.0)), pen))
     push!(cases, (:assign_local, sc(Expr(:(=), Core.SlotNumber(2), 1)), 0))
     push!(cases, (:assign_global, sc(Expr(:(=), GlobalRef(Main, :G), 1)), 3))
@@ -146,7 +152,7 @@ let I = Core.Intrinsics, cases = []
         push!(cases, (Symbol(f), sc(Expr(:call, GlobalRef(I, nameof(f)), args...)), want))
     end
     push!(cases, (:add_int_arity, sc(Expr(:call, GlobalRef(I, :add_int), 1)), 20))
-    push!(cases, (:llvmcall, sc(Expr(:call, GlobalRef(I, :llvmcall), "ret void", Cvoid, Tuple{})), 20))
+    push!(cases, (:llvmcall, sc(Expr(:call, GlobalRef(I, :llvmcall), "ret void", Cvoid, Tuple{})), 10))
     check("statement_cost branches", cases)
 end
 

@@ -138,7 +138,7 @@ theorem bit_of_and_zero (f n : UInt32) (i : Nat) (h : f &&& n = 0) (hn : n.toBit
   simpa using this
 
 /-- `is_stmt_inline(flag)` is bit 1 of the flag and `is_stmt_noinline(flag)` is bit 2, the bits
-`jl_code_info_set_ir` sets for a call-site `@inline` and `@noinline` (src/method.c:664-667). So both
+`jl_code_info_set_ir` sets for a call-site `@inline` and `@noinline` (src/method.c:665-668). So both
 are false for a statement without flags and for every flag set `flags_for_effects` produces, and
 each is false for the other's flag. -/
 def StmtInlineExact : Prop :=
@@ -215,10 +215,11 @@ theorem icc_exact (c : CallFacts) (as : List ArgFacts) (has : c.args = as.map so
 `:invoke` 20 (0 when its result type is `Union{}`), an assignment 3 to a global and 0 otherwise
 plus the cost of an `Expr` right side priced with line `-1`, a `:copyast` 100 and any other head
 0. A `:call` is priced by its recovered callee: `getfield`, `tuple` and `getglobal` cost 0;
-`memoryrefget`, `const_memoryrefget` and `memoryref_isassigned` cost 1, and `memoryrefset!` and
-`memoryrefunset!` 5, when the memory argument's type is known and `p` otherwise; a `typeassert` of
-a constant type costs 1 and with one argument throws a `BoundsError`; any other builtin costs its
-`T_FFUNC_COST` entry, or 20 without one; a non-builtin call or `invoke` costs `p` (0 when its
+`memoryrefget`, `const_memoryrefget`, `memoryref_isassigned` and `unsafe_memoryrefload` cost 1, and
+`memoryrefset!`, `memoryrefunset!` and `unsafe_memoryrefstore!` 5, when the memory argument's type
+is known and `p` otherwise; a two-argument `typeassert` of a constant type costs 1;
+`_apply_iterate` of a function that is not a builtin, or of `invoke`, costs `p` (0 when its result
+is `Union{}`); any other builtin costs its `T_FFUNC_COST` entry, or 20 without one; a non-builtin call or `invoke` costs `p` (0 when its
 result is `Union{}`); an intrinsic costs 20 when it has no `T_IFUNC` entry or its argument count is
 outside the entry's arity, its table cost `k` when `k` is 0, it has fewer than two arguments, it is
 `llvmcall` or an argument is not a dispatch element, and `(k - 1) ÷ 2` when at least one argument
@@ -237,34 +238,37 @@ def StatementCostExact : Prop :=
   (∀ p c l k t, resolveCallee c = .builtin k t → (k = .getfield ∨ k = .tuple ∨ k = .getglobal) →
     statementCost p (.call c) l = .ok (ji 0)) ∧
   (∀ p c l k t a, resolveCallee c = .builtin k t →
-    (k = .memoryrefget ∨ k = .constMemoryrefget ∨ k = .memoryrefIsassigned) →
+    (k = .memoryrefget ∨ k = .constMemoryrefget ∨ k = .memoryrefIsassigned ∨ k = .unsafeMemoryrefload) →
     3 ≤ c.nargs → c.args[0]? = some (some a) →
     statementCost p (.call c) l = .ok (if a.known then ji 1 else p)) ∧
-  (∀ p c l k t a, resolveCallee c = .builtin k t → (k = .memoryrefset ∨ k = .memoryrefunset) →
+  (∀ p c l k t a, resolveCallee c = .builtin k t →
+    (k = .memoryrefset ∨ k = .memoryrefunset ∨ k = .unsafeMemoryrefstore) →
     3 ≤ c.nargs → c.args[0]? = some (some a) →
     statementCost p (.call c) l = .ok (if a.known then ji 5 else p)) ∧
-  (∀ p c l t a, resolveCallee c = .builtin .typeassert t → 3 ≤ c.nargs → c.args[1]? = some (some a) →
+  (∀ p c l t a, resolveCallee c = .builtin .typeassert t → c.nargs = 3 → c.args[1]? = some (some a) →
     statementCost p (.call c) l = .ok (if a.constType then ji 1 else t.getD UNKNOWN_CALL_COST)) ∧
-  (∀ p c l t, resolveCallee c = .builtin .typeassert t → c.nargs < 3 →
-    statementCost p (.call c) l = .error .boundsError) ∧
+  (∀ p c l t a, resolveCallee c = .builtin .applyIterate t → 3 ≤ c.nargs → c.args[1]? = some (some a) →
+    statementCost p (.call c) l = .ok (if a.builtinFn then t.getD UNKNOWN_CALL_COST
+      else if l ≠ -1 ∧ c.retBottom = true then ji 0 else p)) ∧
   (∀ p c l k t, resolveCallee c = .builtin k t →
-    k ≠ .invoke → k ≠ .getfield → k ≠ .tuple → k ≠ .getglobal → k ≠ .typeassert →
+    k ≠ .invoke → k ≠ .getfield → k ≠ .tuple → k ≠ .getglobal → (k = .typeassert → c.nargs ≠ 3) →
     ((k = .memoryrefget ∨ k = .constMemoryrefget ∨ k = .memoryrefIsassigned ∨ k = .memoryrefset ∨
-      k = .memoryrefunset) → c.nargs < 3) →
+      k = .memoryrefunset ∨ k = .unsafeMemoryrefload ∨ k = .unsafeMemoryrefstore ∨
+      k = .applyIterate) → c.nargs < 3) →
     statementCost p (.call c) l = .ok (t.getD UNKNOWN_CALL_COST)) ∧
   (∀ p c l, (∃ t, resolveCallee c = .builtin .invoke t) ∨ resolveCallee c = .other →
     statementCost p (.call c) l = .ok (if l ≠ -1 ∧ c.retBottom = true then ji 0 else p)) ∧
   (∀ p c l mi ma k ll, resolveCallee c = .intrinsic false mi ma k ll →
     statementCost p (.call c) l = .ok UNKNOWN_CALL_COST) ∧
   (∀ p c l mi ma k ll, resolveCallee c = .intrinsic true mi ma k ll →
-    ¬((mi + ji 1).val ≤ c.nargs ∧ (c.nargs : Int) ≤ (ma + ji 1).val) →
+    ¬(mi.val ≤ (c.nargs : Int) - 1 ∧ (c.nargs : Int) - 1 ≤ ma.val) →
     statementCost p (.call c) l = .ok UNKNOWN_CALL_COST) ∧
   (∀ p c l mi ma k ll, resolveCallee c = .intrinsic true mi ma k ll →
-    (mi + ji 1).val ≤ c.nargs ∧ (c.nargs : Int) ≤ (ma + ji 1).val →
+    mi.val ≤ (c.nargs : Int) - 1 ∧ (c.nargs : Int) - 1 ≤ ma.val →
     (k.val = 0 ∨ c.nargs < 3 ∨ ll = true) →
     statementCost p (.call c) l = .ok k) ∧
   (∀ p c l mi ma k (as : List ArgFacts), resolveCallee c = .intrinsic true mi ma k false →
-    (mi + ji 1).val ≤ c.nargs ∧ (c.nargs : Int) ≤ (ma + ji 1).val →
+    mi.val ≤ (c.nargs : Int) - 1 ∧ (c.nargs : Int) - 1 ≤ ma.val →
     1 ≤ k.val → 3 ≤ c.nargs → c.args = as.map some → c.nargs = as.length + 1 →
     statementCost p (.call c) l =
       .ok (if as.all (·.dispatchelem) = true ∧ 0 < as.countP (·.constConcrete) ∧
@@ -287,25 +291,27 @@ theorem statementCostExact_proven : StatementCostExact := by
   · intro p c l k t a hr hk h3 ha
     have hA : argAt c 2 = .ok a := argAt_of c 2 a (by omega) (by omega) ha
     simp only [statementCost, hr]
-    rcases hk with rfl | rfl | rfl <;>
+    rcases hk with rfl | rfl | rfl | rfl <;>
       simp [hA, h3, bind, Except.bind, pure, Except.pure]
   · intro p c l k t a hr hk h3 ha
     have hA : argAt c 2 = .ok a := argAt_of c 2 a (by omega) (by omega) ha
     simp only [statementCost, hr]
-    rcases hk with rfl | rfl <;>
+    rcases hk with rfl | rfl | rfl <;>
       simp [hA, h3, bind, Except.bind, pure, Except.pure]
   · intro p c l t a hr h3 ha
     have hA : argAt c 3 = .ok a := argAt_of c 3 a (by omega) (by omega) ha
     simp only [statementCost, hr]
-    cases t <;> cases hct : a.constType <;> simp [hA, hct, bind, Except.bind, pure, Except.pure, UNKNOWN_CALL_COST]
-  · intro p c l t hr h3
-    have hA := argAt_short c 3 h3
+    cases t <;> cases hct : a.constType <;>
+      simp [hA, h3, hct, bind, Except.bind, pure, Except.pure, UNKNOWN_CALL_COST]
+  · intro p c l t a hr h3 ha
+    have hA : argAt c 3 = .ok a := argAt_of c 3 a (by omega) (by omega) ha
     simp only [statementCost, hr]
-    simp [hA, bind, Except.bind]
+    by_cases hl : l = -1 <;> cases t <;> cases hct : a.builtinFn <;>
+      simp [hA, h3, hct, hl, bind, Except.bind, pure, Except.pure, UNKNOWN_CALL_COST]
   · intro p c l k t hr h1 h2 h3 h4 h5 hm
     simp only [statementCost, hr]
     cases k <;> simp_all [pure, Except.pure] <;>
-      first | (rw [if_neg (by omega)]; cases t <;> rfl) | (cases t <;> rfl)
+      first | (intro h; omega) | (rw [if_neg (by omega)]; cases t <;> rfl) | (cases t <;> rfl)
   · intro p c l h
     rcases h with ⟨t, hr⟩ | hr <;> simp only [statementCost, hr] <;>
       by_cases hl : l = -1 <;> simp [hl, pure, Except.pure]
@@ -454,15 +460,15 @@ def exactEntries : List Entry := [
   { id := "compiler-inlining-stmt-inline-exact", juliaFile := optFile,
     juliaFns := ["is_stmt_inline(stmt_flag::UInt32)", "is_stmt_noinline(stmt_flag::UInt32)"],
     statement := "is_stmt_inline(flag) is bit 1 of flag and is_stmt_noinline(flag) is bit 2, so both are false for 0 and for every flag set flags_for_effects produces, is_stmt_inline(IR_FLAG_INLINE) and is_stmt_noinline(IR_FLAG_NOINLINE) are true, and each is false on the other's flag.",
-    source := "definitions Compiler/src/optimize.jl:351-352; the call-site @inline/@noinline bits of jl_code_info_set_ir (src/method.c:664-667)",
+    source := "definitions Compiler/src/optimize.jl:351-352; the call-site @inline/@noinline bits of jl_code_info_set_ir (src/method.c:665-668)",
     status := .proven, prop := ``StmtInlineExact, thm := some ``stmtInlineExact_proven,
     notes := "Checked on the pinned Julia by difftest/compiler/inlining_props.jl (20004 flags and 2000 random Effects)." },
   { id := "compiler-inlining-statement-cost-exact", juliaFile := optFile,
     juliaFns := ["statement_cost(ex::Expr, line::Int, src::Union{CodeInfo, IRCode}, sptypes::Vector{VarState}, params::OptimizationParams)"],
-    statement := "statement_cost gives, branch by branch: 0 for a meta head, 20 for a foreigncall (1 for jl_string_ptr), 1 for a foreignglobal, 20 for an invoke (0 when its result is Union{}), 3 for an assignment to a global and 0 otherwise plus the cost of an Expr right side priced with line -1, 100 for copyast, 0 for any other head; for a call, after the documented callee recovery: 0 for getfield, tuple and getglobal; 1 (memoryrefget, const_memoryrefget, memoryref_isassigned) or 5 (memoryrefset!, memoryrefunset!) when the memory argument's type is known and inline_nonleaf_penalty otherwise; 1 for a typeassert of a constant type and a BoundsError for a one-argument typeassert; the T_FFUNC_COST entry (20 without one) for other builtins; inline_nonleaf_penalty (0 for a Union{} result) for other calls; for an intrinsic 20 without a T_IFUNC entry or outside its arity, its table cost k when k is 0, it has fewer than two arguments, it is llvmcall or an argument is not a dispatch element, and (k - 1) ÷ 2 when at least one argument is a constant and at most one is not.",
+    statement := "statement_cost gives, branch by branch: 0 for a meta head, 20 for a foreigncall (1 for jl_string_ptr), 1 for a foreignglobal, 20 for an invoke (0 when its result is Union{}), 3 for an assignment to a global and 0 otherwise plus the cost of an Expr right side priced with line -1, 100 for copyast, 0 for any other head; for a call, after the documented callee recovery: 0 for getfield, tuple and getglobal; 1 (memoryrefget, const_memoryrefget, memoryref_isassigned, unsafe_memoryrefload) or 5 (memoryrefset!, memoryrefunset!, unsafe_memoryrefstore!) when the memory argument's type is known and inline_nonleaf_penalty otherwise; 1 for a two-argument typeassert of a constant type; inline_nonleaf_penalty (0 for a Union{} result) for _apply_iterate of a function that is not a builtin, or of invoke; the T_FFUNC_COST entry (20 without one) for other builtins; inline_nonleaf_penalty (0 for a Union{} result) for other calls; for an intrinsic 20 without a T_IFUNC entry or outside its arity, its table cost k when k is 0, it has fewer than two arguments, it is llvmcall or an argument is not a dispatch element, and (k - 1) ÷ 2 when at least one argument is a constant and at most one is not.",
     source := "definition Compiler/src/optimize.jl:1843-1963 and its comments (getfield/tuple/getglobal are free; unknown/unhandled intrinsic and builtin cost UNKNOWN_CALL_COST)",
     status := .proven, prop := ``StatementCostExact, thm := some ``statementCostExact_proven,
-    notes := "The intrinsic halving is stated for table costs k >= 1 (the add_tfunc costs are literals in 0:20). The arity test is stated with Julia's wrapping `minarg + 1`, which is what makes every llvmcall cost 20 (compiler-inlining-llvmcall-cost). Checked on the pinned Julia by difftest/compiler/inlining_props.jl on 23 constructed statements, besides the model difftest." },
+    notes := "The intrinsic halving is stated for table costs k >= 1 (the add_tfunc costs are literals in 0:20). Checked on the pinned Julia by difftest/compiler/inlining_props.jl on constructed statements, besides the model difftest." },
   { id := "compiler-inlining-statement-or-branch-cost-exact", juliaFile := optFile,
     juliaFns := ["statement_or_branch_cost(@nospecialize(stmt), line::Int, src::Union{CodeInfo, IRCode}, sptypes::Vector{VarState}, params::OptimizationParams)"],
     statement := "statement_or_branch_cost prices an Expr by statement_cost; a GotoNode or GotoIfNot costs 40 when its target is before line and 0 otherwise, the target being the label in a CodeInfo and the first statement of block label in an IRCode, where a label naming no block is a BoundsError; an EnterNode costs typemax(Int) and any other statement 0.",

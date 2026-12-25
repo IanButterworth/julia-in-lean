@@ -78,10 +78,12 @@ lean:
   theorem: JuliaLean.Proofs.Compiler.Tfuncs.tupleParamsHaveInstances_refuted
   notes: "Found by the soundness smoke test of difftest/compiler/tfuncs.jl. The Lean statement is about the parameters tuple_tfunc builds (no Type{T} parameter, bare or in a trailing Vararg, as the comment at Compiler/src/tfuncs.jl:2334-2337 requires); the counterexample is argtypes [Vararg{Type{Int64}}]. Soundness against the runtime is not refuted in Lean because building the result type runs the type-construction model's partial `while` loops."
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  # Proves the fixed rule. The full statement, TupleParamsHaveInstances, is still todo.
+  proof: JuliaLean.Proofs.Compiler.Tfuncs.tupleParamOfType_proven
   output: |
-    return_types(h, (Vector{Type{Int}},)) = Tuple{Vararg{Type{Int64}}}
-    h(v) = (Int64, Int64) :: Tuple{DataType, DataType}; h(v) isa Tuple{Vararg{Type{Int64}}} = false
-    k(v) = true; tuple(v...) isa Tuple{Vararg{Type{Int}}} at run time = false
-    REPRODUCED compiler-tfuncs-tuple-vararg-type
+    return_types(h, (Vector{Type{Int}},)) = Tuple{Vararg{Type}}
+    h(v) = (Int64, Int64) :: Tuple{DataType, DataType}; h(v) isa Tuple{Vararg{Type}} = true
+    k(v) = false; tuple(v...) isa Tuple{Vararg{Type{Int}}} at run time = false
+    NOT REPRODUCED compiler-tfuncs-tuple-vararg-type

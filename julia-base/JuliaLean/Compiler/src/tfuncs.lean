@@ -384,7 +384,7 @@ def ifelseNothrow (n : Nat) (E : CEnv) (L : Lattice) (cond : LElt) : CM Bool :=
 
 /-- `egal_tfunc(𝕃, x, y)` for every layer; layers without a method defer to their parent.
 
-Julia source: Compiler/src/tfuncs.jl:366-400 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:370-404 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecs egal_tfunc(𝕃::AbstractLattice, x, y) = egal_tfunc(widenlattice(𝕃), x, y)
 @nospecs function egal_tfunc(𝕃::MustAliasesLattice, x, y)
@@ -418,7 +418,7 @@ end
     return egal_tfunc(widenlattice(𝕃), x, y)
 end
 @nospecs function egal_tfunc(::JLTypeLattice, x, y)
-    hasintersect(widenconst(x), widenconst(y)) || return Const(false)
+    hasintersect(widenconst_split(x), widenconst_split(y)) || return Const(false)
     return Bool
 end
 ```
@@ -462,7 +462,7 @@ def egalTfunc (n : Nat) (E : CEnv) (L : Lattice) (x y : LElt) : CM LElt :=
         if ← orM cx cy then return constBool true
         egalTfunc n E .jlType x y
     | .jlType =>
-      if !(← hasintersect n E (← widenconst n E x) (← widenconst n E y)) then
+      if !(← hasintersect n E (← widenconstSplit n E x) (← widenconstSplit n E y)) then
         return constBool false
       return .ty boolTy
     | .inference p | .partials p | .interConditionals p | .interMustAliases p => egalTfunc n E p x y
@@ -501,7 +501,7 @@ def isdefinedNothrow (n : Nat) (E : CEnv) (L : Lattice) (argtypes : List LElt) :
 
 /-- `isdefined_tfunc(𝕃, arg1, sym[, order])`
 
-Julia source: Compiler/src/tfuncs.jl:421-485 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:425-489 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecs function isdefined_tfunc(𝕃::AbstractLattice, arg1, sym, order)
     return isdefined_tfunc(𝕃, arg1, sym)
@@ -510,7 +510,7 @@ end
     if arg1 isa MustAlias
         arg1 = widenmustalias(arg1)
     end
-    arg1t = arg1 isa Const ? typeof(arg1.val) : isconstType(arg1) ? typeof(type_parameter(arg1)) : widenconst(arg1)
+    arg1t = arg1 isa Const ? typeof(arg1.val) : isconstType(arg1) ? typeof(type_parameter(arg1)) : widenconst_split(arg1)
     a1 = unwrap_unionall(arg1t)
     if isa(a1, DataType) && !isabstracttype(a1)
         if a1 === Module
@@ -578,8 +578,8 @@ def isdefinedTfunc (n : Nat) (T : TEnv) (L : Lattice) (arg1 sym : LElt) : CM LEl
     let arg1 ← if arg1.isMustAlias then widenmustalias arg1 else pure arg1
     let arg1t ← match arg1 with
       | .const v => pure (typeOf v)
-      | .ty t => if isconstType t then pure (typeOf (← typeParameter t)) else widenconst n E arg1
-      | _ => widenconst n E arg1
+      | .ty t => if isconstType t then pure (typeOf (← typeParameter t)) else widenconstSplit n E arg1
+      | _ => widenconstSplit n E arg1
     let a1 := unwrapUnionall arg1t
     if a1.isDatatype && !(← isabstracttype E a1) then
       if a1 == moduleType then
@@ -622,7 +622,7 @@ def isdefinedTfunc (n : Nat) (T : TEnv) (L : Lattice) (arg1 sym : LElt) : CM LEl
 
 /-- `nfields_tfunc(𝕃, x)`
 
-Julia source: Compiler/src/tfuncs.jl:620-645 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:624-646 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecs function nfields_tfunc(𝕃::AbstractLattice, x)
     isa(x, Const) && return Const(nfields(x.val))
@@ -631,17 +631,14 @@ Julia source: Compiler/src/tfuncs.jl:620-645 @ f755f49a9e41380d7da126b3c1db9fe7f
     x = unwrap_unionall(xt)
     isconstType(x) && return Const(nfields(type_parameter(x)))
     if isa(x, DataType) && !isabstracttype(x)
-        if x.name === Tuple.name
-            isvatuple(x) && return Int
-            return Const(length(x.types))
-        elseif x.name === _NAMEDTUPLE_NAME
+        if x.name === _NAMEDTUPLE_NAME
             length(x.parameters) == 2 || return Int
             names = x.parameters[1]
             isa(names, Tuple{Vararg{Symbol}}) || return nfields_tfunc(𝕃, rewrap_unionall(x.parameters[2], xt))
             return Const(length(names))
-        else
-            return Const(isdefined(x, :types) ? length(x.types) : length(x.name.names))
         end
+        n = datatype_fieldcount(x)
+        return n === nothing ? Int : Const(n)
     end
     if isa(x, Union)
         na = nfields_tfunc(𝕃, unwraptv(x.a))
@@ -662,15 +659,13 @@ def nfieldsTfunc (n : Nat) (T : TEnv) (L : Lattice) (x : LElt) : CM LElt :=
     let xt ← widenconst n E x
     let x := unwrapUnionall xt
     if isconstType x then return .const (.long (← nfieldsRT E (← typeParameter x)))
-    if let .datatype name ps := x then
+    if let .datatype name _ := x then
       if !(← isabstracttype E x) then
-        if name == tupleName then
-          if isvatuple x then return .ty longType
-          return .const (.long ps.length)
-        else if name == namedTupleName then
+        if name == namedTupleName then
           unmodelled "nfields_tfunc(::NamedTuple)"
-        else
-          return .const (.long (← T.tn name).names.length)
+        match ← datatypeFieldcount E x with
+        | none => return .ty longType
+        | some k => return .const (.long k)
     if let .union a b := x then
       let na ← nfieldsTfunc n T L (.ty (← unwraptv n a))
       if let .ty t := na then
@@ -679,7 +674,7 @@ def nfieldsTfunc (n : Nat) (T : TEnv) (L : Lattice) (x : LElt) : CM LElt :=
     return .ty longType
 
 /-- The variable name `<:` in `Type{<:t}` gets from lowering in the pinned system image. -/
-def typeofTypevarName : String := "#s949"
+def typeofTypevarName : String := "#s961"
 
 /-- `typeof_concrete_vararg(t)`
 
@@ -941,20 +936,19 @@ def isaNothrow (n : Nat) (E : CEnv) (L : Lattice) (typ : LElt) : CM Bool :=
 
 /-- `subtype_tfunc(𝕃, a, b)`
 
-Julia source: Compiler/src/tfuncs.jl:1005-1020 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:1008-1022 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecs function subtype_tfunc(𝕃::AbstractLattice, a, b)
-    a, isexact_a = instanceof_tfunc(a, false)
+    a′, isexact_a = instanceof_tfunc(a, false)
     b, isexact_b = instanceof_tfunc(b, false)
-    if !has_free_typevars(a) && !has_free_typevars(b)
-        if a <: b
-            if isexact_b || a === Bottom
+    if !has_free_typevars(a′) && !has_free_typevars(b)
+        if a′ <: b
+            if isexact_b || a′ === Bottom
                 return Const(true)
             end
-        else
-            if isexact_a || (b !== Bottom && !hasintersect(a, b))
-                return Const(false)
-            end
+        elseif isexact_a || (b !== Bottom && !hasintersect(a′, b))
+            # `a` may still be `Union{}`, which is a subtype of every `b`
+            hasintersect(widenconst(a), Core.TypeofBottom) || return Const(false)
         end
     end
     return Bool
@@ -962,14 +956,15 @@ end
 ```
 -/
 def subtypeTfunc (n : Nat) (E : CEnv) (a b : LElt) : CM LElt := do
-  let (a, isexactA, _, _) ← instanceofTfunc n E a false
+  let (a', isexactA, _, _) ← instanceofTfunc n E a false
   let (b, isexactB, _, _) ← instanceofTfunc n E b false
-  if !hasFreeTypevars a && !hasFreeTypevars b then
-    if !a.isType || !b.isType then jlThrow "TypeError" "<:"
-    if ← issub n E a b then
-      if isexactB || a == .bottom then return constBool true
-    else
-      if isexactA || (b != .bottom && !(← hasintersect n E a b)) then return constBool false
+  if !hasFreeTypevars a' && !hasFreeTypevars b then
+    if !a'.isType || !b.isType then jlThrow "TypeError" "<:"
+    if ← issub n E a' b then
+      if isexactB || a' == .bottom then return constBool true
+    else if isexactA || (b != .bottom && !(← hasintersect n E a' b)) then
+      -- `a` may still be `Union{}`, which is a subtype of every `b`
+      if !(← hasintersect n E (← widenconst n E a) typeofbottomType) then return constBool false
   return .ty boolTy
 
 /-- `subtype_nothrow(𝕃, lty, rty)`
@@ -1082,7 +1077,7 @@ def getfieldTfuncConst (n : Nat) (T : TEnv) (sv nv : Val) : CM (Option LElt) := 
 
 /-- `_getfield_tfunc(::JLTypeLattice, s00, name, setfield)`
 
-Julia source: Compiler/src/tfuncs.jl:1286-1405 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:1291-1418 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecs function _getfield_tfunc(𝕃::JLTypeLattice, s00, name, setfield::Bool)
     s = unwrap_unionall(s00)
@@ -1091,6 +1086,14 @@ Julia source: Compiler/src/tfuncs.jl:1286-1405 @ f755f49a9e41380d7da126b3c1db9fe
                       _getfield_tfunc(𝕃, rewrap_unionall(s.b, s00), name, setfield))
     end
     if isType(s)
+        if setfield
+            # of all kinds of type objects, only `DataType` is mutable, so a write throws
+            # unless the type object may be a `DataType`, and is otherwise checked against
+            # the declared field types of `DataType`, not against the current field values
+            # that the refinements below are derived from
+            hasintersect(s00, DataType) || return Bottom
+            return _getfield_tfunc(𝕃, DataType, name, setfield)
+        end
         if isconstType(s)
             sv = type_parameter(s)
             if isa(name, Const)
@@ -1218,6 +1221,9 @@ def getfieldTfuncJL (n : Nat) (T : TEnv) (s00 name : LElt) (setfield : Bool) : C
         (← getfieldTfuncJL n T (.ty (← rewrapUnionallJ n E a s00t)) name setfield)
         (← getfieldTfuncJL n T (.ty (← rewrapUnionallJ n E b s00t)) name setfield)
     if isType s then
+      if setfield then
+        if !(← hasintersect n E s00t datatypeType) then return .ty .bottom
+        return ← getfieldTfuncJL n T (.ty datatypeType) name setfield
       if isconstType s then
         let sv ← typeParameter s
         if let .const nv := name then
@@ -1293,7 +1299,7 @@ def getfieldTfuncJL (n : Nat) (T : TEnv) (s00 name : LElt) (setfield : Bool) : C
 
 /-- `_getfield_tfunc(𝕃, s00, name, setfield)` for the layers above `JLTypeLattice`.
 
-Julia source: Compiler/src/tfuncs.jl:1217-1284 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:1219-1289 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecs function _getfield_tfunc(𝕃::InferenceLattice, s00, name, setfield::Bool)
     if isa(s00, LimitedAccuracy)
@@ -1320,13 +1326,12 @@ end
         sty = unwrap_unionall(s)::DataType
         if isa(name, Const)
             nv = _getfield_fieldindex(sty, name)
-            if isa(nv, Int)
-                if nv < 1
-                    return Bottom
-                elseif nv ≤ length(s00.fields)
-                    setfield && isconst(sty, nv) && return Bottom
-                    return unwrapva(s00.fields[nv])
-                end
+            # `nv` is 0 both for a name that is not a field and for every name of a
+            # `NamedTuple` whose names are not known, so only the type-level tfunc
+            # below can tell whether such an access throws
+            if isa(nv, Int) && 1 ≤ nv ≤ length(s00.fields)
+                setfield && isconst(sty, nv) && return Bottom
+                return unwrapva(s00.fields[nv])
             end
         end
         s00 = s
@@ -1356,8 +1361,12 @@ end
                 end
                 return Bottom
             end
-            r = _getfield_tfunc_const(sv, name)
-            r !== nothing && return r
+            # the current value of a field says nothing about whether it may be written, or
+            # with which values, so `setfield!` is left to the type-level checks
+            if !setfield
+                r = _getfield_tfunc_const(sv, name)
+                r !== nothing && return r
+            end
         end
         s00 = widenconst(s00)
     end
@@ -1388,9 +1397,7 @@ def getfieldTfuncL (n : Nat) (T : TEnv) (L : Lattice) (s00 name : LElt) (setfiel
         if !sty.isDatatype then jlThrow "TypeError" "typeassert DataType"
         if let .const nv := name then
           if let some nv ← getfieldFieldindex T sty nv then
-            if nv < 1 then
-              return .ty .bottom
-            else if nv ≤ fields.length then
+            if 1 ≤ nv && nv ≤ fields.length then
               if setfield then
                 if ← isconstIdx T sty nv then return .ty .bottom
               return unwrapvaElt fields[(nv - 1).toNat]!
@@ -1406,14 +1413,15 @@ def getfieldTfuncL (n : Nat) (T : TEnv) (L : Lattice) (s00 name : LElt) (setfiel
             if setfield then return .ty .bottom
             if nv.isSymbol then return .ty anyType
             return .ty .bottom
-          if let some r ← getfieldTfuncConst n T sv nv then return r
+          if !setfield then
+            if let some r ← getfieldTfuncConst n T sv nv then return r
         s00 := .ty (← widenconst n E s00)
       getfieldTfuncL n T .jlType s00 name setfield
     | .jlType => getfieldTfuncJL n T s00 name setfield
 
 /-- `getfield_tfunc(𝕃, s00, name[, boundscheck_or_order[, boundscheck]])`
 
-Julia source: Compiler/src/tfuncs.jl:1169-1185 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:1171-1187 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecs function getfield_tfunc(𝕃::AbstractLattice, s00, name, boundscheck_or_order)
     if !isvarargtype(boundscheck_or_order)
@@ -1423,10 +1431,10 @@ Julia source: Compiler/src/tfuncs.jl:1169-1185 @ f755f49a9e41380d7da126b3c1db9fe
     return getfield_tfunc(𝕃, s00, name)
 end
 @nospecs function getfield_tfunc(𝕃::AbstractLattice, s00, name, order, boundscheck)
+    # the `Vararg` may be empty, and then `order` is the boundscheck flag
+    isvarargtype(boundscheck) && return getfield_tfunc(𝕃, s00, name, order)
     hasintersect(widenconst(order), Symbol) || return Bottom
-    if !isvarargtype(boundscheck)
-        hasintersect(widenconst(boundscheck), Bool) || return Bottom
-    end
+    hasintersect(widenconst(boundscheck), Bool) || return Bottom
     return getfield_tfunc(𝕃, s00, name)
 end
 @nospecs function getfield_tfunc(𝕃::AbstractLattice, s00, name)
@@ -1445,9 +1453,15 @@ def getfieldTfunc (n : Nat) (T : TEnv) (L : Lattice) (args : List LElt) : CM LEl
         return .ty .bottom
     getfieldTfuncL n T L s00 name false
   | [s00, name, order, bc] =>
+    if bc.isVarargElt then
+      -- the 4-argument method again, with `order` in the place of `boundscheck_or_order`
+      if !order.isVarargElt then
+        let t ← widenconst n E order
+        if !(← orM (hasintersect n E t symbolType) (hasintersect n E t boolTy)) then
+          return .ty .bottom
+      return ← getfieldTfuncL n T L s00 name false
     if !(← hasintersect n E (← widenconst n E order) symbolType) then return .ty .bottom
-    if !bc.isVarargElt then
-      if !(← hasintersect n E (← widenconst n E bc) boolTy) then return .ty .bottom
+    if !(← hasintersect n E (← widenconst n E bc) boolTy) then return .ty .bottom
     getfieldTfuncL n T L s00 name false
   | _ => jlThrow "MethodError" "getfield_tfunc"
 
@@ -1819,6 +1833,24 @@ def tupleRT (n : Nat) (E : CEnv) (xs : List Val) : CM Val := do
   if xs.isEmpty then return .imm emptytupleType []
   return .imm (← jlTuple n E (xs.map typeOf)) xs
 
+/-- The `param` branches of `tuple_tfunc` (`Compiler/src/tfuncs.jl:2353-2374`) on a widened element
+type `x`: the type of a tuple slot that holds a value of type `x`, or `none` for the
+`return Bottom` branch. -/
+def tupleTfuncParam (n : Nat) (E : CEnv) (x : Val) : CM (Option Val) := do
+  if isTypeEgal x then
+    return some (typeOf (← typeParameter x))
+  else if isTypeEq x then
+    let xparam ← typeParameter x
+    return some (if xparam == .bottom then typeOf xparam else typeTypeVal)
+  else if iskindtype x then
+    return some x
+  else if ← hasintersect n E x typeTypeVal then
+    return some (← jlUnion n E [x, typeTypeVal])
+  else if x == .bottom then
+    return none
+  else
+    return some x
+
 /-- The parameter loop of `tuple_tfunc` (`Compiler/src/tfuncs.jl:2331-2383`), on the argument
 types left after the `Vararg{Union{}}` drop and the all-constant check: the tuple parameters,
 `anyinfo` and the updated argument types, or `none` for the `return Bottom` branch. -/
@@ -1834,29 +1866,21 @@ def tupleTfuncParams (n : Nat) (E : CEnv) (L : Lattice) (argtypes : List LElt) :
     else
       if !x.isVarargElt then
         x := .ty (← widenconstSplit n E x)
-    newArgtypes := newArgtypes ++ [x]
     if let .const v := x then
       params := params ++ [typeOf v]
     else
-      let xv ← if x.isVarargElt then (match x with | .ty v => pure v | _ => pure anyType)
+      let isva := x.isVarargElt
+      let xv ← if isva then (match x with | .ty v => pure (unwrapva v) | _ => pure anyType)
         else widenconstSplit n E x
-      if isTypeEgal xv then
-        anyinfo := true
-        params := params ++ [typeOf (← typeParameter xv)]
-      else if isTypeEq xv then
-        anyinfo := true
-        let xparam ← typeParameter xv
-        params := params ++ [if xparam == .bottom then typeOf xparam else typeTypeVal]
-      else if iskindtype xv then
-        params := params ++ [xv]
+      if (isTypeEgal xv || isTypeEq xv) && !isva then anyinfo := true
+      let some param ← tupleTfuncParam n E xv | return none
+      if let .ty (.vararg _ vaN) := x then
+        let p ← jlVararg n E param vaN
+        params := params ++ [p]
+        x := .ty p
       else
-        let hasType ← if xv.isVararg then pure false else hasintersect n E xv typeTypeVal
-        if hasType then
-          params := params ++ [← jlUnion n E [xv, typeTypeVal]]
-        else if xv == .bottom then
-          return none
-        else
-          params := params ++ [xv]
+        params := params ++ [param]
+    newArgtypes := newArgtypes ++ [x]
   return some (params, anyinfo, newArgtypes)
 
 /-- The `pop!` of a trailing `Vararg{Union{}}` in `tuple_tfunc` (`Compiler/src/tfuncs.jl:2321-2327`). -/
@@ -1867,7 +1891,7 @@ def tupleDropBottomVararg (argtypes : List LElt) : List LElt :=
 
 /-- `tuple_tfunc(𝕃, argtypes)`
 
-Julia source: Compiler/src/tfuncs.jl:2303-2366 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:2316-2388 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # convert the dispatch tuple type argtype to the real (concrete) type of
 # the tuple of those values
@@ -1899,32 +1923,41 @@ function tuple_tfunc(𝕃::AbstractLattice, argtypes::Vector{Any})
         if isa(x, Const)
             params[i] = typeof(x.val)
         else
-            x = isvarargtype(x) ? x : widenconst_split(x)
+            va = isvarargtype(x) ? x : nothing
+            x = va === nothing ? widenconst_split(x) : unwrapva(va)
             # since there don't exist any values whose runtime type are `Tuple{Type{...}}`,
             # here we should turn such `Type{...}`-parameters to valid parameters, e.g.
             # (::Type{Int},) -> Tuple{DataType} (or PartialStruct for more accuracy)
             # (::Union{Type{Int32},Type{Int64}}) -> Tuple{Type}
+            # and the same for the element type of a trailing `Vararg`
             if isTypeEgal(x)
-                anyinfo = true
-                params[i] = typeof(type_parameter(x))
+                anyinfo |= va === nothing
+                param = typeof(type_parameter(x))
             elseif isTypeEq(x)
-                anyinfo = true
+                anyinfo |= va === nothing
                 xparam = type_parameter(x)
                 # an `==`-only type value has no pinned `typeof` (#61323), except
                 # `Type{Union{}}` whose only value is `Union{}`
                 if xparam === Bottom
-                    params[i] = typeof(xparam)
+                    param = typeof(xparam)
                 else
-                    params[i] = Type
+                    param = Type
                 end
             elseif iskindtype(x)
-                params[i] = x
-            elseif !isvarargtype(x) && hasintersect(x, Type)
-                params[i] = Union{x, Type}
+                param = x
+            elseif hasintersect(x, Type)
+                param = Union{x, Type}
             elseif x === Union{}
                 return Bottom # argtypes is malformed, but try not to crash
             else
-                params[i] = x
+                param = x
+            end
+            if va === nothing
+                params[i] = param
+            else
+                params[i] = isdefined(va, :N) ? Vararg{param, va.N} : Vararg{param}
+                # a `PartialStruct`'s trailing `Vararg` field mirrors the type's
+                argtypes[i] = params[i]
             end
         end
     end
@@ -2009,7 +2042,7 @@ def modelledBuiltins : List String :=
 /-- `_PURE_BUILTINS`, and the builtins in both `_CONSISTENT_BUILTINS` and
 `_EFFECT_FREE_BUILTINS`, restricted to the modelled builtins.
 
-Julia source: Compiler/src/tfuncs.jl:2714-2779 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:2808-2874 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 const _PURE_BUILTINS = Any[
     tuple,
@@ -2058,6 +2091,7 @@ const _EFFECT_FREE_BUILTINS = [
     memoryrefoffset,
     memoryrefget,
     const_memoryrefget,
+    unsafe_memoryrefload,
     memoryref_isassigned,
     isdefined,
     Core.bitsizeof,
@@ -2407,7 +2441,7 @@ function builtin_nothrow(𝕃::AbstractLattice, @nospecialize(f), argtypes::Vect
     return _builtin_nothrow(𝕃, f, argtypes, rt)
 end
 ```
-Julia source: Compiler/src/tfuncs.jl:2626-2711 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:2718-2805 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function _builtin_nothrow(𝕃::AbstractLattice, @nospecialize(f::Builtin), argtypes::Vector{Any},
                           @nospecialize(rt))
@@ -2421,6 +2455,8 @@ function _builtin_nothrow(𝕃::AbstractLattice, @nospecialize(f::Builtin), argt
         length(argtypes) == 1 || return false
         memtype = widenconst(argtypes[1])
         return memtype ⊑ GenericMemoryRef
+    elseif f === unsafe_memoryrefload || f === unsafe_memoryrefstore!
+        return unsafe_memoryref_nothrow(𝕃, argtypes, f === unsafe_memoryrefload)
     elseif f === memoryrefset!
         return memoryrefop_builtin_common_nothrow(𝕃, argtypes, f)
     elseif f === memoryrefunset!

@@ -2,7 +2,7 @@
 # (JuliaLean/Compiler/src/inferenceresult.lean), of the result-caching decisions of
 # Compiler/src/typeinfer.jl (JuliaLean/Compiler/src/typeinfer.lean) and of `count_const_size` /
 # `is_inlineable_constant` (JuliaLean/Compiler/src/utilities.lean) against the pinned Julia
-# (f755f49a9e41380d7da126b3c1db9fe7f83dd027).
+# (fde6b21ac586989298989da029d63d1825c4ae6a).
 #
 # Run from julia-base, after `lake build compilerdiff`:
 #     $JULIA difftest/compiler/cacheresult.jl --cases 20000 --seed 1
@@ -13,7 +13,7 @@
 #   cr.matchSimple          matching_cache_argtypes(𝕃, mi, SimpleArgtypes(argtypes), cache_argtypes)
 #                           (so pick_const_args!, pick_const_arg, tmeet of PartialStructs)
 #   cr.rehit                the key const_prop_call builds (matching_cache_argtypes), its
-#                           overridden_by_const flags (abstractinterpretation.jl:1517-1522), and
+#                           overridden_by_const flags (abstractinterpretation.jl:1508-1513), and
 #                           constprop_cache_lookup of that key in a cache holding only its entry
 #   cr.isArgtypeMatch       is_argtype_match(𝕃, given, cache, overridden_by_const)
 #   cr.vaProcess            va_process_argtypes(𝕃, given, nargs, isva, mi)
@@ -23,11 +23,11 @@
 #   cr.isInlineableConstant is_inlineable_constant(x)
 #   cr.constabi             is_result_constabi_eligible(result) / result_is_constabi(interp, result)
 #   cr.discard              discard_optimized_result(interp, mi, inlining_cost)
-#   cr.compress             maybe_compress_codeinfo(interp, mi, ci), compared by kind of result
-# The interpreter hooks (`may_discard_trees`, `precompile_keep_ir`, `may_compress`) come from a
+#   cr.compress             maybe_compress_codeinfo(interp, mi, ci, effects), compared by kind of result
+# The interpreter hooks (`may_discard_trees`, `may_compress`) come from a
 # small `AbstractInterpreter` whose answers are per case. `jl_generating_output()` is 0 in this
-# process, so `keep_source_for_output` is always false here; the model's `true` branch is not
-# exercised.
+# process, so `keep_source_for_output` is always false here; the model's `true` branch, and with it
+# `cache_owner` and `jl_image_drops_source`, is not exercised.
 #
 # Inputs are biased to the edge cases of the area: specTypes shorter or longer than
 # `method.nargs`, with and without a `Vararg` tail, `Vararg{T,N}` with a free `N`, `UnionAll`
@@ -76,6 +76,12 @@
 #   2026-11-10, review-fix pass (branch statements in inferenceresult/Exact.lean; model
 #   unchanged), pinned Julia 1.15.0-DEV.184 f755f49a9e:
 #   seed 4, 17000 cases: AGREE 17000/17000, 0 unmodelled (cr.rehit 1069)
+#   2026-12-24, after the port to master, compilerdiff at the fde6b21 model, Julia
+#   1.15.0-DEV.1444 fde6b21ac5:
+#   seed 1, 30000 cases: AGREE 30000/30000, 0 unmodelled (cr.rehit 1820)
+#   seed 2, 30000 cases: AGREE 30000/30000, 0 unmodelled (cr.rehit 1722)
+#   cr.rehit: about 1200 flagged keys were found again and 245 missed. Every missed key has a
+#   `Union{}`: the generator drew an argument type that is disjoint from the signature.
 
 include(joinpath(@__DIR__, "common.jl"))
 using .LatticeSer
@@ -130,11 +136,9 @@ pick_lattice(rng) = rand(rng) < 0.6 ? LATTICES[1] : rand(rng, LATTICES)
 
 struct CRInterp <: CC.AbstractInterpreter
     discard::Bool
-    keepir::Bool
     compress::Bool
 end
 CC.may_discard_trees(i::CRInterp) = i.discard
-CC.precompile_keep_ir(i::CRInterp) = i.keepir
 CC.may_compress(i::CRInterp) = i.compress
 
 # --- methods and method instances --------------------------------------------------------------
@@ -540,7 +544,8 @@ function gen_case(g::Gen, s::Ser, id::Int, io::IO, W::UInt)
         c = rand_argtypes(g, rand(rng, 0:6))
         a = rand(rng) < 0.9 ? Any[rand(rng) < 0.5 ? twin(rng, x) : rand_arg(g) for x in c] : rand_argtypes(g)
         rand(rng) < 0.3 && length(a) < 7 && push!(a, rand_arg(g))
-        args = [jb(m.nospecializeinfer), string(Int(m.nospecialize)), string(Int(m.nargs)),
+        # The mask is -1 when every argument is `@nospecialize`d, so pass its 64-bit pattern.
+        args = [jb(m.nospecializeinfer), string(reinterpret(UInt64, Int64(m.nospecialize))), string(Int(m.nargs)),
                 selts(s, a), selts(s, c)]
         exp = expected(s, :elts, () -> checked(CC.get_nospecializeinfer_argtypes(a, c, m)))
     elseif r < 0.43
@@ -567,7 +572,7 @@ function gen_case(g::Gen, s::Ser, id::Int, io::IO, W::UInt)
             args = [selts(s, given), selts(s, c), string(W)]
             exp = expected(s, :val, () -> begin
                 key = checked(CC.matching_cache_argtypes(L, MI_ANY, CC.SimpleArgtypes(copy(given)), copy(c)))
-                ov = BitVector([key[i] !== CC.argtype_by_index(c, i) for i in 1:length(key)])
+                ov = BitVector([CC.unwrapva(key[i]) !== CC.argtype_by_index(c, i) for i in 1:length(key)])
                 cache = CC.InferenceCache()
                 res = CC.InferenceResult(MI_VA, key, ov)
                 res.cache_world = W
@@ -648,25 +653,25 @@ function gen_case(g::Gen, s::Ser, id::Int, io::IO, W::UInt)
         res.result = rt
         res.ipo_effects = eff
         exp = expected(s, :bool, () -> md === nothing ? CC.is_result_constabi_eligible(res) :
-                                       CC.result_is_constabi(CRInterp(md, false, false), res))
+                                       CC.result_is_constabi(CRInterp(md, false), res))
     elseif r < 0.97
         op = "cr.discard"
-        d, k = rand(rng, Bool), rand(rng) < 0.3
+        d = rand(rng, Bool)
         cost = rand(rng) < 0.5 ? CC.MAX_INLINE_COST : rand(rng, (UInt16(0), UInt16(10), UInt16(100), CC.MAX_INLINE_COST - 0x1))
         mi = rand(rng, (MI_VA, MI_FIX))
-        args = [jb(d), jb(k), "false", jb(CC.isa_compileable_sig(mi)), string(Int(cost))]
-        exp = expected(s, :bool, () -> CC.discard_optimized_result(CRInterp(d, k, false), mi, cost))
+        args = [jb(d), "false", jb(CC.isa_compileable_sig(mi)), string(Int(cost))]
+        exp = expected(s, :bool, () -> CC.discard_optimized_result(CRInterp(d, false), mi, cost))
     else
         op = "cr.compress"
-        d, k, c = rand(rng, Bool), rand(rng) < 0.3, rand(rng, Bool)
+        d, c = rand(rng, Bool), rand(rng, Bool)
         inl = rand(rng, Bool)
         mi = rand(rng, (MI_VA, MI_FIX))
         ci = copy(Base.code_lowered(mi.def === MI_VA.def ? fv2 : f2)[1])
         CC.set_inlineable!(ci, inl)
-        args = [jb(mi.def isa Method), jb(d), jb(CC.is_inlineable(ci)), jb(k), "false", jb(c),
-                jb(CC.isa_compileable_sig(mi))]
+        args = [jb(mi.def isa Method), jb(d), jb(CC.is_inlineable(ci)), "true", "false", jb(c),
+                jb(CC.isa_compileable_sig(mi)), "false"]
         exp = expected(s, :val, () -> begin
-            out = CC.maybe_compress_codeinfo(CRInterp(d, k, c), mi, ci)
+            out = CC.maybe_compress_codeinfo(CRInterp(d, c), mi, ci, CC.EFFECTS_TOTAL)
             out === nothing ? 0 : out === ci ? 1 : out isa String ? 2 : 3
         end)
     end

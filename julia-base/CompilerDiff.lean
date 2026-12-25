@@ -436,7 +436,6 @@ def typeutilsCase (E : CEnv) (n : Nat) (L : Lattice) (op : String) (args : Array
   | "unionallDepth" => do
     let t ← val 0; pure (run E next (pure (longOut (unionallDepth t))))
   | "unwraptvUb" => do let t ← val 0; pure (run E next (.val <$> unwraptv n t))
-  | "unwraptvLb" => do let t ← val 0; pure (run E next (pure (.val (unwraptvLb t))))
   | "typename" => do
     let t ← val 0
     pure (run E next (pure (.val (.symbol (match typenameT t with
@@ -609,6 +608,8 @@ def decodeBuiltinKind : String → Except String BuiltinKind
   | "memoryrefget" => pure .memoryrefget | "const_memoryrefget" => pure .constMemoryrefget
   | "memoryref_isassigned" => pure .memoryrefIsassigned | "memoryrefset!" => pure .memoryrefset
   | "memoryrefunset!" => pure .memoryrefunset | "typeassert" => pure .typeassert
+  | "unsafe_memoryrefload" => pure .unsafeMemoryrefload
+  | "unsafe_memoryrefstore!" => pure .unsafeMemoryrefstore | "_apply_iterate" => pure .applyIterate
   | "invoke" => pure .invoke | "other" => pure .other
   | s => throw s!"bad builtin kind {s}"
 
@@ -628,8 +629,8 @@ def decodeArgFacts (j : Json) : Except String (Option ArgFacts) := do
   | .null => return none
   | _ =>
     let xs ← (← j.getArr?).toList.mapM Json.getBool?
-    let some [a, b, c, d] := some xs | throw s!"bad arg facts {j.compress}"
-    return some ⟨a, b, c, d⟩
+    let some [a, b, c, d, e] := some xs | throw s!"bad arg facts {j.compress}"
+    return some ⟨a, b, c, d, e⟩
 
 partial def decodeSExpr (j : Json) : Except String SExpr := do
   match ← gS j "h" with
@@ -706,8 +707,8 @@ def inliningCase (op : String) (args : Array Json) : Except String Outcome := do
       IR_FLAG_RESET_SAFE, IR_FLAG_REFINED, IR_FLAG_UNUSED, IR_FLAG_EFIIMO,
       IR_FLAG_INACCESSIBLEMEM_OR_ARGMEM, IR_FLAG_RSIIMO, IR_FLAGS_EFFECTS, IR_FLAGS_REMOVABLE,
       IR_FLAGS_NEEDS_EA].map UInt32.toNat ++
-      [JuliaLean.Compiler.NUM_IR_FLAGS, SLOT_STATICUNDEF.toNat, SLOT_ASSIGNEDONCE.toNat,
-       SLOT_USEDUNDEF.toNat, MAX_INLINE_COST.toNat, MIN_INLINE_COST.toNat,
+      [JuliaLean.Compiler.NUM_IR_FLAGS, SLOT_ASSIGNEDONCE.toNat,
+       MAX_INLINE_COST.toNat, MIN_INLINE_COST.toNat,
        SRC_FLAG_DECLARED_INLINE.toNat, SRC_FLAG_DECLARED_NOINLINE.toNat]))
   | "inl.hasFlag" => pure (.bool (hasFlag (← u32 (← a 0)) (← u32 (← a 1))))
   | "inl.isStmtInline" => pure (.bool (isStmtInline (← u32 (← a 0))))
@@ -717,6 +718,7 @@ def inliningCase (op : String) (args : Array Json) : Except String Outcome := do
     pure (.bool (iscallstmt h))
   | "inl.flagsForEffects" => pure (.nums [(flagsForEffects (← decodeEffectsJson (← a 0))).toNat])
   | "inl.plusSaturate" => pure (.json (jiJson (plusSaturate (toJI (← int 0)) (toJI (← int 1)))))
+  | "inl.timesSaturate" => pure (.json (jiJson (timesSaturate (toJI (← int 0)) (toJI (← int 1)))))
   | "inl.clamp" => pure (.nums [(inlineCostClamp (toJI (← int 0))).toNat])
   | "inl.encode" => pure (.nums [(jlEncodeInliningCost (← nat 0).toUInt16).toNat])
   | "inl.decode" => pure (.nums [(jlDecodeInliningCost (← nat 0).toUInt8).toNat])
@@ -936,12 +938,12 @@ def cacheresultCase (T : TEnv) (j : Json) : Except String (Outcome × Outcome) :
         | none => isResultConstabiEligible n E C r eff
         | some d => resultIsConstabi n E C d r eff))
     | "cr.discard" => do
-      let d ← bool 0; let k ← bool 1; let g ← bool 2; let cs ← bool 3; let cost ← nat 4
-      pure (.bool (discardOptimizedResult d k g (fun _ => cs) cost))
+      let d ← bool 0; let g ← bool 1; let cs ← bool 2; let cost ← nat 3
+      pure (.bool (discardOptimizedResult d g (fun _ => cs) cost))
     | "cr.compress" => do
-      let isM ← bool 0; let d ← bool 1; let inl ← bool 2; let k ← bool 3; let g ← bool 4
-      let c ← bool 5; let cs ← bool 6
-      pure (longOut (match maybeCompressCodeinfo isM d inl k g c (fun _ => cs) with
+      let isM ← bool 0; let d ← bool 1; let inl ← bool 2; let own ← bool 3; let g ← bool 4
+      let c ← bool 5; let cs ← bool 6; let drops ← bool 7
+      pure (longOut (match maybeCompressCodeinfo isM d inl own g c (fun _ => cs) (fun _ => drops) with
         | .nothing_ => 0 | .codeinfo => 1 | .compressed => 2))
     | op => throw s!"unknown op {op}"
   return (got, exp)

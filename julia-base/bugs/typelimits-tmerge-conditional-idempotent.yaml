@@ -123,11 +123,15 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.typelimits.TmergeIdempotentTypeinf
   theorem: JuliaLean.Proofs.Compiler.src.typelimits.tmergeIdempotentTypeinf_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  # Proves idempotence for isdefined conditionals. The general statement stays refuted: without
+  # isdefined, tmerge(c, c) is Bool for c = Conditional(1, 0, Int, Int).
+  proof: JuliaLean.Proofs.Compiler.src.typelimits.tmergeIsdefinedIdempotent_proven
   output: |
-    tmerge(c, c) = Bool;  ⊑(r, c) = false
-    tmerge(c2, c2) = Compiler.Conditional(1, 0, Int64, Nothing, false);  ⊑(r2, c2) = false
-    infer_exception_type(f) = UndefVarError;  infer_exception_type(g) = Union{}
-    infer_effects(f) = (+c,+e,+re,!n,+t,+s,+m,+u,+o,+r);  infer_effects(g) = (+c,+e,+re,+n,+t,+s,+m,+u,+o,+r)
-    REPRODUCED typelimits-tmerge-conditional-idempotent
+    VERSION = 1.15.0-DEV.1444, commit fde6b21ac586989298989da029d63d1825c4ae6a
+    tmerge(c, c) = Compiler.Conditional(1, 0, Int64, Int64, true);  ⊑(r, c) = true
+    tmerge(c2, c2) = Compiler.Conditional(1, 0, Int64, Nothing, true);  ⊑(r2, c2) = true
+    infer_exception_type(f) = Union{};  infer_exception_type(g) = Union{}
+    infer_effects(f) = (+c,+e,+re,+n,+t,+s,+m,+u,+o,+r);  infer_effects(g) = (+c,+e,+re,+n,+t,+s,+m,+u,+o,+r)
+    NOT REPRODUCED typelimits-tmerge-conditional-idempotent

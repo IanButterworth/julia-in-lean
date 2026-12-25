@@ -71,9 +71,10 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.effects.CFoldableSync
   theorem: JuliaLean.Proofs.Compiler.src.effects.cFoldableSync_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  proof: JuliaLean.Proofs.Compiler.src.effects.cFoldableSync_proven
   output: |
-    getnib (+c,+e,+re,!n,+t,+s,+m,?u,+o,+r) is_foldable(e, true) = true, inferred::UInt8
+    getnib (+c,+e,+re,!n,+t,+s,+m,?u,+o,+r) is_foldable(e, true) = true, inferred::String
     getub  (+c,+e,+re,!n,+t,+s,+m,+u,+o,+r) is_foldable(e, true) = true, inferred::String
-    REPRODUCED compiler-effects-c-foldable-sync
+    NOT REPRODUCED compiler-effects-c-foldable-sync

@@ -380,7 +380,7 @@ def QueriesFields : Prop := ∀ (e : Effects) (cr : Bool),
   isFinalizerInlineable e = (e.nothrow && e.notaskstate) ∧
   isConsistentIfNotreturned e = (e.consistent &&& CONSISTENT_IF_NOTRETURNED != 0) ∧
   isConsistentIfInaccessiblememonly e = (e.consistent &&& CONSISTENT_IF_INACCESSIBLEMEMONLY != 0) ∧
-  isEffectFreeIfInaccessiblememonly e = (e.effect_free &&& EFFECT_FREE_IF_INACCESSIBLEMEMONLY != 0) ∧
+  isEffectFreeIfInaccessiblememonly e = (e.effect_free == EFFECT_FREE_IF_INACCESSIBLEMEMONLY) ∧
   isResetSafeIfInaccessiblememonly e = (e.reset_safe &&& RESET_SAFE_IF_INACCESSIBLEMEMONLY != 0) ∧
   isInaccessiblememOrArgmemonly e = (e.inaccessiblememonly == INACCESSIBLEMEM_OR_ARGMEMONLY) ∧
   isConsistentOverlay e = (e.nonoverlayed == CONSISTENT_OVERLAY)
@@ -468,21 +468,18 @@ def QueriesNamedStates : Prop := QueriesFields ∧ (
 theorem queriesNamedStates_proven : QueriesNamedStates := ⟨queriesFields_proven, by decide⟩
 
 /-- `is_effect_free_if_inaccessiblememonly` is true exactly at `EFFECT_FREE_IF_INACCESSIBLEMEMONLY`
-among the named `effect_free` states (its body is the bit test `effect_free &
-EFFECT_FREE_IF_INACCESSIBLEMEMONLY != 0`, see `QueriesFields`). -/
+among the named `effect_free` states. -/
 def EffectFreeIfIamoNamedStates : Prop :=
   ∀ v ∈ [ALWAYS_TRUE, ALWAYS_FALSE, EFFECT_FREE_IF_INACCESSIBLEMEMONLY, EFFECT_FREE_GLOBALLY],
     isEffectFreeIfInaccessiblememonly (withEF v) = (v == EFFECT_FREE_IF_INACCESSIBLEMEMONLY)
 
+theorem effectFreeIfIamoNamedStates_proven : EffectFreeIfIamoNamedStates := by
+  unfold EffectFreeIfIamoNamedStates; decide
+
 /-- `EFFECT_FREE_GLOBALLY` is `0x03`, the bit union of `ALWAYS_FALSE` and
-`EFFECT_FREE_IF_INACCESSIBLEMEMONLY`, so the conditional query reads it as conditional, and
+`EFFECT_FREE_IF_INACCESSIBLEMEMONLY`, so
 `merge_effectbits(EFFECT_FREE_GLOBALLY, EFFECT_FREE_IF_INACCESSIBLEMEMONLY)` is
 `EFFECT_FREE_GLOBALLY`, which drops the condition. -/
-theorem effectFreeIfIamoNamedStates_refuted : ¬ EffectFreeIfIamoNamedStates := by
-  intro h
-  have := h EFFECT_FREE_GLOBALLY (by simp)
-  revert this; decide
-
 theorem globally_merge_drops_condition :
     mergeEffectbits EFFECT_FREE_GLOBALLY EFFECT_FREE_IF_INACCESSIBLEMEMONLY = EFFECT_FREE_GLOBALLY ∧
     EFFECT_FREE_GLOBALLY = ALWAYS_FALSE ||| EFFECT_FREE_IF_INACCESSIBLEMEMONLY := by decide
@@ -495,29 +492,94 @@ def IsBetterEffectsOrder : Prop :=
   ∀ new old : Effects, CallLevel new → CallLevel old →
     (isBetterEffects new old = true ↔ (new ≠ old ∧ EffLe new old))
 
-/-- `is_better_effects` calls `CONSISTENT_IF_NOTRETURNED` better than
-`CONSISTENT_IF_INACCESSIBLEMEMONLY` and the reverse too; the two are incomparable. -/
-theorem isBetterEffectsOrder_refuted : ¬ IsBetterEffectsOrder := by
-  intro h
-  have := (h (withC CONSISTENT_IF_NOTRETURNED) (withC CONSISTENT_IF_INACCESSIBLEMEMONLY)
-    (by decide) (by decide)).mp (by decide)
-  revert this; decide
+/-- The `consistent` step of `is_better_effects`, with the rest of the function as `k`. -/
+def betterC (n o : UInt8) (imp : Bool) (k : Bool → Bool) : Bool :=
+  if n == ALWAYS_TRUE then k (imp || o != ALWAYS_TRUE)
+  else if o == ALWAYS_FALSE then k (imp || n != ALWAYS_FALSE)
+  else if n &&& ~~~o != 0 then false
+  else k (imp || n != o)
 
-/-- The other direction fails too: `CONSISTENT_IF_NOTRETURNED` is strictly stronger than the
-union of both conditions, but `is_better_effects` does not say so; and the union is called
-better than `CONSISTENT_IF_INACCESSIBLEMEMONLY` although it is weaker. -/
-theorem isBetterEffects_more_counterexamples :
-    isBetterEffects (withC CONSISTENT_IF_INACCESSIBLEMEMONLY) (withC CONSISTENT_IF_NOTRETURNED) = true ∧
-    isBetterEffects (withC CONSISTENT_IF_NOTRETURNED)
-      (withC (CONSISTENT_IF_NOTRETURNED ||| CONSISTENT_IF_INACCESSIBLEMEMONLY)) = false ∧
-    EffLe (withC CONSISTENT_IF_NOTRETURNED)
-      (withC (CONSISTENT_IF_NOTRETURNED ||| CONSISTENT_IF_INACCESSIBLEMEMONLY)) ∧
-    isBetterEffects (withC (CONSISTENT_IF_NOTRETURNED ||| CONSISTENT_IF_INACCESSIBLEMEMONLY))
-      (withC CONSISTENT_IF_INACCESSIBLEMEMONLY) = true ∧
-    ¬ EffLe (withC (CONSISTENT_IF_NOTRETURNED ||| CONSISTENT_IF_INACCESSIBLEMEMONLY))
-      (withC CONSISTENT_IF_INACCESSIBLEMEMONLY) := by decide
+/-- The step of a `UInt8` field with the one conditional state `0x02`. -/
+def betterU (n o : UInt8) (imp : Bool) (k : Bool → Bool) : Bool :=
+  if n == ALWAYS_TRUE then k (imp || o != ALWAYS_TRUE)
+  else if n == 0x02 then
+    if o == ALWAYS_TRUE then false else k (imp || o != 0x02)
+  else if n != o then false else k imp
 
-/-! ## Encoding -/
+/-- The step of a `Bool` field. -/
+def betterB (n o : Bool) (imp : Bool) (k : Bool → Bool) : Bool :=
+  if n then k (imp || !o) else if n != o then false else k imp
+
+theorem isBetterEffects_steps (n o : Effects) : isBetterEffects n o =
+    betterC n.consistent o.consistent false fun i =>
+    betterU n.effect_free o.effect_free i fun i =>
+    betterU n.reset_safe o.reset_safe i fun i =>
+    betterB n.nothrow o.nothrow i fun i =>
+    betterB n.terminates o.terminates i fun i =>
+    betterB n.notaskstate o.notaskstate i fun i =>
+    betterU n.inaccessiblememonly o.inaccessiblememonly i fun i =>
+    betterU n.noub o.noub i fun i =>
+    betterU n.nonoverlayed o.nonoverlayed i fun i =>
+    betterB n.nortcall o.nortcall i fun i => i := rfl
+
+theorem betterC_eq {n o : UInt8} (hn : n = 0 ∨ n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 6)
+    (ho : o = 0 ∨ o = 1 ∨ o = 2 ∨ o = 4 ∨ o = 6) (imp : Bool) (k : Bool → Bool) :
+    betterC n o imp k = (decide (FieldLe n o) && k (imp || n != o)) := by
+  have h : ∀ n ∈ [(0 : UInt8), 1, 2, 4, 6], ∀ o ∈ [(0 : UInt8), 1, 2, 4, 6], ∀ imp kt kf : Bool,
+      betterC n o imp (fun b => if b then kt else kf) =
+        (decide (FieldLe n o) && if (imp || n != o) then kt else kf) := by decide
+  have hk : k = fun b => if b then k true else k false := by
+    funext b; cases b <;> rfl
+  rw [hk]
+  exact h n (by simpa using hn) o (by simpa using ho) imp _ _
+
+theorem betterU_eq {n o : UInt8} (hn : n.toNat < 3) (ho : o.toNat < 3) (imp : Bool)
+    (k : Bool → Bool) : betterU n o imp k = (decide (FieldLe n o) && k (imp || n != o)) := by
+  have h : ∀ n ∈ [(0 : UInt8), 1, 2], ∀ o ∈ [(0 : UInt8), 1, 2], ∀ imp kt kf : Bool,
+      betterU n o imp (fun b => if b then kt else kf) =
+        (decide (FieldLe n o) && if (imp || n != o) then kt else kf) := by decide
+  have hk : k = fun b => if b then k true else k false := by
+    funext b; cases b <;> rfl
+  rw [hk]
+  exact h n (by simpa using u8_cases3 n (by omega)) o (by simpa using u8_cases3 o (by omega)) imp _ _
+
+theorem betterB_eq (n o imp : Bool) (k : Bool → Bool) :
+    betterB n o imp k = (decide (BoolLe n o) && k (imp || n != o)) := by
+  cases n <;> cases o <;> cases imp <;> simp [betterB, BoolLe]
+
+theorem isBetterEffectsOrder_proven : IsBetterEffectsOrder := by
+  intro n o ⟨nc, nef, nrs, nim, nnu, nno⟩ ⟨oc, oef, ors, oim, onu, ono⟩
+  rw [isBetterEffects_steps, betterC_eq nc oc]
+  simp only [betterU_eq nef oef, betterU_eq nrs ors, betterU_eq nim oim, betterU_eq nnu onu,
+    betterU_eq nno ono, betterB_eq, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true,
+    bne_iff_ne, Bool.false_or, EffLe, ne_eq]
+  have hne : n ≠ o ↔ ¬ (n.consistent = o.consistent ∧ n.effect_free = o.effect_free ∧
+      n.reset_safe = o.reset_safe ∧ n.nothrow = o.nothrow ∧ n.terminates = o.terminates ∧
+      n.notaskstate = o.notaskstate ∧ n.inaccessiblememonly = o.inaccessiblememonly ∧
+      n.noub = o.noub ∧ n.nonoverlayed = o.nonoverlayed ∧ n.nortcall = o.nortcall) := by
+    cases n; cases o; simp
+  rw [← ne_eq n o, hne]
+  clear hne
+  generalize (n.consistent = o.consistent) = a1
+  generalize (n.effect_free = o.effect_free) = a2
+  generalize (n.reset_safe = o.reset_safe) = a3
+  generalize (n.nothrow = o.nothrow) = a4
+  generalize (n.terminates = o.terminates) = a5
+  generalize (n.notaskstate = o.notaskstate) = a6
+  generalize (n.inaccessiblememonly = o.inaccessiblememonly) = a7
+  generalize (n.noub = o.noub) = a8
+  generalize (n.nonoverlayed = o.nonoverlayed) = a9
+  generalize (n.nortcall = o.nortcall) = a10
+  constructor
+  · rintro ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h⟩
+    refine ⟨?_, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩
+    rintro ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10⟩
+    rcases h with (((((((((h | h) | h) | h) | h) | h) | h) | h) | h) | h) <;> exact h ‹_›
+  · rintro ⟨h, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩
+    refine ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, ?_⟩
+    refine Classical.byContradiction fun hn => ?_
+    simp only [not_or, Classical.not_not] at hn
+    exact h (by simpa [and_assoc] using hn)
 
 theorem or_add (x y k : Nat) (h : x < 2 ^ k) : x ||| y * 2 ^ k = x + y * 2 ^ k := by
   rw [Nat.or_comm, Nat.mul_comm, ← Nat.two_pow_add_eq_or_of_lt h, Nat.add_comm]
@@ -884,33 +946,44 @@ theorem u8_beq0 (x : UInt32) (h : x.toNat < 256) : (x.toUInt8 == 0) = (x == 0) :
       exact this))
     rw [beq_false_of_ne hx, beq_false_of_ne this]
 
+theorem u8_beq2 (x : UInt32) (h : x.toNat < 256) : (x.toUInt8 == (0x01 : UInt8) <<< 1) = (x == 2) := by
+  have h2 : (0x01 : UInt8) <<< 1 = 2 := by decide
+  rw [h2]
+  by_cases hx : x = 2
+  · subst hx; decide
+  · have : x.toUInt8 ≠ 2 := by
+      intro e
+      apply hx
+      have h' := congrArg UInt8.toNat e
+      rw [u8fld x h] at h'
+      exact UInt32.toNat_inj.mp h'
+    rw [beq_false_of_ne hx, beq_false_of_ne this]
+
 theorem and_lt (w _k : UInt32) (m : UInt32) (hm : m.toNat < 256) : ((w >>> _k) &&& m).toNat < 256 := by
   rw [UInt32.toNat_and]; exact Nat.lt_of_le_of_lt Nat.and_le_right hm
 
 /-- What the two C readers of `ipo_purity_bits` read, for every word: `effects_foldable`
-(src/staticdata.c:704-713) is `is_consistent && is_noub && is_effect_free && is_terminates` of
-`decode_effects(w)`, and `effects_ipo_reset_safe` (src/codegen.cpp:2516-2525) is `w != 0 &&
+(src/staticdata.c:704-713) is `is_foldable(decode_effects(w), true)`, and
+`effects_ipo_reset_safe` (src/codegen.cpp:2575-2584) is `w != 0 &&
 is_effect_free && is_reset_safe` of it. With the encoding's round trip, on a valid `Effects` `e`
 with a nonzero word the reset-safe reader agrees with Julia's `is_effect_free(e) &&
 is_reset_safe(e)`. -/
 def CReadersDecode : Prop :=
-  (∀ w : UInt32, effectsFoldableC w =
-    (isConsistent (decodeEffects w) && isNoub (decodeEffects w) && isEffectFree (decodeEffects w) &&
-      isTerminates (decodeEffects w))) ∧
+  (∀ w : UInt32, effectsFoldableC w = isFoldable (decodeEffects w) true) ∧
   (∀ w : UInt32, effectsIpoResetSafeC w =
     (w != 0 && isEffectFree (decodeEffects w) && isResetSafe (decodeEffects w))) ∧
   (∀ e : Effects, Valid e → encodeEffects e ≠ 0 →
     effectsIpoResetSafeC (encodeEffects e) = (isEffectFree e && isResetSafe e))
 
 theorem cReadersDecode_proven : CReadersDecode := by
-  have hf : ∀ w : UInt32, effectsFoldableC w =
-      (isConsistent (decodeEffects w) && isNoub (decodeEffects w) && isEffectFree (decodeEffects w) &&
-        isTerminates (decodeEffects w)) := by
+  have hf : ∀ w : UInt32, effectsFoldableC w = isFoldable (decodeEffects w) true := by
     intro w
-    simp only [effectsFoldableC, isConsistent, isNoub, isEffectFree, isTerminates, decodeEffects,
-      ALWAYS_TRUE]
+    simp only [effectsFoldableC, isFoldable, isConsistent, isNoub, isNoubIfNoinbounds, isEffectFree,
+      isTerminates, isNortcall, decodeEffects, ALWAYS_TRUE, NOUB_IF_NOINBOUNDS]
     rw [u8_beq0 _ (and_lt _ _ _ (by decide)), u8_beq0 _ (and_lt _ _ _ (by decide)),
-      u8_beq0 _ (and_lt _ _ _ (by decide)), UInt32.shiftRight_zero]
+      u8_beq2 _ (and_lt _ _ _ (by decide)), u8_beq0 _ (and_lt _ _ _ (by decide)),
+      UInt32.shiftRight_zero]
+    simp only [Bool.not_true, Bool.false_or, Bool.and_assoc]
   have hr : ∀ w : UInt32, effectsIpoResetSafeC w =
       (w != 0 && isEffectFree (decodeEffects w) && isResetSafe (decodeEffects w)) := by
     intro w
@@ -928,16 +1001,9 @@ theorem cReadersDecode_proven : CReadersDecode := by
 def CFoldableSync : Prop :=
   ∀ e : Effects, Valid e → effectsFoldableC (encodeEffects e) = isFoldable e true
 
-/-- `NOUB_IF_NOINBOUNDS` is foldable for `is_foldable` but not for `effects_foldable`; and
-`effects_foldable` does not read `nortcall`. -/
-theorem cFoldableSync_refuted : ¬ CFoldableSync := by
-  intro h
-  have := h (withNU NOUB_IF_NOINBOUNDS) (by decide)
-  revert this; decide
-
-theorem cFoldable_nortcall_counterexample :
-    effectsFoldableC (encodeEffects (Effects.kw EFFECTS_TOTAL (nortcall := false))) = true ∧
-    isFoldable (Effects.kw EFFECTS_TOTAL (nortcall := false)) true = false := by decide
+theorem cFoldableSync_proven : CFoldableSync := by
+  intro e hv
+  rw [cReadersDecode_proven.1, decode_encode_valid e hv]
 
 /-- `effects_ipo_reset_safe` treats the word `0` as "no recorded effects", but `0` is also
 `encode_effects` of a real `Effects` (nothing proven but the `UInt8` fields), which is effect-free
@@ -996,16 +1062,14 @@ def entries : List Entry := [
     juliaFns := ["is_effect_free_if_inaccessiblememonly(effects::Effects)", "merge_effectbits(old::UInt8, new::UInt8)"],
     statement := "is_effect_free_if_inaccessiblememonly is true exactly at EFFECT_FREE_IF_INACCESSIBLEMEMONLY among the named effect_free states.",
     source := "docstrings Compiler/src/effects.jl:62-63 and 178-182 (EFFECT_FREE_GLOBALLY is effect-free for callers, not a conditional state)",
-    status := .refuted, prop := ``EffectFreeIfIamoNamedStates, thm := some ``effectFreeIfIamoNamedStates_refuted,
-    issue := "none found (queries: EFFECT_FREE_GLOBALLY; EFFECT_FREE_GLOBALLY EFIIMO; gc_preserve_begin effect_free; EFFECT_FREE_GLOBALLY merge; issues and prs)",
-    notes := "EFFECT_FREE_GLOBALLY is 0x03 = ALWAYS_FALSE | EFFECT_FREE_IF_INACCESSIBLEMEMONLY, so the query reads it as conditional and GC.@preserve begin/end statements get IR_FLAG_EFIIMO; also merge_effectbits(GLOBALLY, IF_INACCESSIBLEMEMONLY) == GLOBALLY drops the condition (globally_merge_drops_condition). No wrong code shown: the flag is only used together with IR_FLAG_INACCESSIBLEMEM_OR_ARGMEM, which these statements lack. Same on nightly 290d5bb5f5." },
+    status := .proven, prop := ``EffectFreeIfIamoNamedStates, thm := some ``effectFreeIfIamoNamedStates_proven,
+    notes := "Refuted at f755f49a9e41, where the query was a bit test and EFFECT_FREE_GLOBALLY (0x03 = ALWAYS_FALSE | EFFECT_FREE_IF_INACCESSIBLEMEMONLY) passed it. Master fde6b21ac586 compares with ===. merge_effectbits(GLOBALLY, IF_INACCESSIBLEMEMONLY) == GLOBALLY still drops the condition (globally_merge_drops_condition)." },
   { id := "compiler-effects-is-better-order", juliaFile := "Compiler/src/effects.jl",
     juliaFns := ["is_better_effects(new::Effects, old::Effects)"],
     statement := "On call-level states, is_better_effects(new, old) holds exactly when new differs from old and is at least as strong in every field (merge_effects(new, old) == old).",
     source := "invariant: the name, and its use at Compiler/src/abstractinterpretation.jl:226 to keep const-prop effects that are better than the regular ones",
-    status := .refuted, prop := ``IsBetterEffectsOrder, thm := some ``isBetterEffectsOrder_refuted,
-    issue := "none found (queries: is_better_effects; is_better_effects consistent; is_better_effects CONSISTENT_IF_NOTRETURNED; constprop effects better; issues and prs)",
-    notes := "consistent = CONSISTENT_IF_NOTRETURNED and CONSISTENT_IF_INACCESSIBLEMEMONLY are each called better than the other; the union of both is called better than CONSISTENT_IF_INACCESSIBLEMEMONLY although it is weaker; CONSISTENT_IF_NOTRETURNED is not called better than the union although it is stronger (isBetterEffects_more_counterexamples). Every other field follows the order on these states (smoke test, 2M random pairs). Same on nightly 290d5bb5f5 and 1.13.3." },
+    status := .proven, prop := ``IsBetterEffectsOrder, thm := some ``isBetterEffectsOrder_proven,
+    notes := "Refuted at f755f49a9e41, where the consistent field only compared the first condition bit of new. Fixed on master fde6b21ac586." },
   { id := "compiler-effects-override-storage", juliaFile := "Compiler/src/effects.jl",
     juliaFns := ["decode_statement_effects_override(ssaflag::UInt32)", "encode_effects_override(eo::EffectsOverride)", "decode_effects_override(e::UInt16)"],
     statement := "An EffectsOverride survives every place it is stored: decode_effects_override(encode_effects_override(eo)) == eo; the Method.purity bits that src/method.c builds from form_purity_expr(eo) decode to eo; and the statement flag it builds inside an @assume_effects region decodes to eo with decode_statement_effects_override, whatever the three IR flag bits below it.",
@@ -1031,17 +1095,16 @@ def entries : List Entry := [
     notes := "A method with the consistent_overlay purity bit gets nonoverlayed = CONSISTENT_OVERLAY even when inference found ALWAYS_TRUE. Reachable only through a hand-written Expr(:purity) on a method that is not an overlay: @consistent_overlay always defines an overlay, whose inference already starts at CONSISTENT_OVERLAY (inferencestate.jl:420-423), and @assume_effects has no consistent_overlay setting. Same on nightly 290d5bb5f5." },
   { id := "compiler-effects-c-readers", juliaFile := "Compiler/src/effects.jl",
     juliaFns := ["encode_effects(e::Effects)", "decode_effects(e::UInt32)"],
-    statement := "For every word, effects_foldable (src/staticdata.c) reads is_consistent && is_noub && is_effect_free && is_terminates of decode_effects(w), and effects_ipo_reset_safe (src/codegen.cpp) reads w != 0 && is_effect_free && is_reset_safe of it; so on a valid Effects with a nonzero word the reset-safe reader agrees with Julia.",
-    source := "comments Compiler/src/effects.jl:369, src/staticdata.c:706, src/codegen.cpp:2516-2520 (kept in sync with encode_effects)",
+    statement := "For every word, effects_foldable (src/staticdata.c) is is_foldable(decode_effects(w), true), and effects_ipo_reset_safe (src/codegen.cpp) reads w != 0 && is_effect_free && is_reset_safe of it; so on a valid Effects with a nonzero word the reset-safe reader agrees with Julia.",
+    source := "comments Compiler/src/effects.jl:369, src/staticdata.c:706, src/codegen.cpp:2575-2578 (kept in sync with encode_effects)",
     status := .proven, prop := ``CReadersDecode, thm := some ``cReadersDecode_proven,
     notes := "The C functions are static, so this is checked against the model only. The word 0 is also the encoding of a real Effects that is effect-free and reset-safe (cResetSafe_zero_word); codegen treats it as unknown, which is conservative." },
   { id := "compiler-effects-c-foldable-sync", juliaFile := "Compiler/src/effects.jl",
     juliaFns := ["encode_effects(e::Effects)", "is_foldable(effects::Effects, check_rtcall::Bool=false)"],
     statement := "effects_foldable(encode_effects(e)) == is_foldable(e, true) for every valid Effects e.",
     source := "comment src/staticdata.c:706 (N.B.: This needs to be kept in sync with Core.Compiler.is_foldable(effects, true))",
-    status := .refuted, prop := ``CFoldableSync, thm := some ``cFoldableSync_refuted,
-    issue := "none found (queries: effects_foldable; effects_foldable staticdata noub; effects_foldable is_foldable sync; staticdata discard inferred foldable; noub irinterp discard; noub_if_noinbounds pkgimage inferred; issues and prs)",
-    notes := "effects_foldable requires noub == ALWAYS_TRUE where is_foldable also accepts NOUB_IF_NOINBOUNDS, and it ignores nortcall (cFoldable_nortcall_counterexample). The repro shows a package image dropping the non-inlineable inferred code of a foldable NOUB_IF_NOINBOUNDS method. Same on nightly 290d5bb5f5; on 1.13.3 the repro does not reproduce because both methods lose their code there." },
+    status := .proven, prop := ``CFoldableSync, thm := some ``cFoldableSync_proven,
+    notes := "Refuted at f755f49a9e41, where effects_foldable rejected NOUB_IF_NOINBOUNDS and did not read nortcall. Fixed on master fde6b21ac586." },
   { id := "compiler-effects-kw-ctor", juliaFile := "Compiler/src/effects.jl",
     juliaFns := ["Effects(effects::Effects=EFFECTS_MINIMAL; kwargs...)"],
     statement := "Effects(effects; kwargs...) copies effects and replaces exactly the named fields; with no keywords it returns effects unchanged.",

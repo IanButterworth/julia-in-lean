@@ -72,9 +72,11 @@ lean:
   property: JuliaLean.Proofs.Compiler.src.typeutils.SplitCountWithinLimit
   theorem: JuliaLean.Proofs.Compiler.src.typeutils.splitCountWithinLimit_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
+  # The behaviour is unchanged. The InferenceParams docstring now describes the cost.
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
   reproduced: true
   output: |
+    1.15.0-DEV.1444 fde6b21ac586989298989da029d63d1825c4ae6a
     unionsplitcost = 4, eligible(4) = true, signatures = 6
     20-member union: unionsplitcost = 2, eligible(4) = true, signatures = 20
     REPRODUCED compiler-unionsplit-split-count-exceeds-limit
