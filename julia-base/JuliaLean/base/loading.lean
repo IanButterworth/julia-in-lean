@@ -42,7 +42,7 @@ import JuliaLean.Registry.Types
 /-!
 # Model of `base/loading.jl`
 
-Typed model of Julia's code-loading logic at Julia `f755f49a9e41380d7da126b3c1db9fe7f83dd027`.
+Typed model of Julia's code-loading logic at Julia `fde6b21ac586989298989da029d63d1825c4ae6a`.
 OS predicates select platform-specific loading methods through the installed `base/osinfo.jl`
 model; project and manifest lookup, environment stacks, `identify_package`/`locate_package`,
 implicit and explicit environments, and manifest formats are represented directly.
@@ -145,13 +145,16 @@ structure GetattrListResult where
   /-- Bytes in `struct attrlist`'s filename field, including its terminating NUL. -/
   filenameField : Bytes
 
-/-- Platform adapters for the Windows `GetLongPathNameW` model and macOS
-`getattrlist(2)` call in `base/loading.jl:11-89`. The macOS adapter returns the syscall
+/-- Platform adapters for the Windows `jl_win_filename_matches` and macOS
+`getattrlist(2)` calls in `base/loading.jl:11-80`. The macOS adapter returns the syscall
 status, filename length and filename field after the 12-byte result header; `systemError`
 implements Julia's `systemerror(:getattrlist, ret != 0)` conversion to `IOError`.
 `stringLength`, `isAscii` and `normalizeNFD` are supplied by the installed Julia string and
 Unicode models. -/
 structure CaseSensitiveFsOps (E : Type) where
+  /-- `jl_win_filename_matches(cwstring(path), cwstring(name))`, including the `ArgumentError` of
+  `cwstring` for an embedded NUL. -/
+  jl_win_filename_matches : Bytes → Bytes → Except (LErr E) (JInt .i32)
   getattrlist : Bytes → Bytes → Nat → JInt .u64 → Except (LErr E) GetattrListResult
   systemError : Bytes → Bool → Except (LErr E) Unit
   stringLength : Bytes → Nat
@@ -204,6 +207,32 @@ structure LoadingCache where
   identified : AMap Bytes (Option (PkgId × Bytes))
   located : AMap (PkgId × Option Bytes) (Option (PkgLoadSpec × Bytes))
 
+/-- `PreresolvedPkg` (`loading.jl:2843-2851`): what the parent precompile driver resolved for one
+package that this process may load. -/
+structure PreresolvedPkg where
+  pkg : PkgId
+  /-- What `pkg` may load by name. -/
+  deps : List PkgId
+  spec : Option PkgLoadSpec
+  /-- Validated by the driver. -/
+  cachefile : Option Bytes
+  /-- Nonzero if the parent has `pkg` loaded, and then no other build may be loaded. -/
+  build_id : U128
+  /-- Extension and its triggers; `none` if unknown. -/
+  exts : Option (List (Bytes × List PkgId))
+  deriving DecidableEq
+
+/-- `PreresolvedTable` (`loading.jl:2853-2864`). -/
+structure PreresolvedTable where
+  entries : List PreresolvedPkg
+  load_path : List Bytes
+  depot_path : List Bytes
+  names : AMap (PkgId × Bytes) PkgId
+  specs : AMap PkgId PkgLoadSpec
+  cachefiles : AMap PkgId Bytes
+  exts : AMap PkgId (List (Bytes × List PkgId))
+  pinned : List (PkgId × U128)
+
 structure RequireRuntimeState where
   /-- `toplevel_load[]`, initially true. -/
   topLevelLoad : Bool
@@ -221,6 +250,12 @@ structure World (X D CI CF : Type) where
   toml_cache : AMap Bytes CachedTOMLDict
   /-- `LOADING_CACHE[]`. -/
   loading_cache : Option LoadingCache
+  /-- `SESSION_LOADING_CACHE[]`, a scoped value: what the running task sees. -/
+  session_loading_cache : Option LoadingCache
+  /-- `PRERESOLVED[]`. -/
+  preresolved : Option PreresolvedTable
+  /-- `LOAD_PATH`, before `load_path()` expands it. -/
+  LOAD_PATH : List Bytes
   /-- Hold count of `require_lock` by the running task. -/
   require_lock : Nat
   /-- The global refs used by nested `require` calls during precompilation. -/
@@ -282,24 +317,43 @@ structure LOps (X Y E D CI CF V : Type) where
   crc32c_UUID : UUID → U32
   crc32c_bytes : Bytes → U32 → U32
   UUID_String : Bytes → Except (LErr E) UUID
-  /-- `UUID(uuid)` when a TOML table supplies an `Any` value; dispatch is selected by that value's type. -/
-  UUID_value : Val X → ExceptT (LErr E) (StateT (World X D CI CF) Option) UUID
   hex2bytes : Bytes → Except (LErr E) Bytes
   bytes2hex : Bytes → Bytes
   /-- `isless` on byte tuples. -/
   isless_bytes : Bytes → Bytes → Bool
-  /-- `VersionNumber(x)` of a TOML value or `nothing`, `VersionNumber(minimum(semver_spec(x)).t...)`,
-  `EditionNumber(v)`, `VersionNumber(edition)`, `<=` on versions, `VERSION_EDITION`, `OLDEST_EDITION`. -/
-  VersionNumber_val : Option (Val X) → Except (LErr E) V
-  semver_min : Val X → Except (LErr E) V
-  EditionNumber : V → Except (LErr E) (JInt64 × JInt64)
-  VersionNumber_edition : (JInt64 × JInt64) → Except (LErr E) V
-  version_le : V → V → Bool
-  VERSION_EDITION : JInt64 × JInt64
-  OLDEST_EDITION : JInt64 × JInt64
+  /-- `VersionNumber(x)` and `tryparse(VersionNumber, x)` of a string,
+  `VersionNumber(minimum(semver_spec(x)).t...)`, `(Int(v.major), Int(v.minor))`, and the numbers
+  returned by `jl_ver_major` and `jl_ver_minor`. -/
+  VersionNumber_String : Bytes → Except (LErr E) V
+  tryparse_VersionNumber : Bytes → Option V
+  semver_min : Bytes → Except (LErr E) V
+  version_major_minor : V → JInt64 × JInt64
+  jl_ver_major_minor : JInt64 × JInt64
+
+/-! Language editions (`base/boot.jl:1370-1379`, `base/Base_compiler.jl:373-381`,
+`base/version.jl:803`). They are modelled here because the models of those files are at an older
+commit. -/
+
+/-- `JULIA_EDITIONS` without its last entry, `EXPERIMENTAL_EDITION`, which `normalized_edition`
+skips. -/
+def STABLE_EDITIONS : List (JInt64 × JInt64) :=
+  [(i64 1, i64 13), (i64 1, i64 14), (i64 1, i64 15)]
+def OLDEST_EDITION : JInt64 × JInt64 := (i64 1, i64 13)
+
+/-- `a <= b` on `Tuple{Int, Int}`. -/
+def edition_le (a b : JInt64 × JInt64) : Bool :=
+  a.1.val < b.1.val || (a.1.val == b.1.val && a.2.val ≤ b.2.val)
+
+/-- `normalized_edition(v::Tuple{Int, Int})`: the last edition not after `v`. -/
+def normalized_edition (v : JInt64 × JInt64) : JInt64 × JInt64 :=
+  (STABLE_EDITIONS.reverse.find? fun ed => edition_le ed v).getD OLDEST_EDITION
 
 section
 variable {X Y E D CI CF V : Type}
+
+/-- `LATEST_EDITION = normalized_edition((jl_ver_major(), jl_ver_minor()))`. -/
+def LATEST_EDITION (o : LOps X Y E D CI CF V) : JInt64 × JInt64 :=
+  normalized_edition o.jl_ver_major_minor
 
 abbrev LM (_o : LOps X Y E D CI CF V) (α : Type) := ExceptT (LErr E) (StateT (World X D CI CF) Option) α
 
@@ -354,9 +408,17 @@ theorem monotone_withLock {γ : Sort _} [Lean.Order.PartialOrder γ] (o : LOps X
 def assert_havelock (o : LOps X Y E D CI CF V) : LM o Unit := do
   if (← getW o).require_lock == 0 then throwL o .concurrencyViolation
 
-/-- Updates `LOADING_CACHE[]`'s dictionaries (the cache read earlier is the same object). -/
+/-- `loading_cache()` (`loading.jl:301-305`): `LOADING_CACHE[]`, else the session's cache. -/
+def loading_cache (w : World X D CI CF) : Option LoadingCache :=
+  match w.loading_cache with
+  | some cache => some cache
+  | none => w.session_loading_cache
+
+/-- Updates the dictionaries of `loading_cache()` (the cache read earlier is the same object). -/
 def modifyCache (o : LOps X Y E D CI CF V) (f : LoadingCache → LoadingCache) : LM o Unit :=
-  modifyW o fun w => { w with loading_cache := w.loading_cache.map f }
+  modifyW o fun w =>
+    if w.loading_cache.isSome then { w with loading_cache := w.loading_cache.map f }
+    else { w with session_loading_cache := w.session_loading_cache.map f }
 
 /-! TOML table access. -/
 
@@ -548,20 +610,29 @@ if Sys.isunix() && !Sys.isapple()
 def isfile_casesensitive_unix (o : LOps X Y E D CI CF V) (path : Bytes) : LM o Bool :=
   isaccessiblefile o path
 /--
-Julia source: base/loading.jl:11-16 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:11-22 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 elseif Sys.iswindows()
-    # GetLongPathName Win32 function returns the case-preserved filename on NTFS.
+    # Compare against the case-preserved filename in the directory entry.
     function isfile_casesensitive(path)
         isaccessiblefile(path) || return false  # Fail fast
-        basename(Filesystem.longpath(path)) == basename(path)
+        name = basename(path)
+        isempty(name) && return false # e.g. a trailing path separator, which `stat` ignores
+        # Filesystem queries can block.
+        # Not `Cwstring`, whose conversion calls `repr(::Vector{UInt16})` that `--trim` cannot verify.
+        matches = @ccall gc_safe=true jl_win_filename_matches(cwstring(path)::Ptr{UInt16}, cwstring(name)::Ptr{UInt16})::Cint
+        # Accept existing files if the directory entry cannot be read (e.g. permission denied).
+        return matches != 0
     end
 ```
 -/
 def isfile_casesensitive_windows (o : LOps X Y E D CI CF V) (path : Bytes) : LM o Bool := do
   if !(← isaccessiblefile o path) then return false
-  let longPath ← liftPathAction o (JuliaLean.base.path.longpath o.pathFiles.ops o.str o.pfs (P path))
-  return (← basename o longPath.bytes) == (← basename o path)
+  let name ← basename o path
+  if name.isEmpty then return false -- e.g. a trailing path separator, which `stat` ignores
+  let nameMatches ← liftL o (o.caseSensitive.jl_win_filename_matches path name)
+  -- Accept existing files if the directory entry cannot be read (e.g. permission denied).
+  return nameMatches.val != 0
 
 /--
 Julia source: base/loading.jl:23-80 @ fde6b21ac586989298989da029d63d1825c4ae6a
@@ -798,11 +869,11 @@ const ns_dummy_uuid = UUID("fe0723d6-3a44-4c41-8065-ee0f42c8ceab")
 def ns_dummy_uuid : UUID := ⟨JInt.lit .u128 0xfe0723d63a444c418065ee0f42c8ceab⟩
 
 /--
-Julia source: base/loading.jl:164-184 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:170-190 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function dummy_uuid(project_file::String)
     @lock require_lock begin
-    cache = LOADING_CACHE[]
+    cache = loading_cache()
     if cache !== nothing
         uuid = get(cache.dummy_uuid, project_file, nothing)
         uuid === nothing || return uuid
@@ -824,7 +895,7 @@ end
 ```
 -/
 def dummy_uuid (o : LOps X Y E D CI CF V) (project_file : Bytes) : LM o UUID := withLock o do
-  let cache := (← getW o).loading_cache
+  let cache := loading_cache (← getW o)
   if let some cache := cache then
     if let some uuid := cache.dummy_uuid.get project_file then
       return uuid
@@ -1009,7 +1080,7 @@ def get_updated_dict (o : LOps X Y E D CI CF V) (key : Bytes) (f : CachedTOMLDic
   return f.d
 
 /--
-Julia source: base/loading.jl:256-266 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:262-277 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 """
     struct PkgLoadSpec
@@ -1020,12 +1091,21 @@ and wherefrom to load a julia package.
 struct PkgLoadSpec
     path::String
     julia_edition::Tuple{Int, Int}
+
+    function PkgLoadSpec(path::String, julia_edition::Tuple{Int, Int})
+        @assert normalized_edition(julia_edition) == julia_edition
+        new(path, julia_edition)
+    end
 end
 
 ```
 -/
--- `PkgLoadSpec` is the structure above.
-def PkgLoadSpec_new (path : Bytes) (julia_edition : JInt64 × JInt64) : PkgLoadSpec := ⟨path, julia_edition⟩
+-- `PkgLoadSpec` is the structure above; this is its inner constructor.
+def PkgLoadSpec_new (o : LOps X Y E D CI CF V) (path : Bytes) (julia_edition : JInt64 × JInt64) :
+    LM o PkgLoadSpec := do
+  if normalized_edition julia_edition != julia_edition then
+    throwL o (.assertionError "normalized_edition(julia_edition) == julia_edition")
+  return ⟨path, julia_edition⟩
 
 /--
 Julia source: base/loading.jl:278-287 @ fde6b21ac586989298989da029d63d1825c4ae6a
@@ -1046,7 +1126,7 @@ end
 def LoadingCache_fields (c : LoadingCache) : List Bytes := c.load_path
 
 /--
-Julia source: base/loading.jl:277-289 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:288-307 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 const LOADING_CACHE = Ref{Union{LoadingCache, Nothing}}(nothing) # n.b.: all access to and through this are protected by require_lock
 LoadingCache() = LoadingCache(
@@ -1059,6 +1139,13 @@ LoadingCache() = LoadingCache(
     Dict{String, Union{Nothing, Tuple{PkgId, String}}}(),
     Dict{Tuple{PkgId, Union{String, Nothing}}, Union{Tuple{PkgLoadSpec, String}, Nothing}}()
 )
+# a precompile session's cache, seen by its own tasks only; also protected by require_lock
+const SESSION_LOADING_CACHE = ScopedValues.ScopedValue{Union{LoadingCache, Nothing}}(nothing)
+function loading_cache()
+    cache = LOADING_CACHE[]
+    cache === nothing || return cache
+    return SESSION_LOADING_CACHE[]
+end
 
 
 ```
@@ -1154,12 +1241,12 @@ structure TOMLKeyOps (o : LOps X Y E D CI CF V) (S Path : Type) where
   pushParsed : TOMLField S LoadingCache → Path → TCM o S Unit
 
 /--
-Julia source: base/loading.jl:299-323 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:323-347 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 parsed_toml(project_file::AbstractString) = parsed_toml(project_file, TOML_CACHE, require_lock)
 function parsed_toml(project_file::AbstractString, toml_cache::TOMLCache, toml_lock::ReentrantLock)
     lock(toml_lock) do
-        cache = LOADING_CACHE[]
+        cache = loading_cache()
         dd = if !haskey(toml_cache.d, project_file)
             d = CachedTOMLDict(toml_cache.p, project_file)
             toml_cache.d[project_file] = d
@@ -1183,7 +1270,7 @@ end
 
 ```
 -/
--- Source: base/loading.jl:300-322 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:324-346 @ fde6b21ac586989298989da029d63d1825c4ae6a
 def parsed_toml_explicit {S Path : Type} (o : LOps X Y E D CI CF V) (memory : TOMLMemory o S)
     (keys : TOMLKeyOps o S Path) (project_file : Path) (toml_cache : TOMLCacheRef S X D CI CF)
     (toml_lock : TOMLField S Nat) : TCM o S TOMLDictRef := withTOMLLock o toml_lock do
@@ -1220,10 +1307,15 @@ def globalTOMLLock : TOMLField (World X D CI CF) Nat :=
 
 def globalTOMLMemory (o : LOps X Y E D CI CF V) : TOMLMemory o (World X D CI CF) where
   context := id
+  -- `loading_cache()`: the field of `LOADING_CACHE[]`, else that of the session's cache
   loadingCache :=
-    ⟨fun world => world.loading_cache.map fun initial =>
-      ⟨fun state => state.loading_cache.getD initial,
-        fun value state => { state with loading_cache := some value }⟩,
+    ⟨fun world => match world.loading_cache with
+      | some initial => some
+        ⟨fun state => state.loading_cache.getD initial,
+          fun value state => { state with loading_cache := some value }⟩
+      | none => world.session_loading_cache.map fun initial =>
+        ⟨fun state => state.session_loading_cache.getD initial,
+          fun value state => { state with session_loading_cache := some value }⟩,
       fun value world => { world with loading_cache := value.map (fun field => field.get world) }⟩
   allocateFile := fun value => pure (globalTOMLFile value.path value)
 
@@ -1244,7 +1336,7 @@ def stringTOMLKeyOps {S : Type} (o : LOps X Y E D CI CF V) (memory : TOMLMemory 
     let parsed := if current.require_parsed.contains key then current.require_parsed else current.require_parsed ++ [key]
     tomlWriteField o cache { current with require_parsed := parsed }
 
--- Source: base/loading.jl:299 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:323 @ fde6b21ac586989298989da029d63d1825c4ae6a
 def parsed_toml (o : LOps X Y E D CI CF V) (project_file : Bytes) : LM o TOMLDictRef :=
   parsed_toml_explicit o (globalTOMLMemory o) (stringTOMLKeyOps o (globalTOMLMemory o))
     project_file globalTOMLCache globalTOMLLock
@@ -1300,7 +1392,7 @@ def locate_project_file (o : LOps X Y E D CI CF V) (env : Bytes) : LM o (Bool �
   locate_project_file_loop o env project_names
 
 /--
-Julia source: base/loading.jl:700-724 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:784-808 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # classify the LOAD_PATH entry to be one of:
 #  - `false`: nonexistent / nothing to see here
@@ -1308,7 +1400,7 @@ Julia source: base/loading.jl:700-724 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
 #  - `path`: the path of an explicit project file
 function env_project_file(env::String)::Union{Bool,String}
     @lock require_lock begin
-    cache = LOADING_CACHE[]
+    cache = loading_cache()
     if cache !== nothing
         project_file = get(cache.env_project_file, env, nothing)
         project_file === nothing || return project_file
@@ -1330,7 +1422,7 @@ end
 ```
 -/
 def env_project_file (o : LOps X Y E D CI CF V) (env : Bytes) : LM o (Bool ⊕ Bytes) := withLock o do
-  let cache := (← getW o).loading_cache
+  let cache := loading_cache (← getW o)
   if let some c := cache then
     if let some project_file := c.env_project_file.get env then
       return project_file
@@ -1619,7 +1711,7 @@ ext_may_load_weakdep(exts::Vector{String}, name::String) = name in exts
 
 ```
 -/
--- Source: base/loading.jl:782 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:866 @ fde6b21ac586989298989da029d63d1825c4ae6a
 def ext_may_load_weakdep_string (exts name : Bytes) : Bool :=
   exts == name
 
@@ -1705,70 +1797,124 @@ def find_ext_path (o : LOps X Y E D CI CF V) (project_path extname : Bytes) : LM
   joinpath o [project_path, lit "ext", extname ++ lit ".jl"]
 
 /--
-Julia source: base/loading.jl:938-969 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:1022-1023 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
-function project_get_edition(d::Dict)
-    # Syntax Evolution. First check syntax.julia_version entry
-    sv = nothing
-    ds = get(d, "syntax", nothing)
-    if ds !== nothing
-        sv = VersionNumber(get(ds, "julia_version", nothing))::VersionNumber
+supported_edition(v::Union{Tuple{Int, Int}, VersionNumber}) =
+    min(normalized_edition(v), LATEST_EDITION)
+```
+-/
+def supported_edition (o : LOps X Y E D CI CF V) (v : JInt64 × JInt64) : JInt64 × JInt64 :=
+  let ed := normalized_edition v
+  if edition_le ed (LATEST_EDITION o) then ed else LATEST_EDITION o
+
+/--
+Julia source: base/loading.jl:1039-1046 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+"""
+The inverse of `parse_edition`.  If `ed` is not a supported edition, throw an
+ArgumentError.
+"""
+function edition_string(ed::Tuple{Int, Int})
+    ed == supported_edition(ed) || throw(ArgumentError("`$ed` doesn't correspond to a known edition.  Closest supported edition: $(supported_edition(ed))"))
+    return string(ed[1], '.', ed[2])
+end
+```
+-/
+def edition_string (o : LOps X Y E D CI CF V) (ed : JInt64 × JInt64) : LM o Bytes := do
+  if ed != supported_edition o ed then
+    throwL o (.argumentError "doesn't correspond to a known edition")
+  return lit (toString ed.1.val ++ "." ++ toString ed.2.val)
+
+/--
+Julia source: base/loading.jl:1025-1037 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+"""
+Return the edition corresponding to `s`.  If `s` is not a supported edition in
+"major.minor" form, throw an ArgumentError.
+"""
+function parse_edition(s::String)
+    valid_ed = LATEST_EDITION
+    v = tryparse(VersionNumber, s)
+    if v !== nothing
+        valid_ed = supported_edition(v)
+        s == edition_string(valid_ed) && return valid_ed
     end
-    # If not found, default to minimum(compat["julia"])
-    if sv === nothing
-        cs = get(d, "compat", nothing)
-        if cs !== nothing
-            jv = get(cs, "julia", nothing)
-            if jv !== nothing
-                sv = VersionNumber(minimum(semver_spec(jv)).t...)::VersionNumber
-            end
-        end
-    end
-    # Finally, if neither of those are set, default to the current Julia version.
-    # N.B.: This choice is less "compatible" than defaulting to a fixed older version.
-    # However, it avoids surprises from moving over scripts and REPL code to packages
-    ed = if sv === nothing
-        VERSION_EDITION
-    elseif sv <= VersionNumber(OLDEST_EDITION)
-        # Syntax versioning was first introduced in Julia 1.14 - we do not support
-        # going back to versions before syntax version 1.13.
-        OLDEST_EDITION
-    else
-        EditionNumber(sv::VersionNumber)
-    end
-    return ed
+    throw(ArgumentError("\"$s\" doesn't correspond to a known edition.  Closest supported edition: $(edition_string(valid_ed))"))
+end
+```
+-/
+def parse_edition (o : LOps X Y E D CI CF V) (s : Bytes) : LM o (JInt64 × JInt64) := do
+  if let some v := o.tryparse_VersionNumber s then
+    let valid_ed := supported_edition o (o.version_major_minor v)
+    if s == (← edition_string o valid_ed) then return valid_ed
+  throwL o (.argumentError "doesn't correspond to a known edition")
+
+/--
+Julia source: base/loading.jl:1048-1058 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+function toml_get_edition(d::Dict)
+    dj = get(d, "julia", nothing)::Union{Nothing, Dict{String, Any}}
+    v = dj === nothing ? nothing : get(dj, "edition", nothing)::Union{Nothing, String}
+    v === nothing || return parse_edition(v)
+    # TODO: deprecate syntax.julia_version, as julia.edition is more consistent
+    # terminology and its value is normalized
+    ds = get(d, "syntax", nothing)::Union{Nothing, Dict{String, Any}}
+    v = ds === nothing ? nothing : get(ds, "julia_version", nothing)::Union{Nothing, String}
+    return v === nothing ? nothing : supported_edition(VersionNumber(v))
 end
 
 ```
 -/
-def project_get_edition (o : LOps X Y E D CI CF V) (d : TOMLDictRef) : LM o (JInt64 × JInt64) := do
-  -- Syntax Evolution. First check syntax.julia_version entry
-  let mut sv : Option V := none
-  let ds ← tget o d (lit "syntax")
-  if let some ds := ds then
-    sv := some (← liftL o (o.VersionNumber_val (← anyGet o ds (lit "julia_version"))))
-  -- If not found, default to minimum(compat["julia"])
-  if sv.isNone then
-    let cs ← tget o d (lit "compat")
-    if let some cs := cs then
-      let jv ← anyGet o cs (lit "julia")
-      if let some jv := jv then
-        sv := some (← liftL o (o.semver_min jv))
-  -- Finally, if neither of those are set, default to the current Julia version.
-  -- N.B.: This choice is less "compatible" than defaulting to a fixed older version.
-  -- However, it avoids surprises from moving over scripts and REPL code to packages
-  match sv with
-  | none => return o.VERSION_EDITION
-  | some sv' =>
-    if o.version_le sv' (← liftL o (o.VersionNumber_edition o.OLDEST_EDITION)) then
-      -- Syntax versioning was first introduced in Julia 1.14 - we do not support
-      -- going back to versions before syntax version 1.13.
-      return o.OLDEST_EDITION
-    else
-      liftL o (o.EditionNumber sv')
+def toml_get_edition (o : LOps X Y E D CI CF V) (d : TOMLDictRef) :
+    LM o (Option (JInt64 × JInt64)) := do
+  let dj ← asDictOpt o (← tget o d (lit "julia"))
+  let v ← match dj with
+    | none => pure none
+    | some dj => asStringOpt o (← tget o dj (lit "edition"))
+  if let some v := v then return some (← parse_edition o v)
+  -- TODO: deprecate syntax.julia_version, as julia.edition is more consistent
+  -- terminology and its value is normalized
+  let ds ← asDictOpt o (← tget o d (lit "syntax"))
+  let v ← match ds with
+    | none => pure none
+    | some ds => asStringOpt o (← tget o ds (lit "julia_version"))
+  match v with
+  | none => return none
+  | some v => return some (supported_edition o (o.version_major_minor (← liftL o (o.VersionNumber_String v))))
 
 /--
-Julia source: base/loading.jl:916-927 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:1059-1072 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+function project_get_edition(d::Dict)
+    ed = toml_get_edition(d)
+    ed === nothing || return ed
+    # If not found, try minimum(compat["julia"])
+    cs = get(d, "compat", nothing)::Union{Nothing, Dict{String, Any}}
+    if cs !== nothing
+        jv = get(cs, "julia", nothing)::Union{Nothing, String}
+        if jv !== nothing
+            return supported_edition(VersionNumber(minimum(semver_spec(jv)).t...))
+        end
+    end
+    nothing
+end
+
+```
+-/
+def project_get_edition (o : LOps X Y E D CI CF V) (d : TOMLDictRef) :
+    LM o (Option (JInt64 × JInt64)) := do
+  let ed ← toml_get_edition o d
+  if ed.isSome then return ed
+  -- If not found, try minimum(compat["julia"])
+  let cs ← asDictOpt o (← tget o d (lit "compat"))
+  if let some cs := cs then
+    let jv ← asStringOpt o (← tget o cs (lit "julia"))
+    if let some jv := jv then
+      return some (supported_edition o (o.version_major_minor (← liftL o (o.semver_min jv))))
+  return none
+
+/--
+Julia source: base/loading.jl:999-1011 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function project_file_ext_load_spec(project_file::String, ext::PkgId)
     d = parsed_toml(project_file)
@@ -1776,8 +1922,9 @@ function project_file_ext_load_spec(project_file::String, ext::PkgId)
     exts = get(d, "extensions", nothing)::Union{Dict{String, Any}, Nothing}
     if exts !== nothing
         if ext.name in keys(exts) && ext.uuid == uuid5(UUID(d["uuid"]::String), ext.name)
-            # Syntax version of the main package applies to its extensions
-            return PkgLoadSpec(find_ext_path(p, ext.name), project_get_edition(d))
+            # Edition of the main package applies to its extensions
+            return PkgLoadSpec(find_ext_path(p, ext.name),
+                               something(project_get_edition(d), OLDEST_EDITION))
         end
     end
     return nothing
@@ -1793,8 +1940,9 @@ def project_file_ext_load_spec (o : LOps X Y E D CI CF V) (project_file : Bytes)
     if (← thaskey o exts ext.name) then
       let u ← UUIDof o (← asString o (← tgetindex o d (lit "uuid")))
       if ext.uuid == some (uuid5 o u ext.name) then
-        -- Syntax version of the main package applies to its extensions
-        return some (PkgLoadSpec_new (← find_ext_path o p ext.name) (← project_get_edition o d))
+        -- Edition of the main package applies to its extensions
+        let path ← find_ext_path o p ext.name
+        return some (← PkgLoadSpec_new o path ((← project_get_edition o d).getD OLDEST_EDITION))
   return none
 
 /--
@@ -1816,7 +1964,7 @@ def entry_path (o : LOps X Y E D CI CF V) (path name : Bytes) (entryfile : Optio
   return ← normpath o (← joinpath o [path, entrypoint])
 
 /--
-Julia source: base/loading.jl:970-980 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:1073-1083 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function project_file_load_spec(project_file::String, name::String)
     d = parsed_toml(project_file)
@@ -1825,8 +1973,8 @@ function project_file_load_spec(project_file::String, name::String)
     if entryfile === nothing
         entryfile = get(d, "entryfile", nothing)::Union{String, Nothing}
     end
-    sv = project_get_edition(d)
-    return PkgLoadSpec(entry_path(dirname(project_file), name, entryfile), sv)
+    PkgLoadSpec(entry_path(dirname(project_file), name, entryfile),
+                something(project_get_edition(d), OLDEST_EDITION))
 end
 
 ```
@@ -1837,8 +1985,8 @@ def project_file_load_spec (o : LOps X Y E D CI CF V) (project_file name : Bytes
   -- "path" entry in project file is soft deprecated
   if entryfile.isNone then
     entryfile ← asStringOpt o (← tget o d (lit "entryfile"))
-  let sv ← project_get_edition o d
-  return PkgLoadSpec_new (← entry_path o (← dirname o project_file) name entryfile) sv
+  let path ← entry_path o (← dirname o project_file) name entryfile
+  PkgLoadSpec_new o path ((← project_get_edition o d).getD OLDEST_EDITION)
 
 /-- The `for mfst in manifest_names` loop of `project_file_manifest_path`. -/
 def manifest_names_loop (o : LOps X Y E D CI CF V) (dir : Bytes) : List Bytes → LM o (Option Bytes)
@@ -1851,12 +1999,12 @@ def manifest_names_loop (o : LOps X Y E D CI CF V) (dir : Bytes) : List Bytes �
 mutual
 
 /--
-Julia source: base/loading.jl:1002-1040 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:1104-1142 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # find project file's corresponding manifest file
 function project_file_manifest_path(project_file::String)::Union{Nothing,String}
     @lock require_lock begin
-    cache = LOADING_CACHE[]
+    cache = loading_cache()
     if cache !== nothing
         manifest_path = get(cache.project_file_manifest_path, project_file, missing)
         manifest_path === missing || return manifest_path
@@ -1896,7 +2044,7 @@ end
 -/
 def project_file_manifest_path (o : LOps X Y E D CI CF V) (project_file : Bytes) : LM o (Option Bytes) :=
   withLock o (do
-    let cache ← pure (← getW o).loading_cache
+    let cache ← pure (loading_cache (← getW o))
     match cache with
     | some c =>
       match c.project_file_manifest_path.get project_file with
@@ -1944,36 +2092,35 @@ partial_fixpoint
 end
 
 /--
-Julia source: base/loading.jl:989-1001 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:1092-1103 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
-function parser_for_active_project()
+function edition_for_active_project(default)
     project = active_project()
-    sv = VERSION_EDITION
-    if project !== nothing && isfile(project)
-        try
-            sv = project_get_edition(parsed_toml(project))
-        catch e
-            @warn "Failed to read project $project - defaulting to latest syntax. err=$e"
-        end
+    project !== nothing && isfile(project) || return default
+    ed = default
+    try
+        ed = something(project_get_edition(parsed_toml(project)), ed)
+    catch e
+        @warn "Failed to read project $project - defaulting to edition $ed. err=$e"
     end
-    VersionedParse(sv)
+    ed
 end
 
 ```
 -/
-def parser_for_active_project {Parser : Type} (o : LOps X Y E D CI CF V)
+def edition_for_active_project (o : LOps X Y E D CI CF V)
     (active_project : Unit → LM o (Option Bytes))
-    (VersionedParse : (JInt64 × JInt64) → Parser)
-    (warn_failed_project_parse : Bytes → LErr E → LM o Unit) : LM o Parser := do
+    (warn_failed_project_read : Bytes → (JInt64 × JInt64) → LErr E → LM o Unit)
+    (default : JInt64 × JInt64) : LM o (JInt64 × JInt64) := do
   let project ← active_project ()
-  let mut edition := o.VERSION_EDITION
-  if let some project := project then
-    if ← isfile o project then
-      edition ← tryCatch (do project_get_edition o (← parsed_toml o project))
-        (fun e => do
-          warn_failed_project_parse project e
-          pure o.VERSION_EDITION)
-  return VersionedParse edition
+  match project with
+  | none => return default
+  | some project =>
+    if !(← isfile o project) then return default
+    tryCatch (do return (← project_get_edition o (← parsed_toml o project)).getD default)
+      (fun e => do
+        warn_failed_project_read project default e
+        pure default)
 
 /-- The `for proj in project_names` loop of `entry_point_and_project_file_inside`. -/
 def entry_point_inside_loop (o : LOps X Y E D CI CF V) (dir path : Bytes) :
@@ -2083,35 +2230,14 @@ def implicit_env_project_file_extension (o : LOps X Y E D CI CF V) (dir : Bytes)
   implicit_env_ext_loop o ext (← readdir_join o dir)
 
 /--
-Julia source: base/loading.jl:1109-1121 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:1211-1212 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
-function is_v1_format_manifest(raw_manifest::Dict{String})
-    if haskey(raw_manifest, "manifest_format")
-        mf = raw_manifest["manifest_format"]
-        if mf isa Dict{String} && haskey(mf, "uuid")
-            # the off-chance where an old format manifest has a dep called "manifest_format"
-            return true
-        end
-        return false
-    else
-        return true
-    end
-end
+is_v1_format_manifest(raw_manifest::Dict{String}) = !haskey(raw_manifest, "manifest_format")
 
 ```
 -/
 def is_v1_format_manifest (o : LOps X Y E D CI CF V) (raw_manifest : TOMLDictRef) : LM o Bool := do
-  if (← thaskey o raw_manifest (lit "manifest_format")) then
-    let mf ← tgetindex o raw_manifest (lit "manifest_format")
-    match mf with
-    | .table mfr =>
-      if (← thaskey o mfr (lit "uuid")) then
-        -- the off-chance where an old format manifest has a dep called "manifest_format"
-        return true
-      return false
-    | _ => return false
-  else
-    return true
+  return !(← thaskey o raw_manifest (lit "manifest_format"))
 
 /--
 Julia source: base/loading.jl:1213-1222 @ fde6b21ac586989298989da029d63d1825c4ae6a
@@ -2184,7 +2310,7 @@ dep_stanza_get(stanza::Nothing, name::String) = nothing
 
 ```
 -/
--- Source: base/loading.jl:1147 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:1238 @ fde6b21ac586989298989da029d63d1825c4ae6a
 def dep_stanza_get_Nothing (_name : Bytes) : Option PkgId := none
 
 /-- A `deps` stanza: `Dict{String, Any}`, `Vector{String}` or `nothing`. -/
@@ -2206,6 +2332,21 @@ def asStanza (o : LOps X Y E D CI CF V) : Option (Val X) → LM o Stanza
     match ← vectorString? o v with
     | some ns => pure (.names ns)
     | none => throwL o .typeError
+
+/--
+Julia source: base/loading.jl:1240-1242 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+# TOML reads an empty array as `Any[]`, but in a manifest it is an empty list of names
+manifest_dep_names(names) = names isa Vector{Any} && isempty(names) ? String[] : names
+
+```
+-/
+-- The result with its `::Union{Vector{String}, Dict{String, Any}, Nothing}` assertion.
+def manifest_dep_names (o : LOps X Y E D CI CF V) (names : Option (Val X)) : LM o Stanza := do
+  if let some (.vector r) := names then
+    let v ← vectorOf o r
+    if v.eltype == .any && v.elems.isEmpty then return .names []
+  asStanza o names
 
 /-- *dispatch*: `dep_stanza_get(stanza, name)`. -/
 def dep_stanza_get (o : LOps X Y E D CI CF V) (stanza : Stanza) (name : Bytes) : LM o (Option PkgId) :=
@@ -2241,7 +2382,7 @@ def deps_entry_outcome (o : LOps X Y E D CI CF V) (wh : PkgId) (name dep_name : 
   | some uuid =>
     -- deps is either a list of names (deps = ["DepA", "DepB"]) or
     -- a table of entries (deps = {"DepA" = "6ea...", "DepB" = "55d..."}
-    let deps ← asStanza o (← tget o entry (lit "deps"))
+    let deps ← manifest_dep_names o (← tget o entry (lit "deps"))
     let u ← UUIDof o uuid
     if some u == wh.uuid then
       let dep ← dep_stanza_get o deps name
@@ -2255,18 +2396,18 @@ def deps_entry_outcome (o : LOps X Y E D CI CF V) (wh : PkgId) (name dep_name : 
       | some dep => return .resolved dep
     else
       -- Check if we're trying to load into an extension of this package
-      let extensions ← tget o entry (lit "extensions")
+      let extensions ← asDictOpt o (← tget o entry (lit "extensions"))
       if let some extensions := extensions then
-        if (← anyHaskey o extensions wh.name) && wh.uuid == some (uuid5 o (← UUIDof o uuid) wh.name) then
+        if (← thaskey o extensions wh.name) && wh.uuid == some (uuid5 o (← UUIDof o uuid) wh.name) then
           if name == dep_name then
             -- Extension loads its base package
             return .ret (some (JuliaLean.base.pkgid.PkgId_UUID id (← UUIDof o uuid) name))
-          let exts ← asExtsArg o (← anyGetindex o extensions wh.name)
+          let exts ← asExtsArg o (← tgetindex o extensions wh.name)
           -- Extensions are allowed to load:
           -- 1. Any ordinary dep of the parent package
           -- 2. Any weakdep of the parent package declared as an extension trigger
           let stanzas ← if ext_may_load_weakdep exts name then do
-              pure [← asStanza o (← tget o entry (lit "weakdeps")), deps]
+              pure [← manifest_dep_names o (← tget o entry (lit "weakdeps")), deps]
             else pure [deps]
           match ← ext_stanzas_loop o name stanzas with
           | some dep => return .resolved dep
@@ -2310,7 +2451,7 @@ def deps_dict_loop (o : LOps X Y E D CI CF V) (d : TOMLDictRef) (wh : PkgId) (na
     | none => deps_dict_loop o d wh name rest
 
 /--
-Julia source: base/loading.jl:1149-1220 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:1243-1314 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function explicit_manifest_deps_get(project_file::String, where::PkgId, name::String)::Union{Nothing,PkgId}
     manifest_file = project_file_manifest_path(project_file)
@@ -2324,7 +2465,7 @@ function explicit_manifest_deps_get(project_file::String, where::PkgId, name::St
             uuid === nothing && continue
             # deps is either a list of names (deps = ["DepA", "DepB"]) or
             # a table of entries (deps = {"DepA" = "6ea...", "DepB" = "55d..."}
-            deps = get(entry, "deps", nothing)::Union{Vector{String}, Dict{String, Any}, Nothing}
+            deps = manifest_dep_names(get(entry, "deps", nothing))::Union{Vector{String}, Dict{String, Any}, Nothing}
             local dep::Union{Nothing, PkgId}
             @label resolved begin
                 if UUID(uuid) === where.uuid
@@ -2338,7 +2479,7 @@ function explicit_manifest_deps_get(project_file::String, where::PkgId, name::St
                     dep === nothing && return PkgId(name)
                 else
                     # Check if we're trying to load into an extension of this package
-                    extensions = get(entry, "extensions", nothing)
+                    extensions = get(entry, "extensions", nothing)::Union{Nothing, Dict{String, Any}}
                     if extensions !== nothing
                         if haskey(extensions, where.name) && where.uuid == uuid5(UUID(uuid), where.name)
                             if name == dep_name
@@ -2350,7 +2491,7 @@ function explicit_manifest_deps_get(project_file::String, where::PkgId, name::St
                             # 1. Any ordinary dep of the parent package
                             # 2. Any weakdep of the parent package declared as an extension trigger
                             for deps′ in (ext_may_load_weakdep(exts, name) ?
-                                    (get(entry, "weakdeps", nothing)::Union{Vector{String}, Dict{String, Any}, Nothing}, deps) :
+                                    (manifest_dep_names(get(entry, "weakdeps", nothing))::Union{Vector{String}, Dict{String, Any}, Nothing}, deps) :
                                     (deps,))
                                 dep = dep_stanza_get(deps′, name)
                                 dep === nothing && continue
@@ -2455,19 +2596,20 @@ def implicit_manifest_project (o : LOps X Y E D CI CF V) (dir : Bytes) (pkg : Pk
     return some project_file
 
 /--
-Julia source: base/loading.jl:1331-1343 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:1426-1439 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # look for an entry-point for `pkg` and return its path if UUID matches
 function implicit_manifest_uuid_load_spec(dir::String, pkg::PkgId)::Union{Nothing, PkgLoadSpec}
     path, project_file = entry_point_and_project_file(dir, pkg.name)
     if project_file === nothing
         pkg.uuid === nothing || return nothing
-        # Without a project file, treat as empty - which defaults to VERSION
-        return PkgLoadSpec(path, VERSION_EDITION)
+        # Without a project file, treat as empty
+        return PkgLoadSpec(path, OLDEST_EDITION)
     end
     proj = project_file_name_uuid(project_file, pkg.name)
     proj == pkg || return nothing
-    return PkgLoadSpec(path, project_get_edition(parsed_toml(project_file)))
+    PkgLoadSpec(path, something(project_get_edition(parsed_toml(project_file)),
+                                OLDEST_EDITION))
 end
 
 ```
@@ -2478,19 +2620,20 @@ def implicit_manifest_uuid_load_spec (o : LOps X Y E D CI CF V) (dir : Bytes) (p
   match project_file with
   | none =>
     if pkg.uuid.isSome then return none
-    -- Without a project file, treat as empty - which defaults to VERSION
-    -- (`PkgLoadSpec(nothing, …)` has no `convert(String, nothing)` method)
+    -- Without a project file, treat as empty
+    -- (`PkgLoadSpec(nothing, …)` has no method)
     match path with
-    | some path => return some (PkgLoadSpec_new path o.VERSION_EDITION)
-    | none => throwL o (.methodError "convert")
+    | some path => return some (← PkgLoadSpec_new o path OLDEST_EDITION)
+    | none => throwL o (.methodError "PkgLoadSpec")
   | some project_file =>
     let proj ← project_file_name_uuid o project_file pkg.name
     if !JuliaLean.base.pkgid.eq proj pkg then return none
     -- `entry_point_and_project_file` returns a `path` with every project file
+    let edition := (← project_get_edition o (← parsed_toml o project_file)).getD OLDEST_EDITION
     let path ← match path with
       | some path => pure path
-      | none => throwL o (.methodError "convert")
-    return some (PkgLoadSpec_new path (← project_get_edition o (← parsed_toml o project_file)))
+      | none => throwL o (.methodError "PkgLoadSpec")
+    return some (← PkgLoadSpec_new o path edition)
 
 /-- `Union{Nothing, PkgLoadSpec, Missing}`. -/
 inductive SpecResult where
@@ -2499,15 +2642,73 @@ inductive SpecResult where
   | missing
   deriving DecidableEq
 
-/-- The `for slug in …, depot in DEPOT_PATH` loops of `explicit_manifest_entry_load_spec`. -/
-def depot_slug_loop (o : LOps X Y E D CI CF V) (pkg : PkgId) (entryfile : Option Bytes)
-    (edition : JInt64 × JInt64) : List (Bytes × Bytes) → LM o (Option PkgLoadSpec)
+/-- The `for slug in …, depot in DEPOT_PATH` loops of `find_installed_tree`. -/
+def depot_slug_loop (o : LOps X Y E D CI CF V) (pkg : PkgId) : List (Bytes × Bytes) → LM o (Option Bytes)
   | [] => pure none
   | (slug, depot) :: rest => do
     let path ← joinpath o [depot, lit "packages", pkg.name, slug]
-    if (← liftL o (o.fs.ispath path)) then
-      return some (PkgLoadSpec_new (← entry_path o (← abspath o path) pkg.name entryfile) edition)
-    depot_slug_loop o pkg entryfile edition rest
+    if (← liftL o (o.fs.ispath path)) then return some path
+    depot_slug_loop o pkg rest
+
+/-- `find_installed_tree(pkg, hash)` (`loading.jl:1389-1400`), quoted with its caller below. -/
+def find_installed_tree (o : LOps X Y E D CI CF V) (pkg : PkgId) (hash : SHA 20) :
+    LM o (Option Bytes) := do
+  -- Keep the 4 since it used to be the default
+  let uuid ← match pkg.uuid with
+    | some u => pure u
+    | none => throwL o .typeError -- checked within `explicit_manifest_uuid_path`
+  let slugs := [version_slug o uuid hash, version_slug o uuid hash (i64 4)]
+  let depots := (← getW o).depot_path
+  depot_slug_loop o pkg (slugs.flatMap fun slug => depots.map fun depot => (slug, depot))
+
+/-- The `for entry in entries` loop of `manifest_deps_entry`. -/
+def manifest_deps_entry_loop (o : LOps X Y E D CI CF V) (pkg : PkgId) :
+    List (Val X) → LM o (Option TOMLDictRef)
+  | [] => pure none
+  | entry :: rest => do
+    let entry ← asDict o entry
+    match ← asStringOpt o (← tget o entry (lit "uuid")) with
+    | none => manifest_deps_entry_loop o pkg rest
+    | some uuid =>
+      if some (← UUIDof o uuid) == pkg.uuid then return some entry
+      manifest_deps_entry_loop o pkg rest
+
+/--
+Julia source: base/loading.jl:1315-1325 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+function manifest_deps_entry(d::Dict{String, Any}, pkg::PkgId)::Union{Nothing, Dict{String, Any}}
+    entries = get(d, pkg.name, nothing)::Union{Nothing, Vector{Any}}
+    entries === nothing && return nothing
+    for entry in entries
+        entry = entry::Dict{String, Any}
+        uuid = get(entry, "uuid", nothing)::Union{Nothing, String}
+        uuid !== nothing && UUID(uuid) === pkg.uuid && return entry
+    end
+    return nothing
+end
+
+```
+-/
+def manifest_deps_entry (o : LOps X Y E D CI CF V) (d : TOMLDictRef) (pkg : PkgId) :
+    LM o (Option TOMLDictRef) := do
+  manifest_deps_entry_loop o pkg (← asVectorAnyOpt o (← tget o d pkg.name))
+
+/--
+Julia source: base/loading.jl:1326-1331 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+function explicit_manifest_entry(project_file::String, pkg::PkgId)::Union{Nothing, Dict{String, Any}}
+    manifest_file = project_file_manifest_path(project_file)
+    manifest_file === nothing && return nothing
+    return manifest_deps_entry(get_deps(parsed_toml(manifest_file)), pkg)
+end
+
+```
+-/
+def explicit_manifest_entry (o : LOps X Y E D CI CF V) (project_file : Bytes) (pkg : PkgId) :
+    LM o (Option TOMLDictRef) := do
+  match ← project_file_manifest_path o project_file with
+  | none => return none
+  | some manifest_file => manifest_deps_entry o (← get_deps o (← parsed_toml o manifest_file)) pkg
 
 /-- The condition of the extension search of `explicit_manifest_uuid_load_spec` on one manifest
 entry: the entry's `uuid` when `pkg` is one of its extensions. -/
@@ -2524,7 +2725,7 @@ def ext_entry_hit (o : LOps X Y E D CI CF V) (pkg : PkgId) (entry : TOMLDictRef)
 mutual
 
 /--
-Julia source: base/loading.jl:868-909 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:952-992 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function manifest_uuid_load_spec(env::String, pkg::PkgId)::Union{Nothing,PkgLoadSpec,Missing}
     project_file = env_project_file(env)
@@ -2540,7 +2741,6 @@ function manifest_uuid_load_spec(env::String, pkg::PkgId)::Union{Nothing,PkgLoad
         return explicit_manifest_uuid_load_spec(project_file, pkg)
     elseif project_file
         # if env names a directory, search it
-        # Implicit environments do not participate in syntax versioning
         proj = implicit_manifest_uuid_load_spec(env, pkg)
         proj === nothing || return proj
         # if not found, this might be an extension - first we fast path needing
@@ -2584,7 +2784,6 @@ def manifest_uuid_load_spec (o : LOps X Y E D CI CF V) (env : Bytes) (pkg : PkgI
     explicit_manifest_uuid_load_spec o project_file pkg
   | .inl true =>
     -- if env names a directory, search it
-    -- Implicit environments do not participate in syntax versioning
     let proj ← implicit_manifest_uuid_load_spec o env pkg
     if let some p := proj then return .spec p
     -- if not found, this might be an extension - first we fast path needing
@@ -2612,21 +2811,6 @@ def manifest_uuid_load_spec (o : LOps X Y E D CI CF V) (env : Bytes) (pkg : PkgI
   | .inl false => return .nothing
 partial_fixpoint
 
-/-- The `for entry in entries` loop over `d[pkg.name]` of `explicit_manifest_uuid_load_spec`. -/
-def uuid_entries_loop (o : LOps X Y E D CI CF V) (manifest_file : Bytes) (pkg : PkgId) :
-    List (Val X) → LM o (Option SpecResult)
-  | [] => pure none
-  | entry :: rest => do
-    let entry ← asDict o entry
-    let uuid ← asStringOpt o (← tget o entry (lit "uuid"))
-    match uuid with
-    | none => uuid_entries_loop o manifest_file pkg rest
-    | some uuid =>
-      if some (← UUIDof o uuid) == pkg.uuid then
-        return some (← explicit_manifest_entry_load_spec o manifest_file pkg entry)
-      uuid_entries_loop o manifest_file pkg rest
-partial_fixpoint
-
 /-- The inner `for entry in entries` loop of the extension search of
 `explicit_manifest_uuid_load_spec`. -/
 def ext_entries_loop (o : LOps X Y E D CI CF V) (manifest_file : Bytes) (pkg : PkgId) (name : Bytes) :
@@ -2643,7 +2827,8 @@ def ext_entries_loop (o : LOps X Y E D CI CF V) (manifest_file : Bytes) (pkg : P
       | .spec pls =>
         let parent_path ← pure pls.path
         let p ← normpathMany o (← dirname o parent_path) [lit ".."]
-        return some (.spec (PkgLoadSpec_new (← find_ext_path o p pkg.name) pls.julia_edition))
+        let path ← find_ext_path o p pkg.name
+        return some (.spec (← PkgLoadSpec_new o path pls.julia_edition))
       | _ => throwL o (.errorException "failed to find source of parent package: \"name\"")
     | none => ext_entries_loop o manifest_file pkg name rest
 partial_fixpoint
@@ -2661,7 +2846,7 @@ def ext_dict_loop (o : LOps X Y E D CI CF V) (manifest_file : Bytes) (pkg : PkgI
 partial_fixpoint
 
 /--
-Julia source: base/loading.jl:1221-1258 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:1332-1360 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # find `uuid` stanza, return the corresponding path
 function explicit_manifest_uuid_load_spec(project_file::String, pkg::PkgId)::Union{Nothing,PkgLoadSpec,Missing}
@@ -2669,17 +2854,8 @@ function explicit_manifest_uuid_load_spec(project_file::String, pkg::PkgId)::Uni
     manifest_file === nothing && return nothing # no manifest, skip env
 
     d = get_deps(parsed_toml(manifest_file))
-    entries = get(d, pkg.name, nothing)::Union{Nothing, Vector{Any}}
-    if entries !== nothing
-        for entry in entries
-            entry = entry::Dict{String, Any}
-            uuid = get(entry, "uuid", nothing)::Union{Nothing, String}
-            uuid === nothing && continue
-            if UUID(uuid) === pkg.uuid
-                return explicit_manifest_entry_load_spec(manifest_file, pkg, entry)
-            end
-        end
-    end
+    entry = manifest_deps_entry(d, pkg)
+    entry === nothing || return explicit_manifest_entry_load_spec(manifest_file, pkg, entry)
     # Extensions
     for (name, entries) in d
         entries = entries::Vector{Any}
@@ -2710,10 +2886,9 @@ def explicit_manifest_uuid_load_spec (o : LOps X Y E D CI CF V) (project_file : 
   | none => return .nothing -- no manifest, skip env
   | some manifest_file =>
     let d ← get_deps o (← parsed_toml o manifest_file)
-    let entries ← asVectorAnyOpt o (← tget o d pkg.name)
-    let r ← uuid_entries_loop o manifest_file pkg entries
-    match r with
-    | some r => return r
+    let entry ← manifest_deps_entry o d pkg
+    match entry with
+    | some entry => explicit_manifest_entry_load_spec o manifest_file pkg entry
     | none =>
       -- Extensions
       let t ← tableOf o d
@@ -2724,26 +2899,13 @@ def explicit_manifest_uuid_load_spec (o : LOps X Y E D CI CF V) (project_file : 
 partial_fixpoint
 
 /--
-Julia source: base/loading.jl:1259-1306 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:1361-1401 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function explicit_manifest_entry_load_spec(manifest_file::String, pkg::PkgId, entry::Dict{String,Any})::Union{Nothing, Missing, PkgLoadSpec}
-    # Resolve syntax version. N.B.: Unlike in project files, an absent syntax.julia_version
-    # entry in manifest files means defaulting to 1.13. This is because we assume the
-    # manifest was created by an older version of julia that did not support syntax versioning.
-    # Newer versions of Pkg will provide syntax version information in the manifest,
-    # even if absent from the project file.
-    edition = OLDEST_EDITION
-    syntax_table = get(entry, "syntax", nothing)
-    if syntax_table !== nothing
-        edition = EditionNumber(
-            VersionNumber(get(syntax_table, "julia_version", nothing)))
-        # Clamp to minimum supported syntax version
-        if VersionNumber(edition) <= VersionNumber(OLDEST_EDITION)
-            edition = OLDEST_EDITION
-        end
-    end
-
-    # Resolve path
+    # Newer versions of Pkg will put edition in the manifest, even if absent
+    # from the project file.  Default to OLDEST_EDITION if there's no manifest
+    # entry.
+    edition = something(toml_get_edition(entry), OLDEST_EDITION)
     path = get(entry, "path", nothing)::Union{Nothing, String}
     entryfile = get(entry, "entryfile", nothing)::Union{Nothing, String}
     if path !== nothing
@@ -2761,42 +2923,39 @@ function explicit_manifest_entry_load_spec(manifest_file::String, pkg::PkgId, en
         end
         return nothing
     end
-    hash = SHA1(hash)
+    path = find_installed_tree(pkg, SHA1(hash))
+    # no depot contains the package, return missing to stop looking
+    path === nothing && return missing
+    return PkgLoadSpec(entry_path(abspath(path), pkg.name, entryfile), edition)
+end
+
+# where the depots have the package with this tree, or `nothing`
+function find_installed_tree(pkg::PkgId, hash::SHA1)
     # Keep the 4 since it used to be the default
     uuid = pkg.uuid::UUID # checked within `explicit_manifest_uuid_path`
     for slug in (version_slug(uuid, hash), version_slug(uuid, hash, 4))
         for depot in DEPOT_PATH
             path = joinpath(depot, "packages", pkg.name, slug)
-            ispath(path) && return PkgLoadSpec(entry_path(abspath(path), pkg.name, entryfile), edition)
+            ispath(path) && return path
         end
     end
-    # no depot contains the package, return missing to stop looking
-    return missing
+    return nothing
 end
 
 ```
 -/
 def explicit_manifest_entry_load_spec (o : LOps X Y E D CI CF V) (manifest_file : Bytes) (pkg : PkgId)
     (entry : TOMLDictRef) : LM o SpecResult := do
-  -- Resolve syntax version. N.B.: Unlike in project files, an absent syntax.julia_version
-  -- entry in manifest files means defaulting to 1.13. This is because we assume the
-  -- manifest was created by an older version of julia that did not support syntax versioning.
-  -- Newer versions of Pkg will provide syntax version information in the manifest,
-  -- even if absent from the project file.
-  let mut edition := o.OLDEST_EDITION
-  let syntax_table ← tget o entry (lit "syntax")
-  if let some syntax_table := syntax_table then
-    edition ← liftL o (o.EditionNumber (← liftL o (o.VersionNumber_val (← anyGet o syntax_table (lit "julia_version")))))
-    -- Clamp to minimum supported syntax version
-    if o.version_le (← liftL o (o.VersionNumber_edition edition)) (← liftL o (o.VersionNumber_edition o.OLDEST_EDITION)) then
-      edition := o.OLDEST_EDITION
-  -- Resolve path
+  -- Newer versions of Pkg will put edition in the manifest, even if absent
+  -- from the project file.  Default to OLDEST_EDITION if there's no manifest
+  -- entry.
+  let edition ← pure ((← toml_get_edition o entry).getD OLDEST_EDITION)
   let path ← asStringOpt o (← tget o entry (lit "path"))
   let entryfile ← asStringOpt o (← tget o entry (lit "entryfile"))
   match path with
   | some path =>
     let path ← entry_path o (← normpath o (← abspath2 o (← dirname o manifest_file) path)) pkg.name entryfile
-    return .spec (PkgLoadSpec_new path edition)
+    return .spec (← PkgLoadSpec_new o path edition)
   | none =>
     let hash ← asStringOpt o (← tget o entry (lit "git-tree-sha1"))
     match hash with
@@ -2812,16 +2971,11 @@ def explicit_manifest_entry_load_spec (o : LOps X Y E D CI CF V) (manifest_file 
       | _ => return .nothing
     | some hash =>
       let hash ← liftL o (SHA_String o 20 hash)
-      -- Keep the 4 since it used to be the default
-      let uuid ← match pkg.uuid with
-        | some u => pure u
-        | none => throwL o .typeError -- checked within `explicit_manifest_uuid_path`
-      let slugs ← pure [version_slug o uuid hash, version_slug o uuid hash (i64 4)]
-      let depots ← pure (← getW o).depot_path
-      let pairs ← pure (slugs.flatMap fun slug => depots.map fun depot => (slug, depot))
-      let r ← depot_slug_loop o pkg entryfile edition pairs
-      match r with
-      | some s => return .spec s
+      let path ← find_installed_tree o pkg hash
+      match path with
+      | some path =>
+        let path ← entry_path o (← abspath o path) pkg.name entryfile
+        return .spec (← PkgLoadSpec_new o path edition)
       -- no depot contains the package, return missing to stop looking
       | none => return .missing
 partial_fixpoint
@@ -2955,7 +3109,7 @@ def environment_deps_get (o : LOps X Y E D CI CF V) (env : Bytes) (wh : Option P
 def load_path (o : LOps X Y E D CI CF V) : LM o (List Bytes) := do liftL o (o.load_path (← getW o))
 
 /--
-Julia source: base/loading.jl:336-350 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:360-374 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # is there a better/faster ground truth?
 function is_stdlib(pkgid::PkgId)
@@ -2964,7 +3118,7 @@ function is_stdlib(pkgid::PkgId)
     project_file = locate_project_file(stdlib_root)
     if project_file isa String
         d = parsed_toml(project_file)
-        uuid = get(d, "uuid", nothing)
+        uuid = get(d, "uuid", nothing)::Union{String, Nothing}
         if uuid !== nothing
             return UUID(uuid) == pkgid.uuid
         end
@@ -2981,16 +3135,16 @@ def is_stdlib (o : LOps X Y E D CI CF V) (pkgid : PkgId) : LM o Bool := do
   match project_file with
   | .inr project_file =>
     let d ← parsed_toml o project_file
-    let uuid ← tget o d (lit "uuid")
+    let uuid ← asStringOpt o (← tget o d (lit "uuid"))
     match uuid with
-    | some value => return some (← o.UUID_value value) == pkgid.uuid
+    | some uuid => return some (← UUIDof o uuid) == pkgid.uuid
     | none => return false
   | .inl _ => return false
 
 /--
-Julia source: base/loading.jl:433-448 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:465-486 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
-function identify_stdlib_project_dep(stdlib::PkgId, depname::String)
+function identify_stdlib_project_dep(stdlib::PkgId, depname::String, ext::Bool=false)
     @debug """
     Stdlib $(repr(MIME"text/plain"(), stdlib)) is trying to load `$depname`
     which is not listed as a dep in the load path manifests, so resorting to search
@@ -2998,6 +3152,12 @@ function identify_stdlib_project_dep(stdlib::PkgId, depname::String)
     stdlib_projfile = locate_project_file(joinpath(Sys.STDLIB, stdlib.name))
     stdlib_projfile === nothing && return nothing
     found = explicit_project_deps_get(stdlib_projfile, depname)
+    if found === nothing && ext
+        # an extension can also load the weak dependencies that trigger it
+        weakdeps = get(parsed_toml(stdlib_projfile), "weakdeps", nothing)::Union{Dict{String, Any}, Nothing}
+        uuid = weakdeps === nothing ? nothing : get(weakdeps, depname, nothing)::Union{String, Nothing}
+        uuid === nothing || (found = UUID(uuid))
+    end
     if found !== nothing
         @debug "$(repr(MIME"text/plain"(), stdlib)) indeed depends on $depname in project $stdlib_projfile"
         pkgid = PkgId(found, depname)
@@ -3008,18 +3168,26 @@ end
 
 ```
 -/
-def identify_stdlib_project_dep (o : LOps X Y E D CI CF V) (stdlib : PkgId) (depname : Bytes) :
-    LM o (Option (PkgId × Bytes)) := do
+def identify_stdlib_project_dep (o : LOps X Y E D CI CF V) (stdlib : PkgId) (depname : Bytes)
+    (ext : Bool := false) : LM o (Option (PkgId × Bytes)) := do
   -- `@debug` emits a log record only when debug logging is enabled for `Base`; it has no other effect.
   let stdlib_projfile ← locate_project_file o (← joinpath o [o.STDLIB, stdlib.name])
   -- `locate_project_file` returns `true`, never `nothing`, when there is no project file
   match stdlib_projfile with
   | .inl _ => throwL o (.methodError "explicit_project_deps_get")
   | .inr stdlib_projfile =>
-    let found ← explicit_project_deps_get o stdlib_projfile depname
+    let mut found ← explicit_project_deps_get o stdlib_projfile depname
+    if found.isNone && ext then
+      -- an extension can also load the weak dependencies that trigger it
+      let weakdeps ← asDictOpt o (← tget o (← parsed_toml o stdlib_projfile) (lit "weakdeps"))
+      let uuid ← match weakdeps with
+        | none => pure none
+        | some weakdeps => asStringOpt o (← tget o weakdeps depname)
+      if let some uuid := uuid then
+        found := some (← UUIDof o uuid)
     match found with
-    | some found =>
-      let pkgid := JuliaLean.base.pkgid.PkgId_UUID id found depname
+    | some depUuid =>
+      let pkgid := JuliaLean.base.pkgid.PkgId_UUID id depUuid depname
       return some (pkgid, stdlib_projfile)
     | none => return none
 
@@ -3034,12 +3202,12 @@ def identify_nothing_loop (o : LOps X Y E D CI CF V) (name : Bytes) : List Bytes
     | some pkgid => return some (pkgid, env)
 
 /--
-Julia source: base/loading.jl:405-430 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:437-462 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function identify_package_env(where::Nothing, name::String)
     # Check if we have a cached answer for this
     assert_havelock(require_lock)
-    cache = LOADING_CACHE[]
+    cache = loading_cache()
     if cache !== nothing
         pkg_env = get(cache.identified, name, missing)
         pkg_env === missing || return pkg_env
@@ -3067,7 +3235,7 @@ end
 def identify_package_env_Nothing (o : LOps X Y E D CI CF V) (name : Bytes) : LM o (Option (PkgId × Bytes)) := do
   -- Check if we have a cached answer for this
   assert_havelock o
-  let cache := (← getW o).loading_cache
+  let cache := loading_cache (← getW o)
   if let some c := cache then
     if let some pkg_env := c.identified.get name then
       return pkg_env
@@ -3078,6 +3246,11 @@ def identify_package_env_Nothing (o : LOps X Y E D CI CF V) (name : Bytes) : LM 
   if cache.isSome then
     modifyCache o fun c => { c with identified := c.identified.set name pkg_env }
   return pkg_env
+
+/-- The first element of `EXT_PRIMED[pkg]`, `triggers[1]`. -/
+def firstTrigger (o : LOps X Y E D CI CF V) : List PkgId → LM o PkgId
+  | parent :: _ => pure parent
+  | [] => throwL o .boundsError
 
 /-- The `for env in load_path()` loop of `identify_package_env(where::PkgId, name)`. -/
 def identify_where_loop (o : LOps X Y E D CI CF V) (wh : PkgId) (name : Bytes) :
@@ -3094,7 +3267,7 @@ def identify_where_loop (o : LOps X Y E D CI CF V) (wh : PkgId) (name : Bytes) :
       if pkgid.uuid.isSome then return some (pkgid, env) else return none
 
 /--
-Julia source: base/loading.jl:359-404 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:383-436 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function identify_package_env(where::PkgId, name::String)
     # Special cases
@@ -3108,7 +3281,7 @@ function identify_package_env(where::PkgId, name::String)
 
     # Check if we have a cached answer for this
     assert_havelock(require_lock)
-    cache = LOADING_CACHE[]
+    cache = loading_cache()
     cache_key = (where, name)
     if cache !== nothing
         pkg_env = get(cache.identified_where, cache_key, missing)
@@ -3129,11 +3302,19 @@ function identify_package_env(where::PkgId, name::String)
         # that we've found `where` but it did not have the required dependency. We terminate the search.
         break
     end
-    if pkg_env === nothing && is_stdlib(where)
+    if pkg_env === nothing
         # if not found it could be that manifests are from a different julia version/commit
         # where stdlib dependencies have changed, so look up deps based on the stdlib Project.toml
         # as a fallback
-        pkg_env = identify_stdlib_project_dep(where, name)
+        if is_stdlib(where)
+            pkg_env = identify_stdlib_project_dep(where, name)
+        else
+            # or that `where` is an extension of a stdlib that is not in the manifests
+            triggers = get(EXT_PRIMED, where, nothing)
+            if triggers !== nothing && is_stdlib(triggers[1])
+                pkg_env = identify_stdlib_project_dep(triggers[1], name, #=ext=#true)
+            end
+        end
     end
 
     # Cache the result
@@ -3155,7 +3336,7 @@ def identify_package_env_PkgId (o : LOps X Y E D CI CF V) (wh : PkgId) (name : B
     return (← identify_package_env_Nothing o name).map fun (p, e) => (p, some e)
   -- Check if we have a cached answer for this
   assert_havelock o
-  let cache := (← getW o).loading_cache
+  let cache := loading_cache (← getW o)
   let cache_key := (wh, name)
   if let some c := cache then
     if let some pkg_env := c.identified_where.get cache_key then
@@ -3163,11 +3344,19 @@ def identify_package_env_PkgId (o : LOps X Y E D CI CF V) (wh : PkgId) (name : B
   -- Main part: Search through all environments in the load path to see if we have
   -- a matching entry.
   let mut pkg_env ← identify_where_loop o wh name (← load_path o)
-  if pkg_env.isNone && (← is_stdlib o wh) then
+  if pkg_env.isNone then
     -- if not found it could be that manifests are from a different julia version/commit
     -- where stdlib dependencies have changed, so look up deps based on the stdlib Project.toml
     -- as a fallback
-    pkg_env ← identify_stdlib_project_dep o wh name
+    if ← is_stdlib o wh then
+      pkg_env ← identify_stdlib_project_dep o wh name
+    else
+      -- or that `where` is an extension of a stdlib that is not in the manifests
+      let triggers := (← getW o).ext_primed.get wh
+      if let some triggers := triggers then
+        let parent ← firstTrigger o triggers
+        if ← is_stdlib o parent then
+          pkg_env ← identify_stdlib_project_dep o parent name true
   -- Cache the result
   if cache.isSome then
     modifyCache o fun c => { c with identified_where := c.identified_where.set cache_key pkg_env }
@@ -3243,11 +3432,11 @@ def locate_explicit_loop (o : LOps X Y E D CI CF V) (pkg : PkgId) (stopenv : Opt
       locate_explicit_loop o pkg stopenv rest
 
 /--
-Julia source: base/loading.jl:480-538 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:518-576 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function locate_package_env(pkg::PkgId, stopenv::Union{String, Nothing}=nothing)::Union{Nothing,Tuple{PkgLoadSpec, String}}
     assert_havelock(require_lock)
-    cache = LOADING_CACHE[]
+    cache = loading_cache()
     if cache !== nothing
         specenv = get(cache.located, (pkg, stopenv), missing)
         specenv === missing || return specenv
@@ -3309,7 +3498,7 @@ end
 def locate_package_env (o : LOps X Y E D CI CF V) (pkg : PkgId) (stopenv : Option Bytes := none) :
     LM o (Option (PkgLoadSpec × Bytes)) := do
   assert_havelock o
-  let cache := (← getW o).loading_cache
+  let cache := loading_cache (← getW o)
   if let some c := cache then
     if let some specenv := c.located.get (pkg, stopenv) then
       return specenv
@@ -3380,11 +3569,115 @@ def locate_package (o : LOps X Y E D CI CF V) (pkg : PkgId) (stopenv : Option By
   | none => return none
   | some specenv => return some specenv.1.path
 
+/-! ## Packages resolved by the parent precompile driver -/
+
 /--
-Julia source: base/loading.jl:561-568 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:2866-2884 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+function PreresolvedTable(entries::Vector{PreresolvedPkg})
+    names = Dict{Tuple{PkgId,String},PkgId}()
+    specs = Dict{PkgId,PkgLoadSpec}()
+    cachefiles = Dict{PkgId,String}()
+    exts = Dict{PkgId,Vector{Pair{String,Vector{PkgId}}}}()
+    pinned = Pair{PkgId,UInt128}[]
+    for e in entries
+        for dep in e.deps
+            names[(e.pkg, dep.name)] = dep
+        end
+        e.spec === nothing || (specs[e.pkg] = e.spec)
+        e.cachefile === nothing || (cachefiles[e.pkg] = e.cachefile)
+        e.exts === nothing || (exts[e.pkg] = e.exts)
+        e.build_id == 0 || push!(pinned, e.pkg => e.build_id)
+    end
+    return PreresolvedTable(entries, copy(LOAD_PATH), copy(DEPOT_PATH), names, specs, cachefiles, exts, pinned)
+end
+
+const PRERESOLVED = Ref{Union{Nothing,PreresolvedTable}}(nothing) # protected by require_lock
+```
+-/
+def PreresolvedTable_new (o : LOps X Y E D CI CF V) (entries : List PreresolvedPkg) :
+    LM o PreresolvedTable := do
+  let w ← getW o
+  let table : PreresolvedTable :=
+    { entries, load_path := w.LOAD_PATH, depot_path := w.depot_path,
+      names := [], specs := [], cachefiles := [], exts := [], pinned := [] }
+  return entries.foldl (fun t e => { t with
+    names := e.deps.foldl (fun names dep => names.set (e.pkg, dep.name) dep) t.names
+    specs := match e.spec with | none => t.specs | some spec => t.specs.set e.pkg spec
+    cachefiles := match e.cachefile with
+      | none => t.cachefiles
+      | some cachefile => t.cachefiles.set e.pkg cachefile
+    exts := match e.exts with | none => t.exts | some exts => t.exts.set e.pkg exts
+    pinned := if e.build_id == JInt.lit .u128 0 then t.pinned else t.pinned ++ [(e.pkg, e.build_id)] }) table
+
+/--
+Julia source: base/loading.jl:2886-2891 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+function preresolved_table()
+    table = PRERESOLVED[]
+    table === nothing && return nothing
+    (LOAD_PATH == table.load_path && DEPOT_PATH == table.depot_path) || return nothing
+    return table
+end
+```
+-/
+def preresolved_table (w : World X D CI CF) : Option PreresolvedTable :=
+  match w.preresolved with
+  | none => none
+  | some table =>
+    if w.LOAD_PATH == table.load_path && w.depot_path == table.depot_path then some table else none
+
+/--
+Julia source: base/loading.jl:2893-2900 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+const NO_PINNED_BUILDS = Pair{PkgId,UInt128}[]
+
+# The builds the parent has loaded, which are "set in stone": a cache file is used only if
+# it agrees with them.
+function pinned_builds()
+    table = PRERESOLVED[]
+    return table === nothing ? NO_PINNED_BUILDS : table.pinned
+end
+```
+-/
+def pinned_builds (w : World X D CI CF) : List (PkgId × U128) :=
+  match w.preresolved with
+  | none => []
+  | some table => table.pinned
+
+/--
+Julia source: base/loading.jl:2902-2910 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+# What a precompile process started from here inherits.
+function preresolved_entries()
+    @lock require_lock begin
+        table = PRERESOLVED[]
+        table === nothing && return PreresolvedPkg[]
+        preresolved_table() === nothing || return table.entries
+        return PreresolvedPkg[PreresolvedPkg(pkg, PkgId[], nothing, nothing, build_id, nothing) for (pkg, build_id) in table.pinned]
+    end
+end
+```
+-/
+def preresolved_entries (o : LOps X Y E D CI CF V) : LM o (List PreresolvedPkg) := withLock o do
+  let w ← getW o
+  match w.preresolved with
+  | none => return []
+  | some table =>
+    if (preresolved_table w).isSome then return table.entries
+    return table.pinned.map fun (pkg, build_id) =>
+      { pkg, deps := [], spec := none, cachefile := none, build_id, exts := none }
+
+/--
+Julia source: base/loading.jl:599-611 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function locate_package_load_spec(pkg::PkgId, stopenv::Union{String, Nothing}=nothing)::Union{Nothing,PkgLoadSpec}
     @lock require_lock begin
+        table = stopenv === nothing ? preresolved_table() : nothing
+        if table !== nothing
+            spec = get(table.specs, pkg, nothing)
+            spec === nothing || return spec
+        end
         specenv = locate_package_env(pkg, stopenv)
         specenv === nothing && return nothing
         specenv[1]
@@ -3395,18 +3688,23 @@ end
 -/
 def locate_package_load_spec (o : LOps X Y E D CI CF V) (pkg : PkgId) (stopenv : Option Bytes := none) :
     LM o (Option PkgLoadSpec) := withLock o do
+  let w ← getW o
+  let table := if stopenv.isNone then preresolved_table w else none
+  if let some table := table then
+    if let some spec := table.specs.get pkg then return some spec
   let specenv ← locate_package_env o pkg stopenv
   match specenv with
   | none => return none
   | some specenv => return some specenv.1
 
 /--
-Julia source: base/loading.jl:3027-3031 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:3293-3298 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 mutable struct PkgOrigin
     path::Union{String,Nothing}
     cachepath::Union{String,Nothing}
     version::Union{VersionNumber,Nothing}
+    revision::Union{String,Nothing}
 end
 ```
 -/
@@ -3414,14 +3712,15 @@ structure PkgOrigin (Version : Type) where
   path : Option Bytes
   cachepath : Option Bytes
   version : Option Version
+  revision : Option Bytes
 
 /--
-Julia source: base/loading.jl:3032-3032 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:3299-3299 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
-PkgOrigin() = PkgOrigin(nothing, nothing, nothing)
+PkgOrigin() = PkgOrigin(nothing, nothing, nothing, nothing)
 ```
 -/
-def PkgOrigin_new {Version : Type} : PkgOrigin Version := ⟨none, none, none⟩
+def PkgOrigin_new {Version : Type} : PkgOrigin Version := ⟨none, none, none, none⟩
 
 /-- The `pkgorigins::Dict{PkgId,PkgOrigin}` global (`base/loading.jl:3300`) is accessed
 through typed state operations. `get` returns `nothing` for an absent key; `set` replaces the
@@ -3566,7 +3865,7 @@ def get_pkgversion_from_path (o : LOps X Y E D CI CF V) (path : Bytes) : LM o (O
     let d ← parsed_toml o project_file
     let v ← tget o d (lit "version")
     match v with
-    | some v => return some (← liftL o (o.VersionNumber_val (some (.str (← asString o v)))))
+    | some v => return some (← liftL o (o.VersionNumber_String (← asString o v)))
     | none => return none
   | .inl _ => return none
 
@@ -3623,6 +3922,83 @@ def pkgversion {Mod : Type} (o : LOps X Y E D CI CF V) (moduleroot : Mod → Mod
   if let some origin := pkgorigin then
     origins.set pkgid {origin with version := version}
   return version
+
+/--
+Julia source: base/loading.jl:722-747 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+"""
+    pkgrevision(m::Module)
+
+If the module `m` belongs to a package that was added from a git repository at a
+specific revision (e.g. with `Pkg.add(url=..., rev="main")`), return that revision
+as recorded in the manifest of the environment the package was loaded from, at the
+time it was loaded.
+Otherwise return `nothing`.
+
+The revision is returned as it was given when the package was added (a branch, tag
+or commit), not resolved to the commit that is checked out.
+
+!!! compat "Julia 1.15"
+    This function was introduced in Julia 1.15.
+"""
+function pkgrevision(m::Module)
+    @lock require_lock begin
+        pkg = PkgId(moduleroot(m))
+        triggers = get(EXT_PRIMED, pkg, nothing)
+        triggers === nothing || (pkg = triggers[1])
+        pkgorigin = get(pkgorigins, pkg, nothing)
+        pkgorigin === nothing && return nothing
+        return pkgorigin.revision
+    end
+end
+
+```
+-/
+def pkgrevision {Mod : Type} (o : LOps X Y E D CI CF V) (moduleroot : Mod → Mod)
+    (jl_module_uuid : Mod → U64 × U64) (nameof_moduleroot : Mod → Bytes)
+    (origins : PkgOriginOps o V) (m : Mod) : LM o (Option Bytes) := withLock o do
+  let pkg := JuliaLean.base.pkgid.PkgId_Module jl_module_uuid nameof_moduleroot (moduleroot m)
+  let pkg ← match (← getW o).ext_primed.get pkg with
+    | none => pure pkg
+    | some triggers => firstTrigger o triggers
+  match ← origins.get pkg with
+  | none => return none
+  | some pkgorigin => return pkgorigin.revision
+
+/--
+Julia source: base/loading.jl:748-761 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+function get_pkgrevision_from_env(pkg::PkgId, path::String)
+    pkg.uuid === nothing && return nothing
+    haskey(EXT_PRIMED, pkg) && return nothing
+    specenv = locate_package_env(pkg)
+    specenv === nothing && return nothing
+    spec, env = specenv
+    # The package may have been loaded from a path other than the one the load path gives.
+    spec.path == path || return nothing
+    project_file = env_project_file(env)
+    project_file isa String || return nothing
+    entry = explicit_manifest_entry(project_file, pkg)
+    entry === nothing && return nothing
+    return get(entry, "repo-rev", nothing)::Union{Nothing, String}
+end
+```
+-/
+def get_pkgrevision_from_env (o : LOps X Y E D CI CF V) (pkg : PkgId) (path : Bytes) :
+    LM o (Option Bytes) := do
+  if pkg.uuid.isNone then return none
+  if ((← getW o).ext_primed.get pkg).isSome then return none
+  match ← locate_package_env o pkg with
+  | none => return none
+  | some (spec, env) =>
+    -- The package may have been loaded from a path other than the one the load path gives.
+    if spec.path != path then return none
+    match ← env_project_file o env with
+    | .inl _ => return none
+    | .inr project_file =>
+      match ← explicit_manifest_entry o project_file pkg with
+      | none => return none
+      | some entry => asStringOpt o (← tget o entry (lit "repo-rev"))
 
 /--
 Julia source: base/loading.jl:348-359 @ fde6b21ac586989298989da029d63d1825c4ae6a
@@ -3729,7 +4105,7 @@ def find_source_file_installed (o : LOps X Y E D CI CF V) (path : Bytes) : LM o 
 
 -- UNTRANSLATED
 -- `init_debuginfo_source_paths` passes paths to codegen (`ccall(:jl_set_debuginfo_source_paths, …)`)
--- Source: base/loading.jl:1352-1365 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:1448-1465 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- # Let codegen map the source paths recorded in the system image (see `find_source_file`
 -- # and `fixup_stdlib_path`) onto the installed sources, so that the debug info of
 -- # JIT-compiled code refers to files that exist on this machine.
@@ -3742,6 +4118,10 @@ def find_source_file_installed (o : LOps X Y E D CI CF V) (path : Bytes) : LM o 
 --     isempty(DATAROOT) || push!(paths, DATAROOT * "julia/", share)
 --     push!(paths, "", joinpath(share, "base"))
 --     ccall(:jl_set_debuginfo_source_paths, Cvoid, (Any,), Core.svec(paths...))
+-- end
+-- 
+-- function uninit_debuginfo_source_paths()
+--     ccall(:jl_set_debuginfo_source_paths, Cvoid, (Any,), Core.svec())
 -- end
 -- 
 -- /Source
@@ -3801,15 +4181,12 @@ def ExtensionId_new (id parentid : PkgId) (n_total_triggers ntriggers : JInt64) 
 def dormitory_push (o : LOps X Y E D CI CF V) (key : PkgId) (gid : Nat) : LM o Unit :=
   modifyW o fun w => { w with ext_dormitory := w.ext_dormitory.set key (((w.ext_dormitory.get key).getD []) ++ [gid]) }
 
-/-- The `for trigger in triggers` loop of `_insert_extension_triggers`; `trigger_ids` is the
-vector stored in `EXT_PRIMED[extid]`. -/
-def ext_triggers_loop (o : LOps X Y E D CI CF V) (extid : PkgId) (totaldeps : TOMLDictRef) (gid : Nat)
-    (trigger_ids : List PkgId) : List Bytes → LM o Unit
+/-- The `for trigger_id in triggers` loop of `prime_extension`; `trigger_ids` is the vector stored
+in `EXT_PRIMED[id]`. -/
+def ext_triggers_loop (o : LOps X Y E D CI CF V) (extid : PkgId) (gid : Nat)
+    (trigger_ids : List PkgId) : List PkgId → LM o Unit
   | [] => pure ()
-  | trigger :: rest => do
-    -- TODO: Better error message if this lookup fails?
-    let uuid_trigger ← UUIDof o (← asString o (← tgetindex o totaldeps trigger))
-    let trigger_id := JuliaLean.base.pkgid.PkgId_UUID id uuid_trigger trigger
+  | trigger_id :: rest => do
     let trigger_ids := trigger_ids ++ [trigger_id]
     modifyW o fun w => { w with ext_primed := w.ext_primed.set extid trigger_ids }
     let w ← getW o
@@ -3818,62 +4195,76 @@ def ext_triggers_loop (o : LOps X Y E D CI CF V) (extid : PkgId) (totaldeps : TO
     else
       modifyW o fun w => { w with ext_ids := List.mapIdx (fun i e =>
         if i == gid then { e with ntriggers := JInt.wrap .i64 (e.ntriggers.val - 1) } else e) w.ext_ids }
-    ext_triggers_loop o extid totaldeps gid trigger_ids rest
+    ext_triggers_loop o extid gid trigger_ids rest
+
+/-- `prime_extension(parent, ext, triggers)` (`loading.jl:1960-1979`), quoted with its caller
+below. -/
+def prime_extension (o : LOps X Y E D CI CF V) (parent : PkgId) (ext : Bytes)
+    (triggers : List PkgId) : LM o Unit := do
+  let pu ← match parent.uuid with
+    | some u => pure u
+    | none => throwL o .typeError
+  let extid := JuliaLean.base.pkgid.PkgId_UUID id (uuid5 o pu ext) ext
+  let w ← getW o
+  if (w.ext_primed.get extid).isSome || w.loaded_modules.contains extid then
+    return -- extension is already primed or loaded, don't add it again
+  modifyW o fun w => { w with ext_primed := w.ext_primed.set extid [parent] }
+  let n := JInt.wrap .i64 (1 + triggers.length)
+  let gid := (← getW o).ext_ids.length
+  modifyW o fun w => { w with ext_ids := w.ext_ids ++ [ExtensionId_new extid parent n n] }
+  dormitory_push o parent gid
+  ext_triggers_loop o extid gid [parent] triggers
+
+/-- `PkgId[PkgId(UUID(totaldeps[trigger]::String), trigger) for trigger in triggers]`. -/
+def triggerPkgIds (o : LOps X Y E D CI CF V) (totaldeps : TOMLDictRef) : List Bytes → LM o (List PkgId)
+  | [] => pure []
+  | trigger :: rest => do
+    let uuid ← UUIDof o (← asString o (← tgetindex o totaldeps trigger))
+    return JuliaLean.base.pkgid.PkgId_UUID id uuid trigger :: (← triggerPkgIds o totaldeps rest)
 
 /-- The `for (ext, triggers) in extensions` loop of `_insert_extension_triggers`. -/
 def ext_extensions_loop (o : LOps X Y E D CI CF V) (parent : PkgId) (totaldeps : TOMLDictRef) :
     List (Bytes × Val X) → LM o Unit
   | [] => pure ()
   | (ext, triggers) :: rest => do
-    let triggers ← asExtsArg o triggers
-    let triggers := match triggers with
+    let triggers := match ← asExtsArg o triggers with
       | .str s => [s]
       | .strs ss => ss
-    let pu ← match parent.uuid with
-      | some u => pure u
-      | none => throwL o .typeError
-    let extid := JuliaLean.base.pkgid.PkgId_UUID id (uuid5 o pu ext) ext
-    let w ← getW o
-    if (w.ext_primed.get extid).isSome || w.loaded_modules.contains extid then
-      -- extension is already primed or loaded, don't add it again
-      ext_extensions_loop o parent totaldeps rest
-    else
-      modifyW o fun w => { w with ext_primed := w.ext_primed.set extid [parent] }
-      let n := JInt.wrap .i64 (1 + triggers.length)
-      let gid := (← getW o).ext_ids.length
-      modifyW o fun w => { w with ext_ids := w.ext_ids ++ [ExtensionId_new extid parent n n] }
-      dormitory_push o parent gid
-      ext_triggers_loop o extid totaldeps gid [parent] triggers
-      ext_extensions_loop o parent totaldeps rest
+    -- TODO: Better error message if this lookup fails?
+    prime_extension o parent ext (← triggerPkgIds o totaldeps triggers)
+    ext_extensions_loop o parent totaldeps rest
 
 /--
-Julia source: base/loading.jl:1838-1864 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:1951-1980 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function _insert_extension_triggers(parent::PkgId, extensions::Dict{String, Any}, totaldeps::Dict{String, Any})
     for (ext, triggers) in extensions
         triggers = triggers::Union{String, Vector{String}}
         triggers isa String && (triggers = [triggers])
-        id = PkgId(uuid5(parent.uuid::UUID, ext), ext)
-        if haskey(EXT_PRIMED, id) || haskey(Base.loaded_modules, id)
-            continue  # extension is already primed or loaded, don't add it again
-        end
-        EXT_PRIMED[id] = trigger_ids = PkgId[parent]
-        gid = ExtensionId(id, parent, 1 + length(triggers), 1 + length(triggers))
-        trigger1 = get!(Vector{ExtensionId}, EXT_DORMITORY, parent)
-        push!(trigger1, gid)
-        for trigger in triggers
-            # TODO: Better error message if this lookup fails?
-            uuid_trigger = UUID(totaldeps[trigger]::String)
-            trigger_id = PkgId(uuid_trigger, trigger)
-            push!(trigger_ids, trigger_id)
-            if !haskey(Base.loaded_modules, trigger_id) || haskey(package_locks, trigger_id)
-                trigger1 = get!(Vector{ExtensionId}, EXT_DORMITORY, trigger_id)
-                push!(trigger1, gid)
-            else
-                gid.ntriggers -= 1
-            end
+        # TODO: Better error message if this lookup fails?
+        prime_extension(parent, ext, PkgId[PkgId(UUID(totaldeps[trigger]::String), trigger) for trigger in triggers])
+    end
+end
+
+function prime_extension(parent::PkgId, ext::String, triggers::Vector{PkgId})
+    id = PkgId(uuid5(parent.uuid::UUID, ext), ext)
+    if haskey(EXT_PRIMED, id) || haskey(Base.loaded_modules, id)
+        return  # extension is already primed or loaded, don't add it again
+    end
+    EXT_PRIMED[id] = trigger_ids = PkgId[parent]
+    gid = ExtensionId(id, parent, 1 + length(triggers), 1 + length(triggers))
+    trigger1 = get!(Vector{ExtensionId}, EXT_DORMITORY, parent)
+    push!(trigger1, gid)
+    for trigger_id in triggers
+        push!(trigger_ids, trigger_id)
+        if !haskey(Base.loaded_modules, trigger_id) || haskey(package_locks, trigger_id)
+            trigger1 = get!(Vector{ExtensionId}, EXT_DORMITORY, trigger_id)
+            push!(trigger1, gid)
+        else
+            gid.ntriggers -= 1
         end
     end
+    return
 end
 
 ```
@@ -3908,7 +4299,7 @@ def expand_deps_list (o : LOps X Y E D CI CF V) (d : TOMLDictRef) (deps' : List 
 
 /-- `x::Union{Vector{String}, Dict{String,Any}}`, expanded to a `Dict` by `expand_deps_list`. -/
 def expandedDeps (o : LOps X Y E D CI CF V) (d : TOMLDictRef) (x : Val X) : LM o TOMLDictRef := do
-  match ← asStanza o (some x) with
+  match ← manifest_dep_names o (some x) with
   | .dict r => pure r
   | .names ns => expand_deps_list o d ns
   | .nothing => throwL o .typeError
@@ -3936,9 +4327,9 @@ def ext_manifest_entries_loop (o : LOps X Y E D CI CF V) (d : TOMLDictRef) (pkg 
         | some extensions =>
           let weakdeps ← tgetOrNew o entry (lit "weakdeps")
           let deps ← tgetOrNew o entry (lit "deps")
-          -- `::Union{Vector{String}, Dict{String,Any}}` of both, then `expand_deps_list`
-          let _ ← asStanza o (some weakdeps)
-          let _ ← asStanza o (some deps)
+          -- `manifest_dep_names` and `::Union{Vector{String}, Dict{String,Any}}` of both, then `expand_deps_list`
+          let _ ← manifest_dep_names o (some weakdeps)
+          let _ ← manifest_dep_names o (some deps)
           let weakdeps ← expandedDeps o d weakdeps
           let deps ← expandedDeps o d deps
           let total_deps ← tmerge o weakdeps deps
@@ -3998,7 +4389,7 @@ def insert_extension_triggers_step (o : LOps X Y E D CI CF V) (env : Bytes) (pkg
         return r.getD false
 
 /--
-Julia source: base/loading.jl:1761-1837 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:1874-1950 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function insert_extension_triggers(env::String, pkg::PkgId)::Union{Nothing,Missing}
     project_file = env_project_file(env)
@@ -4043,8 +4434,8 @@ function insert_extension_triggers(env::String, pkg::PkgId)::Union{Nothing,Missi
                     end
                     extensions = get(entry, "extensions", nothing)::Union{Nothing, Dict{String, Any}}
                     extensions === nothing && return
-                    weakdeps = get(Dict{String, Any}, entry, "weakdeps")::Union{Vector{String}, Dict{String,Any}}
-                    deps = get(Dict{String, Any}, entry, "deps")::Union{Vector{String}, Dict{String,Any}}
+                    weakdeps = manifest_dep_names(get(Dict{String, Any}, entry, "weakdeps"))::Union{Vector{String}, Dict{String,Any}}
+                    deps = manifest_dep_names(get(Dict{String, Any}, entry, "deps"))::Union{Vector{String}, Dict{String,Any}}
 
                     function expand_deps_list(deps′::Vector{String})
                         deps′_expanded = Dict{String, Any}()
@@ -4085,10 +4476,18 @@ def insert_extension_triggers_env (o : LOps X Y E D CI CF V) (env : Bytes) (pkg 
 partial_fixpoint
 
 /--
-Julia source: base/loading.jl:1753-1760 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:1858-1873 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function insert_extension_triggers(pkg::PkgId)
     pkg.uuid === nothing && return
+    table = preresolved_table()
+    exts = table === nothing ? nothing : get(table.exts, pkg, nothing)
+    if exts !== nothing
+        for (ext, triggers) in exts
+            prime_extension(pkg, ext, triggers)
+        end
+        return
+    end
     path_env_loc = locate_package_env(pkg)
     path_env_loc === nothing && return
     _, env_loc = path_env_loc
@@ -4099,6 +4498,11 @@ end
 -/
 def insert_extension_triggers_PkgId (o : LOps X Y E D CI CF V) (pkg : PkgId) : LM o Unit := do
   if pkg.uuid.isNone then return
+  if let some table := preresolved_table (← getW o) then
+    if let some exts := table.exts.get pkg then
+      for (ext, triggers) in exts do
+        prime_extension o pkg ext triggers
+      return
   let path_env_loc ← locate_package_env o pkg
   match path_env_loc with
   | none => return
@@ -4906,10 +5310,10 @@ def record_compiletime_preference (o : LOps X Y E D CI CF V) (uuid : UUID) (key 
 /-- Adapters for Base's cache-coverage C calls and once-per-process sysimage source inventory.
 
 `jl_match_cache_coverage` and `jl_sysimage_coverage_config` are defined in
-`src/coverage.c:30-42`; `jl_image_coverage_config` is at `src/coverage.c:19-25`.
-`jl_path_is_tracked_by` checks path-prefix boundaries at `src/coverage.c:142-157`.
+`src/coverage.c:32-42`; `jl_image_coverage_config` is at `src/coverage.c:19-25`.
+`jl_path_is_tracked_by` checks path-prefix boundaries at `src/coverage.c:142-172`.
 `jl_coverage_accept_plain_image` and `jl_coverage_plain_image_accepted` maintain the accepted
-build-id set at `src/coverage.c:277-294`. -/
+build-id set at `src/coverage.c:277-296`. -/
 structure CoverageOps (o : LOps X Y E D CI CF V) where
   codeCoverage : LM o JInt64
   mallocLog : LM o JInt64
@@ -4926,9 +5330,9 @@ structure CoverageOps (o : LOps X Y E D CI CF V) where
   isDebugBuild : Bool
 
 /--
-Julia source: base/loading.jl:2003-2008 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:2119-2124 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
-# The tracked path if this process collects `@path` coverage with instrumented images.
+# The tracked paths if this process collects `@path` coverage with instrumented images.
 function current_coverage_path()
     opts = JLOptions()
     opts.code_coverage == 3 && opts.malloc_log == 0 || return nothing
@@ -4998,7 +5402,7 @@ def CacheFlags_fromInt (o : LOps X Y E D CI CF V) (coverageOps : CoverageOps o)
     (flags : JInt64) : LM o CacheFlags := do
   pure (CacheFlags_fromUInt8 (← coverageOps.convertUInt8 flags))
 
-/-- The `jl_cache_flags()` C runtime call, defined in `src/staticdata_utils.c:576-614`. -/
+/-- The `jl_cache_flags()` C runtime call, defined in `src/staticdata_utils.c:578-588`. -/
 structure CacheFlagsRuntimeOps (o : LOps X Y E D CI CF V) where
   jlCacheFlags : LM o (JInt .u8)
 
@@ -5204,14 +5608,29 @@ def path_is_tracked (o : LOps X Y E D CI CF V) (ops : CoverageOps o)
     (path tracked : Bytes) : LM o Bool :=
   ops.pathIsTrackedBy path tracked
 
-/-- `any(dir -> path_is_tracked(dir, tracked) || path_is_tracked(tracked, dir), dirs)`. -/
-def tracked_dir_loop (o : LOps X Y E D CI CF V) (ops : CoverageOps o) (tracked : Bytes) :
+/-- `split(tracked, sep; keepempty=false)` for the ASCII separator `sep`. -/
+def splitPathList (sep : UInt8) (tracked : Bytes) : List Bytes :=
+  let (parts, last) := tracked.foldr (fun b (parts, current) =>
+    if b == sep then (current :: parts, []) else (parts, b :: current)) ([], [])
+  (last :: parts).filter fun part => !part.isEmpty
+
+/-- `any(entry -> path_is_tracked(String(entry), dir), entries)`. -/
+def tracked_entry_loop (o : LOps X Y E D CI CF V) (ops : CoverageOps o) (dir : Bytes) :
     List Bytes → LM o Bool
   | [] => pure false
+  | entry :: rest => do
+    if ← path_is_tracked o ops entry dir then return true
+    tracked_entry_loop o ops dir rest
+
+/-- `any(dir -> path_is_tracked(dir, tracked) || any(entry -> path_is_tracked(String(entry), dir),
+entries), dirs)`. -/
+def tracked_dir_loop (o : LOps X Y E D CI CF V) (ops : CoverageOps o) (tracked : Bytes)
+    (entries : List Bytes) : List Bytes → LM o Bool
+  | [] => pure false
   | dir :: rest => do
-    let underDir ← path_is_tracked o ops dir tracked
-    if underDir || (← path_is_tracked o ops tracked dir) then return true
-    tracked_dir_loop o ops tracked rest
+    if ← path_is_tracked o ops dir tracked then return true
+    if ← tracked_entry_loop o ops dir entries then return true
+    tracked_dir_loop o ops tracked entries rest
 
 /-- `any(file -> path_is_tracked(file, tracked), files)`. -/
 def tracked_file_loop (o : LOps X Y E D CI CF V) (ops : CoverageOps o) (tracked : Bytes) :
@@ -5222,7 +5641,7 @@ def tracked_file_loop (o : LOps X Y E D CI CF V) (ops : CoverageOps o) (tracked 
     tracked_file_loop o ops tracked rest
 
 /--
-Julia source: base/loading.jl:2076-2102 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:2192-2219 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # The sources of the system image, whose code package images can inline: Base and
 # the Compiler name their files relative to the installed sources, other modules as
@@ -5248,7 +5667,8 @@ function tracked_path_overlaps_sysimage(tracked::String)
     sources = sysimage_sources()
     sources === nothing && return true
     dirs, files = sources
-    return any(dir -> path_is_tracked(dir, tracked) || path_is_tracked(tracked, dir), dirs) ||
+    entries = split(tracked, Sys.iswindows() ? ';' : ':'; keepempty=false)
+    return any(dir -> path_is_tracked(dir, tracked) || any(entry -> path_is_tracked(String(entry), dir), entries), dirs) ||
            any(file -> path_is_tracked(file, tracked), files)
 end
 ```
@@ -5258,7 +5678,8 @@ def tracked_path_overlaps_sysimage (o : LOps X Y E D CI CF V) (ops : CoverageOps
   match ← ops.sysimageSources with
   | none => return true
   | some (dirs, files) =>
-    if ← tracked_dir_loop o ops tracked dirs then return true
+    let entries := splitPathList (if o.sys.iswindows then 59 else 58) tracked
+    if ← tracked_dir_loop o ops tracked entries dirs then return true
     tracked_file_loop o ops tracked files
 
 /--
@@ -5352,7 +5773,7 @@ def cacheReasonDescriptions : AMap Bytes (CacheReasonCategory × Bytes) :=
   , (lit "preferences_changed", (.actionable, lit "package preferences changed"))
   , (lit "incompatible_header", (.wrongJulia, lit "incompatible cache header"))
   , (lit "julia_version", (.wrongJulia, lit "different Julia version"))
-  , (lit "syntax_version", (.wrongJulia, lit "different Julia syntax version"))
+  , (lit "syntax_version", (.wrongJulia, lit "different Julia edition"))
   , (lit "pkgid_mismatch", (.internal, lit "different package identifier"))
   , (lit "buildid_mismatch", (.internal, lit "different build identifier"))
   , (lit "dep_buildid_mismatch", (.internal, lit "different dependency build identifier"))
@@ -5379,7 +5800,7 @@ Julia source: base/loading.jl:5035-5035 @ fde6b21ac586989298989da029d63d1825c4ae
 record_reason(::Nothing, ::Symbol) = nothing
 ```
 -/
--- Source: base/loading.jl:4695 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5035 @ fde6b21ac586989298989da029d63d1825c4ae6a
 def record_reason_nothing (_reason : Bytes) : Unit := ()
 
 /--
@@ -5471,7 +5892,7 @@ Julia source: base/loading.jl:5108-5108 @ fde6b21ac586989298989da029d63d1825c4ae
 list_reasons(::Nothing; full::Bool=false) = ""
 ```
 -/
--- Source: base/loading.jl:4768 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5108 @ fde6b21ac586989298989da029d63d1825c4ae6a
 def list_reasons_nothing (_full : Bool := false) : Bytes := []
 
 /--
@@ -5502,6 +5923,16 @@ def in_package_store (o : LOps X Y E D CI CF V) (path : Bytes) : LM o Bool := do
   return false
 
 /--
+Julia source: base/loading.jl:5142-5143 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+# Check for stdlibs bundled with this Julia build.
+in_stdlib(path::String) = startswith(path, joinpath(Sys.STDLIB, ""))
+```
+-/
+def in_stdlib (o : LOps X Y E D CI CF V) (path : Bytes) : LM o Bool := do
+  startswith o path (← joinpath o [o.STDLIB, []])
+
+/--
 Julia source: base/loading.jl:5207-5209 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function cache_edition(ver::Tuple{Int, Int})
@@ -5524,46 +5955,49 @@ toml_egal(@nospecialize(A), @nospecialize(B)) = A === B
 def toml_egal_identity {A : Type} (egal : A → A → Bool) (a b : A) : Bool := egal a b
 
 /--
-Julia source: base/loading.jl:4868-4874 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:5216-5225 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
-function toml_egal(A::AbstractArray, B::AbstractArray)
-    axes(A) != axes(B) && return false
-    for (a, b) in zip(A, B)
-        !toml_egal(a, b) && return false
+
+# Restrict these methods to the container types produced by the TOML parser, so that
+# methods added by packages cannot invalidate the loading code through them.
+function toml_egal(A::Vector, B::Vector)
+    length(A) != length(B) && return false
+    for i in eachindex(A, B)
+        !toml_egal(A[i], B[i]) && return false
     end
     return true
 end
 ```
 -/
-def toml_egal_array {A B Axes Elem : Type} (o : LOps X Y E D CI CF V)
-    (axesLeft : A → LM o Axes) (axesRight : B → LM o Axes) (axesEq : Axes → Axes → Bool)
-    (foreachZip : A → B → (Elem → Elem → LM o Bool) → LM o Bool)
+def toml_egal_array {A B Elem : Type} (o : LOps X Y E D CI CF V)
+    (elemsLeft : A → List Elem) (elemsRight : B → List Elem)
     (egal : Elem → Elem → LM o Bool) (left : A) (right : B) : LM o Bool := do
-  if !axesEq (← axesLeft left) (← axesRight right) then return false
-  foreachZip left right egal
+  if (elemsLeft left).length != (elemsRight right).length then return false
+  for (x, y) in (elemsLeft left).zip (elemsRight right) do
+    if !(← egal x y) then return false
+  return true
 
 /--
-Julia source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:5227-5234 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
-function toml_egal(A::AbstractDict, B::AbstractDict)
-    isa(A,IdDict) != isa(B,IdDict) && return false
-    length(A)::Int != length(B)::Int && return false
-    for pair in A
-        !in(pair, B, toml_egal) && return false
+function toml_egal(A::Dict{String,Any}, B::Dict{String,Any})
+    length(A) != length(B) && return false
+    for (k, v) in A
+        haskey(B, k) || return false
+        !toml_egal(v, B[k]) && return false
     end
     return true
 end
 ```
 -/
 def toml_egal_dict {Dict Key Value : Type} (o : LOps X Y E D CI CF V)
-    (isIdDict : Dict → Bool) (dictLength : Dict → LM o JInt64)
-    (pairs : Dict → LM o (List (Key × Value)))
-    (containsPair : Dict → Key × Value → (Value → Value → LM o Bool) → LM o Bool)
+    (dictLength : Dict → JInt64) (pairs : Dict → List (Key × Value))
+    (lookup : Dict → Key → LM o (Option Value))
     (egal : Value → Value → LM o Bool) (left right : Dict) : LM o Bool := do
-  if isIdDict left != isIdDict right then return false
-  if (← dictLength left) != (← dictLength right) then return false
-  for pair in (← pairs left) do
-    if !(← containsPair right pair egal) then return false
+  if dictLength left != dictLength right then return false
+  for (k, v) in pairs left do
+    let some other ← lookup right k | return false
+    if !(← egal v other) then return false
   return true
 
 /-- IOStream and IOBuffer adapters for the image-target binary format. -/
@@ -5782,8 +6216,8 @@ def cacheFlagParameterLoop {Leaf : Type} (o : LOps X Y E D CI CF V)
   | [] => pure params
   | parameter :: rest => do
     let args ← match parameter with
-      | .expr _ args => pure args
-      | _ => throwL o .typeError
+      | .expr "kw" args => pure args
+      | _ => throwL o (.argumentError "Malformed CacheFlags string")
     let key ← match args with
       | key :: _ => pure key
       | [] => throwL o .boundsError
@@ -5813,13 +6247,14 @@ def cacheFlagInteger {Leaf : Type} (o : LOps X Y E D CI CF V) (ops : CacheFlagPa
   | some value => return some (← ops.integerValue value)
 
 /--
-Julia source: base/loading.jl:2126-2145 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:2243-2263 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function Base.parse(::Type{CacheFlags}, s::AbstractString)
     e = Meta.parse(s)
     if !(e isa Expr && e.head === :call && length(e.args) == 2 &&
         e.args[1] === :CacheFlags &&
-        e.args[2] isa Expr && e.args[2].head == :parameters)
+        e.args[2] isa Expr && e.args[2].head == :parameters &&
+        all(p -> p isa Expr && p.head === :kw, e.args[2].args))
         throw(ArgumentError("Malformed CacheFlags string"))
     end
     params = Dict{Symbol, Any}(p.args[1] => p.args[2] for p in e.args[2].args)
@@ -5843,6 +6278,8 @@ def parse_CacheFlags {Leaf : Type} (o : LOps X Y E D CI CF V)
   let expr ← ops.metaParse source
   let parameters ← match expr with
     | .expr "call" [.symbol "CacheFlags", .expr "parameters" arguments] =>
+      if !arguments.all (fun p => match p with | .expr "kw" _ => true | _ => false) then
+        throwL o (.argumentError "Malformed CacheFlags string")
       cacheFlagParameterLoop o ops [] arguments
     | _ => throwL o (.argumentError "Malformed CacheFlags string")
   let usePkgimages ← cacheFlagBoolean o ops parameters (lit "use_pkgimages")
@@ -5967,7 +6404,7 @@ def compilecache_pidfile_path (o : LOps X Y E D CI CF V) (pathOps : CachePathOps
   let cachePath ← compilecache_path o pathOps coverageOps pkg [] (some flags) (some []) (some [])
   return cachePath ++ lit ".pidfile"
 
-/-- `jl_check_pkgimage_clones` (`src/processor.cpp:700-709`) returns `jl_nothing` when the
+/-- `jl_check_pkgimage_clones` (`src/processor.cpp:708-717`) returns `jl_nothing` when the
 encoded clone targets match and a rejection reason otherwise. -/
 structure CloneTargetOps (o : LOps X Y E D CI CF V) (Reason : Type) where
   checkPkgimageClones : Bytes → LM o (Option Reason)
@@ -5995,13 +6432,16 @@ abbrev CacheU64 := JInt .u64
 abbrev CacheU128 := JInt .u128
 abbrev CacheI32 := JInt .i32
 
-def JI_FLAG_PKGIMAGE : CacheU32 := JInt.lit .u32 1
+def JI_FLAG_INCREMENTAL : CacheU32 := JInt.lit .u32 1
 def JI_FLAG_SPLIT : CacheU32 := JInt.lit .u32 2
 
-structure CacheHeaderProbe where
-  status : CacheI32
+/-- The fields of `JIHeader` (`loading.jl:4323-4352`) that Base reads. The other fields are used
+only by the image loader in C. -/
+structure JIHeader where
   flags : CacheU32
   checksum : CacheU32
+  payload_start : CacheU64
+  payload_size : CacheU64
 
 structure CacheFileStat where
   device : CacheU64
@@ -6028,10 +6468,14 @@ structure CacheHeaderIncludes where
   hash : CacheU32
   mtime : JuliaLean.base.float.FV .f64
   modpath : List Bytes
+  /-- Depot lookup stat, consumed by `any_includes_stale`. -/
+  stat : Option CacheFileStat := none
 
 /-- Adapters to `base/file.jl`, `base/iostream.jl`, `base/stat.jl`, and the C cache-header and
 CRC routines. Binary reads use the installed IOStream model, filesystem changes use the installed
-file model, and `readVerifyHeader` is `jl_read_verify_header` (`src/staticdata_utils.c:1052-1075`). -/
+file model, and `readVerifyIncrementalHeader` is `jl_read_verify_incremental_header`
+(`src/staticdata_utils.c:984-991`), which returns 0 (here `none`) for a bad header and for a
+system image. -/
 structure CacheIOOps (o : LOps X Y E D CI CF V) (Stream : Type) where
   openRead : Bytes → LM o Stream
   openReadWrite : Bytes → LM o Stream
@@ -6053,7 +6497,9 @@ structure CacheIOOps (o : LOps X Y E D CI CF V) (Stream : Type) where
   eof : Stream → LM o Bool
   crc32cStream : Stream → JInt64 → CacheU32 → LM o CacheU32
   crc32cPath : Bytes → CacheU32 → LM o CacheU32
-  readVerifyHeader : Stream → LM o CacheHeaderProbe
+  readVerifyIncrementalHeader : Stream → LM o (Option JIHeader)
+  /-- `read!(f, Ref{JIHeader}())`: reads the header without checking it. -/
+  readHeader : Stream → LM o JIHeader
   statPath : Bytes → LM o CacheFileStat
   statStream : Stream → LM o CacheFileStat
   /-- Recursive `rm(path; force=true, recursive=true)` from the installed file model. -/
@@ -6080,32 +6526,75 @@ structure CacheIOOps (o : LOps X Y E D CI CF V) (Stream : Type) where
   logDebug : Bytes → LM o Unit
 
 /--
-Julia source: base/loading.jl:4033-4046 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:4314-4365 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
-const JI_FLAG_PKGIMAGE::UInt32 = 1 << 0
+const JI_FLAG_INCREMENTAL::UInt32 = 1 << 0
 const JI_FLAG_SPLIT::UInt32 = 1 << 1
 
-function isvalid_cache_header(f::IOStream)
-    flags = Ref{UInt32}()
-    checksum = Ref{UInt32}()
-    err = ccall(:jl_read_verify_header, Cint, (Ptr{Cvoid}, Ptr{UInt32}, Ptr{UInt32}, Ptr{Int64}, Ptr{Int64}), f.ios, flags, checksum, Ref{Int64}(), Ref{Int64}())
+struct JIImageSection
+    offset::UInt64
+    size::UInt64
+end
 
-    if err == 0 && (flags[] & JI_FLAG_PKGIMAGE == 0)
-        @debug "Cache header was for a system image"
-        return nothing # We somehow read the header for a system image
-    end
-    return err == 0 ? checksum[] : nothing
+# NOTE: This struct must be kept in sync with jl_ji_header_t in src/staticdata_utils.c
+struct JIHeader
+    magic::NTuple{8, UInt8}
+    format_version::UInt16
+    bom::UInt16
+    pointer_size::UInt8
+    reserved::UInt8
+    header_size::UInt16
+    flags::UInt32
+    checksum::UInt32
+    compat::NTuple{128, UInt8}
+    preferred_base::UInt64
+    payload_start::UInt64
+    payload_size::UInt64
+    heap_size::UInt64
+    pointer_free_offset::UInt64
+    gvar_objects::UInt64
+    world::UInt64
+    typeinf_world::UInt64
+    gensym_counter::UInt64
+    imports::JIImageSection
+    auxdata::JIImageSection
+    strtab::JIImageSection
+    binds::JIImageSection
+    slides::JIImageSection
+    specials::JIImageSection
+    gvars::JIImageSection
+    fixup_types::JIImageSection
+    fixup_objs::JIImageSection
+    fptrs::JIImageSection
+end
+
+function read_cache_header(f::IOStream)
+    h = Ref{JIHeader}()
+    ok = ccall(:jl_read_verify_incremental_header, Cint, (Ptr{Cvoid}, Ref{JIHeader}), f.ios, h)
+    return ok != 0 ? h[] : nothing
+end
+
+function isvalid_cache_header(f::IOStream, flags::Ref{UInt32}=Ref{UInt32}())
+    h = read_cache_header(f)
+    h === nothing && return nothing
+    flags[] = h.flags
+    return h.checksum
 end
 ```
 -/
+def read_cache_header {Stream : Type} (o : LOps X Y E D CI CF V)
+    (ops : CacheIOOps o Stream) (stream : Stream) : LM o (Option JIHeader) :=
+  ops.readVerifyIncrementalHeader stream
+
+/-- `isvalid_cache_header(f, flags)`, quoted above. Callers that pass `flags` use the header
+itself here. -/
 def isvalid_cache_header {Stream : Type} (o : LOps X Y E D CI CF V)
     (ops : CacheIOOps o Stream) (stream : Stream) : LM o (Option CacheU32) := do
-  let header ← ops.readVerifyHeader stream
-  if header.status.val == 0 &&
-      JuliaLean.base.int.and_int header.flags JI_FLAG_PKGIMAGE == JInt.lit .u32 0 then
-    ops.logDebug (lit "Cache header was for a system image")
-    return none
-  return if header.status.val == 0 then some header.checksum else none
+  return (← read_cache_header o ops stream).map (·.checksum)
+
+/-- `header.flags & JI_FLAG_SPLIT != 0`: the cache was written with a separate object file. -/
+def JIHeader.isSplit (header : JIHeader) : Bool :=
+  JuliaLean.base.int.and_int header.flags JI_FLAG_SPLIT != JInt.lit .u32 0
 
 /--
 Julia source: base/loading.jl:4366-4366 @ fde6b21ac586989298989da029d63d1825c4ae6a
@@ -6213,10 +6702,10 @@ structure CacheHeaderIncludeOps (o : LOps X Y E D CI CF V) (Module : Type) where
   pkgIdOfModule : Module → LM o PkgId
 
 /--
-Julia source: base/loading.jl:4144-4146 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:4468-4470 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function CacheHeaderIncludes(dep_tuple::Tuple{Module, String, UInt64, UInt32, Float64})
-    return CacheHeaderIncludes(PkgId(dep_tuple[1]), dep_tuple[2:end]..., String[])
+    return CacheHeaderIncludes(PkgId(dep_tuple[1]), dep_tuple[2:end]..., String[], nothing)
 end
 ```
 -/
@@ -6225,7 +6714,7 @@ def cacheHeaderIncludesFromTuple {Module : Type} (o : LOps X Y E D CI CF V)
     (fileSize : CacheU64) (hash : CacheU32) (mtime : JuliaLean.base.float.FV .f64) :
     LM o CacheHeaderIncludes := do
   let id ← ops.pkgIdOfModule module
-  return ⟨id, filename, fileSize, hash, mtime, []⟩
+  return ⟨id, filename, fileSize, hash, mtime, [], none⟩
 
 def replaceDepotLoop (o : LOps X Y E D CI CF V) (path : Bytes) :
     List Bytes → LM o Bytes
@@ -6305,38 +6794,50 @@ inductive CacheDepotResolution where
   | found (depot : Bytes)
   deriving DecidableEq
 
-def resolveDepotLoop (o : LOps X Y E D CI CF V) (includePath : Bytes) :
-    List Bytes → LM o CacheDepotResolution
-  | [] => pure .noDepotFound
+def resolveDepotLoop {Stream : Type} (o : LOps X Y E D CI CF V) (ops : CacheIOOps o Stream)
+    (includePath : Bytes) : List Bytes → LM o (CacheDepotResolution × Option CacheFileStat)
+  | [] => pure (.noDepotFound, none)
   | depot :: rest => do
-    if ← liftL o (o.fs.ispath (← restore_depot_path o includePath depot)) then
-      return .found depot
-    resolveDepotLoop o includePath rest
+    let st ← ops.statPath (← restore_depot_path o includePath depot)
+    if st.isPath then return (.found depot, some st)
+    resolveDepotLoop o ops includePath rest
 
 /--
-Julia source: base/loading.jl:4175-4186 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:4499-4515 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
-function resolve_depot(inc::AbstractString, hint::Union{String, Nothing}=nothing)
-    startswith(inc, string("@depot", Filesystem.pathsep())) || return :not_relocatable
+resolve_depot(inc::AbstractString, hint::Union{String, Nothing}=nothing) = resolve_depot_stat(inc, hint)[1]
+
+# Return the depot and file stat for reuse by the caller.
+function resolve_depot_stat(inc::AbstractString, hint::Union{String, Nothing}=nothing)
+    startswith(inc, string("@depot", Filesystem.pathsep())) || return :not_relocatable, nothing
     # include_dependency() files usually live in the same depot as the source
     # files of their cache, so try that depot first.
-    if hint !== nothing && ispath(restore_depot_path(inc, hint))
-        return hint
+    if hint !== nothing
+        st = stat(restore_depot_path(inc, hint))
+        ispath(st) && return hint, st
     end
     for depot in DEPOT_PATH
-        ispath(restore_depot_path(inc, depot)) && return depot
+        st = stat(restore_depot_path(inc, depot))
+        ispath(st) && return depot, st
     end
-    return :no_depot_found
+    return :no_depot_found, nothing
 end
 ```
 -/
-def resolve_depot (o : LOps X Y E D CI CF V) (includePath : Bytes)
-    (hint : Option Bytes := none) : LM o CacheDepotResolution := do
+def resolve_depot_stat {Stream : Type} (o : LOps X Y E D CI CF V) (ops : CacheIOOps o Stream)
+    (includePath : Bytes) (hint : Option Bytes := none) :
+    LM o (CacheDepotResolution × Option CacheFileStat) := do
   let «prefix» := lit "@depot" ++ [JuliaLean.base.path.pathsep (← pathPlatform o)]
-  if !(← startswith o includePath «prefix») then return .notRelocatable
+  if !(← startswith o includePath «prefix») then return (.notRelocatable, none)
   if let some hint := hint then
-    if ← liftL o (o.fs.ispath (← restore_depot_path o includePath hint)) then return .found hint
-  resolveDepotLoop o includePath (← getW o).depot_path
+    let st ← ops.statPath (← restore_depot_path o includePath hint)
+    if st.isPath then return (.found hint, some st)
+  resolveDepotLoop o ops includePath (← getW o).depot_path
+
+/-- `resolve_depot(inc, hint) = resolve_depot_stat(inc, hint)[1]` (`loading.jl:4499`). -/
+def resolve_depot {Stream : Type} (o : LOps X Y E D CI CF V) (ops : CacheIOOps o Stream)
+    (includePath : Bytes) (hint : Option Bytes := none) : LM o CacheDepotResolution :=
+  return (← resolve_depot_stat o ops includePath hint).1
 
 def readModuleListLoop {Stream : Type} (o : LOps X Y E D CI CF V)
     (ops : CacheIOOps o Stream) (stream : Stream) (hasBuildIdHi : Bool)
@@ -6399,11 +6900,10 @@ def sourceTextFilesLoop {Stream : Type} (o : LOps X Y E D CI CF V)
 partial_fixpoint
 
 /--
-Julia source: base/loading.jl:4438-4451 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:4779-4791 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function srctext_files(f::IO, srctextpos::Int64, includes::Vector{CacheHeaderIncludes})
     files = Set{String}()
-    srctextpos == 0 && return files
     seek(f, srctextpos)
     while !eof(f)
         filenamelen = read(f, Int32)
@@ -6420,9 +6920,9 @@ end
 def srctext_files {Stream : Type} (o : LOps X Y E D CI CF V)
     (ops : CacheIOOps o Stream) (stream : Stream) (sourceTextPosition : JInt64)
     (_includes : List CacheHeaderIncludes) : LM o (List Bytes) := do
-  if sourceTextPosition.val == 0 then return []
   ops.seek stream sourceTextPosition
   sourceTextFilesLoop o ops stream []
+
 structure ParsedCacheHeader where
   modules : List (PkgId × CacheU128)
   includes : List CacheHeaderIncludes
@@ -6485,18 +6985,18 @@ def readCacheDependenciesLoop {Stream : Type} (o : LOps X Y E D CI CF V)
       ((moduleKey, requiredPackage) :: requiredPackages)
   else
     readCacheDependenciesLoop o ops stream modules totalBytes
-      (⟨moduleKey, dependencyName, fileSize, hash, mtime, modulePath⟩ :: includes)
+      (⟨moduleKey, dependencyName, fileSize, hash, mtime, modulePath, none⟩ :: includes)
       requiredPackages
 partial_fixpoint
 
 /--
-Julia source: base/loading.jl:4202-4263 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:4531-4595 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function _parse_cache_header(f::IO, cachefile::AbstractString)
     flags = CacheFlags(read(f, UInt8), read(f, UInt8))
     syntax_version = read(f, UInt8)
     modules = read_module_list(f, false)
-    totbytes = Int64(read(f, UInt64)) # total bytes for file dependencies + preferences
+    totbytes = Int64(read(f, UInt64)) - 8 # total bytes for file dependencies + preferences
     # read the list of requirements
     # and split the list into include and requires statements
     includes = CacheHeaderIncludes[]
@@ -6535,20 +7035,23 @@ function _parse_cache_header(f::IO, cachefile::AbstractString)
         if depname[1] == '\0'
             push!(requires, modkey => binunpack(depname))
         else
-            push!(includes, CacheHeaderIncludes(modkey, depname, fsize, hash, mtime, modpath))
+            push!(includes, CacheHeaderIncludes(modkey, depname, fsize, hash, mtime, modpath, nothing))
         end
     end
     n2 = read(f, Int32)
     totbytes -= 4
     prefs_blob = String(read(f, n2))
     totbytes -= n2
-    srctextpos = read(f, Int64)
-    totbytes -= 8
     @assert totbytes == 0 "header of cache file appears to be corrupt (totbytes == $(totbytes))"
     # read the list of modules that are required to be present during loading
     required_modules = read_module_list(f, true)
-    l = read(f, Int32)
+    l = read(f, UInt32)
     clone_targets = read(f, l)
+    # the source text follows the payload
+    pos = position(f)
+    h = read!(seekstart(f), Ref{JIHeader}())[]
+    srctextpos = Int64(h.payload_start + h.payload_size)
+    seek(f, pos)
 
     srcfiles = srctext_files(f, srctextpos, includes)
 
@@ -6564,15 +7067,13 @@ def _parse_cache_header {Stream : Type} (o : LOps X Y E D CI CF V)
   let flags := CacheFlags_fromUInt8 flagsLow (i64 flagsHigh.val)
   let syntaxVersion ← ops.readU8 stream
   let modules ← read_module_list o ops stream false
-  let totalBytes ← ops.u64ToI64 (← ops.readU64 stream)
+  let totalBytes := JuliaLean.base.int.sub (← ops.u64ToI64 (← ops.readU64 stream)) (i64 8)
   let (includes, requiredPackages, totalBytes) ←
     readCacheDependenciesLoop o ops stream modules totalBytes [] []
   let preferencesLength ← ops.readI32 stream
   let totalBytes := JuliaLean.base.int.sub totalBytes (i64 4)
   let preferencesBlob ← ops.readBytes stream (JInt.wrap .i64 preferencesLength.val)
   let totalBytes := JuliaLean.base.int.sub totalBytes (JInt.wrap .i64 preferencesLength.val)
-  let sourceTextPosition ← ops.readI64 stream
-  let totalBytes := JuliaLean.base.int.sub totalBytes (i64 8)
   if totalBytes.val != 0 then
     let buffer ← liftPath o ((JuliaLean.base.intfuncs.dec Subtype.val
       JuliaLean.base.intfuncs.unsignedDivrem
@@ -6586,8 +7087,15 @@ def _parse_cache_header {Stream : Type} (o : LOps X Y E D CI CF V)
     throwL o (.assertionError (ops.bytesToString (lit "header of cache file appears to be corrupt (totbytes == " ++
       number ++ lit ")")))
   let requiredModules ← read_module_list o ops stream true
-  let cloneTargetsLength ← ops.readI32 stream
+  let cloneTargetsLength ← ops.readU32 stream
   let cloneTargets ← ops.readBytes stream (JInt.wrap .i64 cloneTargetsLength.val)
+  -- the source text follows the payload
+  let position ← ops.position stream
+  ops.seekStart stream
+  let header ← ops.readHeader stream
+  let sourceTextPosition ← ops.u64ToI64
+    (JuliaLean.base.int.add_int header.payload_start header.payload_size)
+  ops.seek stream position
   let srcfiles ← srctext_files o ops stream sourceTextPosition includes
   return ⟨modules, includes, [], srcfiles, requiredPackages, requiredModules,
     sourceTextPosition, preferencesBlob, cloneTargets, flags, syntaxVersion⟩
@@ -6618,48 +7126,57 @@ def relocatableCacheSources (o : LOps X Y E D CI CF V) (depotTag : Bytes) :
     else
       return (relocatable, true)
 
-def cacheSourcesExistInDepot (o : LOps X Y E D CI CF V) (depot : Bytes) :
-    List Bytes → LM o Bool
-  | [] => pure true
+/-- `all(relocatable_srcfiles) do src ... end` for one depot. The result is `srcstats` when every
+file exists, and `none` at the first missing one. -/
+def cacheSourcesExistInDepot {Stream : Type} (o : LOps X Y E D CI CF V) (ops : CacheIOOps o Stream)
+    (depot : Bytes) (stats : AMap Bytes CacheFileStat) :
+    List Bytes → LM o (Option (AMap Bytes CacheFileStat))
+  | [] => pure (some stats)
   | source :: rest => do
-    if !(← liftL o (o.fs.ispath (← restore_depot_path o source depot))) then return false
-    cacheSourcesExistInDepot o depot rest
+    let st ← ops.statPath (← restore_depot_path o source depot)
+    if !st.isPath then return none
+    cacheSourcesExistInDepot o ops depot (stats.set source st) rest
 
-def findCacheSourceDepot (o : LOps X Y E D CI CF V) (sources : List Bytes) :
-    List Bytes → LM o (Option Bytes)
+/-- `(srcdepot, srcstats)`: the first depot holding every relocatable source file. -/
+def findCacheSourceDepot {Stream : Type} (o : LOps X Y E D CI CF V) (ops : CacheIOOps o Stream)
+    (sources : List Bytes) : List Bytes → LM o (Option (Bytes × AMap Bytes CacheFileStat))
   | [] => pure none
   | depot :: rest => do
-    if ← cacheSourcesExistInDepot o depot sources then return some depot
-    findCacheSourceDepot o sources rest
+    if let some stats ← cacheSourcesExistInDepot o ops depot [] sources then
+      return some (depot, stats)
+    findCacheSourceDepot o ops sources rest
 
-def scanCacheSourceDepots (o : LOps X Y E D CI CF V) (sources : List Bytes)
+def scanCacheSourceDepots {Stream : Type} (o : LOps X Y E D CI CF V) (ops : CacheIOOps o Stream)
+    (sources : List Bytes)
     (found : Option CacheDepotResolution) (missing multiple : Bool) :
     LM o (Bool × Bool) := do
   match sources with
   | [] => return (missing, multiple)
   | source :: rest =>
-    let depot ← resolve_depot o source
+    let depot ← resolve_depot o ops source
     if depot == .noDepotFound then
-      scanCacheSourceDepots o rest found true multiple
+      scanCacheSourceDepots o ops rest found true multiple
     else
       match found with
-      | none => scanCacheSourceDepots o rest (some depot) missing multiple
+      | none => scanCacheSourceDepots o ops rest (some depot) missing multiple
       | some previous =>
-        scanCacheSourceDepots o rest found missing (multiple || depot != previous)
+        scanCacheSourceDepots o ops rest found missing (multiple || depot != previous)
 
-def restoreIndexedCacheIncludes (o : LOps X Y E D CI CF V) (depot : Bytes) :
+def restoreIndexedCacheIncludes (o : LOps X Y E D CI CF V) (depot : Bytes)
+    (stats : AMap Bytes CacheFileStat) :
     IndexedCacheIncludes → LM o IndexedCacheIncludes
   | [] => pure []
   | (index, «include») :: rest => do
     let filename ← restore_depot_path o «include».filename depot
-    return (index, { «include» with filename }) :: (← restoreIndexedCacheIncludes o depot rest)
+    return (index, { «include» with filename, stat := stats.get «include».filename }) ::
+      (← restoreIndexedCacheIncludes o depot stats rest)
 
 def resolveDependencyCacheIncludes {Stream : Type} (o : LOps X Y E D CI CF V)
     (ops : CacheIOOps o Stream) (cachefile : Bytes) (hint : Option Bytes) :
     IndexedCacheIncludes → LM o IndexedCacheIncludes
   | [] => pure []
   | (index, «include») :: rest => do
-    let depot ← resolve_depot o «include».filename hint
+    let (depot, st) ← resolve_depot_stat o ops «include».filename hint
     let «resolvedInclude» ← match depot with
       | .noDepotFound =>
         ops.logDebug (lit "Unable to resolve @depot tag for include_dependency() file " ++
@@ -6671,7 +7188,7 @@ def resolveDependencyCacheIncludes {Stream : Type} (o : LOps X Y E D CI CF V)
         pure «include»
       | .found depot => do
         let filename ← restore_depot_path o «include».filename depot
-        pure { «include» with filename }
+        pure { «include» with filename, stat := st }
     return (index, «resolvedInclude») :: (← resolveDependencyCacheIncludes o ops cachefile hint rest)
 
 def indexedCacheInclude (index : Nat) : IndexedCacheIncludes → Option CacheHeaderIncludes
@@ -6690,7 +7207,7 @@ def rebuildCacheIncludes (all sourceIncludes dependencyIncludes : IndexedCacheIn
     resolved :: rebuildCacheIncludes rest sourceIncludes dependencyIncludes
 
 /--
-Julia source: base/loading.jl:4265-4357 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:4597-4699 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function parse_cache_header(f::IO, cachefile::AbstractString)
     modules, (includes, srcfiles, requires), required_modules,
@@ -6735,9 +7252,17 @@ function parse_cache_header(f::IO, cachefile::AbstractString)
         end
     end
     srcdepot = nothing
+    srcstats = Dict{String, StatStruct}() # keyed by @depot path
     if !isempty(relocatable_srcfiles)
         for depot in DEPOT_PATH
-            if all(src -> ispath(restore_depot_path(src, depot)), relocatable_srcfiles)
+            empty!(srcstats)
+            found = all(relocatable_srcfiles) do src
+                st = stat(restore_depot_path(src, depot))
+                ispath(st) || return false
+                srcstats[src] = st
+                return true
+            end
+            if found
                 srcdepot = depot
                 break
             end
@@ -6766,6 +7291,7 @@ function parse_cache_header(f::IO, cachefile::AbstractString)
         @debug("Some include() files from $cachefile are distributed over multiple depots", srcfiles, _group=:relocatable)
     elseif !isnothing(srcdepot)
         for inc in includes_srcfiles
+            inc.stat = get(srcstats, inc.filename, nothing)
             inc.filename = restore_depot_path(inc.filename, srcdepot)
         end
     end
@@ -6773,13 +7299,14 @@ function parse_cache_header(f::IO, cachefile::AbstractString)
     # unlike include() files, we allow each relocatable include_dependency() file to resolve
     # to a separate depot, #52161
     for inc in includes_depfiles
-        depot = resolve_depot(inc.filename, srcdepot)
+        depot, st = resolve_depot_stat(inc.filename, srcdepot)
         if depot === :no_depot_found
             @debug("Unable to resolve @depot tag for include_dependency() file $(inc.filename) from cache file $cachefile", _group=:relocatable)
         elseif depot === :not_relocatable
             @debug("include_dependency() file $(inc.filename) from $cachefile is not relocatable", _group=:relocatable)
         else
             inc.filename = restore_depot_path(inc.filename, depot)
+            inc.stat = st
         end
     end
 
@@ -6799,11 +7326,11 @@ def parse_cache_header {Stream : Type} (o : LOps X Y E D CI CF V)
   let (sourceDepot, anyNoDepotFound, multipleDepotsFound) ←
     if relocatableSources.isEmpty then pure (none, false, false)
     else
-      let completeDepot ← findCacheSourceDepot o relocatableSources (← getW o).depot_path
+      let completeDepot ← findCacheSourceDepot o ops relocatableSources (← getW o).depot_path
       match completeDepot with
       | some depot => pure (some depot, false, false)
       | none =>
-        let (missing, multiple) ← scanCacheSourceDepots o relocatableSources none false false
+        let (missing, multiple) ← scanCacheSourceDepots o ops relocatableSources none false false
         pure (none, missing, multiple)
   if anyNoDepotFound then
     ops.logDebug (lit "Unable to resolve @depot tag for at least one include() file from cache file " ++
@@ -6816,10 +7343,10 @@ def parse_cache_header {Stream : Type} (o : LOps X Y E D CI CF V)
       ops.logDebug (lit "Some include() files from " ++ cachefile ++
         lit " are distributed over multiple depots, srcfiles=" ++ ops.showStringVector parsed.srcfiles)
       pure sourceIncludes
-    | false, some depot => restoreIndexedCacheIncludes o depot sourceIncludes
+    | false, some (depot, stats) => restoreIndexedCacheIncludes o depot stats sourceIncludes
     | false, none => pure sourceIncludes
   let dependencyIncludes ←
-    resolveDependencyCacheIncludes o ops cachefile sourceDepot dependencyIncludes
+    resolveDependencyCacheIncludes o ops cachefile (sourceDepot.map Prod.fst) dependencyIncludes
   let includes := rebuildCacheIncludes indexedIncludes sourceIncludes dependencyIncludes
   return { parsed with includes, includesSrcFiles := sourceIncludes.map Prod.snd }
 
@@ -6841,12 +7368,12 @@ def withValidCacheHeader {Stream α : Type} (o : LOps X Y E D CI CF V)
     body stream) (ops.close stream)
 
 /--
-Julia source: base/loading.jl:4359-4368 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:4701-4710 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
-function parse_cache_header(cachefile::String)
+function parse_cache_header(cachefile::String, flags::Ref{UInt32}=Ref{UInt32}())
     io = open(cachefile, "r")
     try
-        isvalid_cache_header(io) === nothing && throw(ArgumentError("Incompatible header in cache file $cachefile."))
+        isvalid_cache_header(io, flags) === nothing && throw(ArgumentError("Incompatible header in cache file $cachefile."))
         ret = parse_cache_header(io, cachefile)
         return ret
     finally
@@ -6855,6 +7382,15 @@ function parse_cache_header(cachefile::String)
 end
 ```
 -/
+def parse_cache_header_file_flags {Stream : Type} (o : LOps X Y E D CI CF V)
+    (ops : CacheIOOps o Stream) (cachefile : Bytes) : LM o (JIHeader × ParsedCacheHeader) := do
+  let stream ← ops.openRead cachefile
+  tryFinallyL o (do
+    let some header ← read_cache_header o ops stream
+      | throwL o (.argumentError (ops.bytesToString (lit "Incompatible header in cache file " ++ cachefile ++ lit ".")))
+    return (header, ← parse_cache_header o ops stream cachefile)) (ops.close stream)
+
+/-- `parse_cache_header(cachefile)` for callers that do not pass `flags`. -/
 def parse_cache_header_file {Stream : Type} (o : LOps X Y E D CI CF V)
     (ops : CacheIOOps o Stream) (cachefile : Bytes) : LM o ParsedCacheHeader :=
   withValidCacheHeader o ops cachefile (fun stream => parse_cache_header o ops stream cachefile)
@@ -6992,11 +7528,10 @@ def _read_dependency_src {Stream : Type} (o : LOps X Y E D CI CF V)
   readDependencySourceLoop o ops stream filename includes
 
 /--
-Julia source: base/loading.jl:4398-4403 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:4740-4744 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function read_dependency_src(io::IO, cachefile::AbstractString, filename::AbstractString)
     _, (includes, _, _), _, srctextpos, _, _, _ = parse_cache_header(io, cachefile)
-    srctextpos == 0 && error("no source-text stored in cache file")
     seek(io, srctextpos)
     return _read_dependency_src(io, filename, includes)
 end
@@ -7005,8 +7540,6 @@ end
 def read_dependency_src_stream {Stream : Type} (o : LOps X Y E D CI CF V)
     (ops : CacheIOOps o Stream) (stream : Stream) (cachefile filename : Bytes) : LM o Bytes := do
   let parsed ← parse_cache_header o ops stream cachefile
-  if parsed.sourceTextPosition.val == 0 then
-    throwL o (.errorException (ops.bytesToString (lit "no source-text stored in cache file")))
   ops.seek stream parsed.sourceTextPosition
   _read_dependency_src o ops stream filename parsed.includes
 
@@ -7118,13 +7651,16 @@ def checksums_invalid_file {Stream : Type} (o : LOps X Y E D CI CF V)
       return (invalid, reasons, some unverifiedFiles)) (ops.close stream)
 
 /--
-Julia source: base/loading.jl:4119-4133 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:4438-4455 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function checksums_valid_now(cachefile::String)
-    opath = ocachefile_from_cachefile(cachefile)
-    ocachefile = isfile(opath) ? opath : nothing
     try
         open(cachefile, "r") do io
+            h = read_cache_header(io)
+            h === nothing && return false
+            opath = ocachefile_from_cachefile(cachefile)
+            # a sibling .so of a .ji that is not split is left over from another build
+            ocachefile = h.flags & JI_FLAG_SPLIT != 0 && isfile(opath) ? opath : nothing
             key = checksum_key(io, ocachefile)
             invalid = checksums_invalid(io, cachefile, ocachefile, nothing)
             invalid && @lock require_lock delete!(checksums_valid, key)
@@ -7140,11 +7676,15 @@ end
 def checksums_valid_now {Stream : Type} (o : LOps X Y E D CI CF V)
     (ops : CacheIOOps o Stream) (state : CacheValidationOps o) (cachefile : Bytes) :
     LM o Bool := do
-  let objectPath ← state.objectCachePath cachefile
-  let ocachefile ← if ← ops.isFile objectPath then pure (some objectPath) else pure none
   tryCatchL o (do
     let stream ← ops.openRead cachefile
     tryFinallyL o (do
+      let some header ← read_cache_header o ops stream | return false
+      let objectPath ← state.objectCachePath cachefile
+      -- a sibling .so of a .ji that is not split is left over from another build
+      let ocachefile ← if header.isSplit then
+          (do if ← ops.isFile objectPath then pure (some objectPath) else pure none)
+        else pure none
       let key ← checksum_key o ops stream ocachefile
       let (invalid, _) ← checksums_invalid_io o ops stream cachefile ocachefile none
       if invalid then withLock o (state.forgetChecksum key)
@@ -7319,14 +7859,13 @@ def register_builtin_modules {Mod : Type} (o : LOps X Y E D CI CF V)
   register_root_module o ops main
 
 /--
-Julia source: base/loading.jl:3089-3098 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:3356-3364 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # This is used as the current module when loading top-level modules.
 # It has the special behavior that modules evaluated in it get added
 # to the loaded_modules table instead of getting bindings.
 baremodule __toplevel__
 using Base
-global var"#_internal_julia_parse" = Base.VersionedParse(Base.VERSION_EDITION)
 
 # Used for version checking of precompiled cache files only
 global _internal_syntax_version::UInt8 = 0
@@ -7335,6 +7874,9 @@ end
 -/
 structure TopLevelRuntimeOps (o : LOps X Y E D CI CF V) (Mod : Type) where
   module : Mod
+  /-- `Core.get_edition(__toplevel__)`. -/
+  parseEdition : LM o (JInt64 × JInt64)
+  /-- `Core.set_edition(__toplevel__, edition)`. -/
   setParseEdition : (JInt64 × JInt64) → LM o Unit
   syntaxVersion : LM o (JInt .u8)
   setSyntaxVersion : JInt .u8 → LM o Unit
@@ -7407,7 +7949,7 @@ def unreference_module {Mod : Type} (o : LOps X Y E D CI CF V)
   let _ ← ops.popLoadedModule key
 
 /--
-Julia source: base/loading.jl:3126-3135 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:3392-3402 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function set_pkgorigin_version_path(pkg::PkgId, path::String)
     assert_havelock(require_lock)
@@ -7417,6 +7959,7 @@ function set_pkgorigin_version_path(pkg::PkgId, path::String)
         pkgorigin.version = get_pkgversion_from_path(joinpath(dirname(path), ".."))
     end
     pkgorigin.path = path
+    pkgorigin.revision = get_pkgrevision_from_env(pkg, path)
     nothing
 end
 ```
@@ -7432,7 +7975,8 @@ def set_pkgorigin_version_path {Mod : Type} (o : LOps X Y E D CI CF V)
       get_pkgversion_from_path o versionPath
     else
       pure origin.version
-  origins.set pkg {origin with path := some path, version := version}
+  let revision ← get_pkgrevision_from_env o pkg path
+  origins.set pkg {origin with path := some path, version := version, revision := revision}
 
 structure TimeImportsOps (o : LOps X Y E D CI CF V) (Mod IO Color : Type) where
   stdout : IO
@@ -7765,6 +8309,14 @@ inductive SerializedDependency (Mod : Type) where
   | loaded (module : Mod)
   | pending (package : PkgId) (buildId : CacheU128)
 
+/-- Result of `lock_cachefile_shared` (`base/loading_cache.jl:50-59`): the open and locked file (as
+a handle), `false` if the file is being removed, or `nothing` if it cannot be locked here. -/
+inductive CachefileLock where
+  | held (handle : Nat)
+  | beingRemoved
+  | notLocked
+  deriving DecidableEq
+
 inductive SerializedIncludeResult (Mod Exception : Type) where
   | module (module : Mod)
   | exception (value : Exception)
@@ -7780,10 +8332,21 @@ structure IncludeSerializedOps (o : LOps X Y E D CI CF V)
   fixupStdlibPath : Bytes → Bytes
   formatPkgId : PkgId → Bytes
   exceptionFromMessage : Bytes → Exception
-  /-- Calls `jl_restore_incremental` from `src/staticdata.c:4759-4774`, which reads and restores a `.ji` file and returns a Julia exception value on failure. -/
+  /-- `cachefile_needs_lock` (`base/loading_cache.jl:24-28`). -/
+  cachefileNeedsLock : PkgId → Bytes → LM o Bool
+  /-- `lock_cachefile_shared` (`base/loading_cache.jl:50-59`). -/
+  lockCachefileShared : Bytes → LM o CachefileLock
+  /-- `release_cachefile_lock` (`base/loading_cache.jl:71-78`). -/
+  releaseCachefileLock : Nat → LM o Unit
+  /-- `keep_cachefile_lock` (`base/loading_cache.jl:80-84`); it does nothing without a file. -/
+  keepCachefileLock : Bytes → CachefileLock → LM o Unit
+  /-- `repr(path)`. -/
+  reprString : Bytes → Bytes
+  /-- Calls `jl_restore_incremental` from `src/staticdata.c:4759-4775`, which reads and restores a `.ji` file and returns a Julia exception value on failure. -/
   restoreIncremental : Bytes → List Mod → Bytes → LM o (Except Exception SV)
-  /-- Calls `jl_restore_package_image_from_file` from `src/staticdata.c:5071-5097`, which loads a package image and restores its serialized module data. -/
-  restorePackageImage : Bytes → List Mod → Bytes → Bool → LM o (Except Exception SV)
+  /-- Calls `jl_restore_package_image_from_file` from `src/staticdata.c:4830-4857`, which loads a package image and restores its serialized module data. The first path is the object
+  file and the second the `.ji` file. -/
+  restorePackageImage : Bytes → Bytes → List Mod → Bytes → Bool → LM o (Except Exception SV)
   /-- Reads the serialized internal-method vector at `sv[3]`. -/
   internalMethods : SV → LM o (List InternalMethod)
   /-- Runs `ReinferUtils.insert_backedges_typeinf` on the restored methods. -/
@@ -7793,7 +8356,7 @@ structure IncludeSerializedOps (o : LOps X Y E D CI CF V)
   initReportValues : Reports → LM o (List (Mod × JInt64 × U64 × U64 × U64))
 
 /--
-Julia source: base/loading.jl:1475-1543 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:1575-1648 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function _include_from_serialized(pkg::PkgId, path::String, ocachepath::Union{Nothing, String}, depmods::Vector{Any}; register::Bool=true)
     assert_havelock(require_lock)
@@ -7814,13 +8377,16 @@ function _include_from_serialized(pkg::PkgId, path::String, ocachepath::Union{No
             depmods[i] = dep
         end
 
+        # held until exit, so other processes don't remove the file
+        lockfile = cachefile_needs_lock(pkg, path) ? lock_cachefile_shared(path) : nothing
+        lockfile === false && return ErrorException("Cache file $(repr(path)) is being removed.")
         ignore_native = false
         unlock(require_lock) # temporarily _unlock_ during these operations
         sv = try
             if ocachepath !== nothing
                 @debug "Loading object cache file $ocachepath for $(repr(MIME"text/plain"(), pkg))"
-                ccall(:jl_restore_package_image_from_file, Any, (Cstring, Any, Cint, Cstring, Cint),
-                    ocachepath, depmods, #=completeinfo=#false, pkg.name, ignore_native)
+                ccall(:jl_restore_package_image_from_file, Any, (Cstring, Cstring, Any, Cint, Cstring, Cint),
+                    ocachepath, path, depmods, #=completeinfo=#false, pkg.name, ignore_native)
             else
                 @debug "Loading cache file $path for $(repr(MIME"text/plain"(), pkg))"
                 ccall(:jl_restore_incremental, Any, (Cstring, Any, Cint, Cstring),
@@ -7830,8 +8396,10 @@ function _include_from_serialized(pkg::PkgId, path::String, ocachepath::Union{No
             lock(require_lock)
         end
         if isa(sv, Exception)
+            lockfile isa Filesystem.File && release_cachefile_lock(lockfile)
             return sv
         end
+        keep_cachefile_lock(path, lockfile)
 
         sv = sv::SimpleVector
         internal_methods = sv[3]::Vector{Any}
@@ -7898,17 +8466,26 @@ def include_from_serialized {Mod SV Reports IO Color InternalMethod Exception : 
               "PkgId(dep) == depkey && module_build_id(dep) === depbuild_id")
           resolvedReverse := module :: resolvedReverse
     let resolved := resolvedReverse.reverse
+    -- held until exit, so other processes don't remove the file
+    let lockfile ← if ← ops.cachefileNeedsLock pkg path then ops.lockCachefileShared path
+      else pure .notLocked
+    if lockfile == .beingRemoved then
+      return .exception (ops.exceptionFromMessage
+        (lit "Cache file " ++ ops.reprString path ++ lit " is being removed."))
     modifyW o fun world => {world with require_lock := world.require_lock - 1}
     let restoredValue ← tryFinallyL o
       (match ocachepath with
        | some objectCachePath =>
-           ops.restorePackageImage objectCachePath resolved pkg.name false
+           ops.restorePackageImage objectCachePath path resolved pkg.name false
        | none =>
            ops.restoreIncremental path resolved pkg.name)
       (modifyW o fun world => {world with require_lock := world.require_lock + 1})
     match restoredValue with
-    | .error exception => return .exception exception
+    | .error exception =>
+        if let .held handle := lockfile then ops.releaseCachefileLock handle
+        return .exception exception
     | .ok sv =>
+        ops.keepCachefileLock path lockfile
         ops.insertBackedges (← ops.internalMethods sv)
         let initReports ←
           if timingImports then do
@@ -8056,7 +8633,7 @@ Julia source: base/loading.jl:3046-3046 @ fde6b21ac586989298989da029d63d1825c4ae
 precompilableerror(ex::PrecompilableError) = true
 ```
 -/
--- Source: base/loading.jl:2791 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:3046 @ fde6b21ac586989298989da029d63d1825c4ae6a
 def precompilableerror_precompilable (_ex : PrecompilableError) : Bool := true
 
 /--
@@ -8075,7 +8652,7 @@ Julia source: base/loading.jl:3048-3048 @ fde6b21ac586989298989da029d63d1825c4ae
 precompilableerror(@nospecialize ex) = false
 ```
 -/
--- Source: base/loading.jl:2793 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:3048 @ fde6b21ac586989298989da029d63d1825c4ae6a
 def precompilableerror_other {Exception : Type} (_ex : Exception) : Bool := false
 
 /--
@@ -8163,7 +8740,7 @@ Julia source: base/loading.jl:3944-3944 @ fde6b21ac586989298989da029d63d1825c4ae
 _pkg_str(_pkg::Nothing) = "nothing"
 ```
 -/
--- Source: base/loading.jl:3682 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:3944 @ fde6b21ac586989298989da029d63d1825c4ae6a
 def pkg_str_nothing (_nothing : Unit := ()) : Bytes := lit "nothing"
 
 /--
@@ -8379,33 +8956,35 @@ structure CompilerMethodOps (o : LOps X Y E D CI CF V)
     (Function FunctionType ArgTypes Signature Method StaticParams MethodInstance : Type) where
   functionType : Function → FunctionType
   tupleType : FunctionType → ArgTypes → Signature
-  /-- `jl_is_compilable` returns a C `int` (`src/gf.c:5064-5069`). -/
+  /-- `hint_call_signature(argt)` (`base/runtime_internals.jl`). -/
+  hintCallSignature : Signature → LM o Signature
+  /-- `jl_is_compilable` returns a C `int` (`src/gf.c:4888-4893`). -/
   isCompilable : Signature → LM o CacheI32
-  /-- `jl_compile_hint` returns a C `int` (`src/gf.c:5071-5079`). -/
+  /-- `jl_compile_hint` returns a C `int` (`src/gf.c:4895-4904`). -/
   compileHint : Signature → LM o CacheI32
   warningsEnabled : LM o Bool
   /-- Emits Julia's inactive-precompile warning with its source logging context. -/
   warnInactive : Signature → LM o Unit
   worldCounter : LM o CacheU64
-  /-- Calls `jl_compile_method_instance(mi, NULL, world)` (`src/gf.c:5043-5050`). -/
+  /-- Calls `jl_compile_method_instance(mi, NULL, world)` (`src/gf.c:4867-4880`). -/
   compileMethodInstance : MethodInstance → CacheU64 → LM o Unit
   typeIntersectEnv : Signature → Method → LM o (Signature × StaticParams)
   specializeMethod : Method → Signature → StaticParams → LM o MethodInstance
 
 /--
-Julia source: base/loading.jl:5211-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:5567-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function isprecompilable(@nospecialize(argt::Type))
-    ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+    ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 end
 ```
 -/
--- Source: base/loading.jl:5211-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5567-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 def isprecompilable_type {Function FunctionType ArgTypes Signature Method StaticParams MethodInstance : Type}
     (o : LOps X Y E D CI CF V)
     (ops : CompilerMethodOps o Function FunctionType ArgTypes Signature Method StaticParams MethodInstance)
     (argtype : Signature) : LM o Bool := do
-  return (← ops.isCompilable argtype).val != 0
+  return (← ops.isCompilable (← ops.hintCallSignature argtype)).val != 0
 
 /--
 Julia source: base/loading.jl:5557-5565 @ fde6b21ac586989298989da029d63d1825c4ae6a
@@ -8428,11 +9007,11 @@ def isprecompilable_function {Function FunctionType ArgTypes Signature Method St
   isprecompilable_type o ops (ops.tupleType (ops.functionType f) argtypes)
 
 /--
-Julia source: base/loading.jl:5224-5231 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:5580-5587 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 const ENABLE_PRECOMPILE_WARNINGS = Ref(false)
 function precompile(@nospecialize(argt::Type))
-    ret = ccall(:jl_compile_hint, Int32, (Any,), argt) != 0
+    ret = ccall(:jl_compile_hint, Int32, (Any,), hint_call_signature(argt)) != 0
     if !ret && ENABLE_PRECOMPILE_WARNINGS[]
         @warn "Inactive precompile statement" maxlog=100 form=argt _module=nothing _file=nothing _line=0
     end
@@ -8444,7 +9023,7 @@ def precompile_type {Function FunctionType ArgTypes Signature Method StaticParam
     (o : LOps X Y E D CI CF V)
     (ops : CompilerMethodOps o Function FunctionType ArgTypes Signature Method StaticParams MethodInstance)
     (argtype : Signature) : LM o Bool := do
-  let compiled := (← ops.compileHint argtype).val != 0
+  let compiled := (← ops.compileHint (← ops.hintCallSignature argtype)).val != 0
   if !compiled && (← ops.warningsEnabled) then ops.warnInactive argtype
   return compiled
 
@@ -8487,10 +9066,10 @@ def precompile_method_instance {Function FunctionType ArgTypes Signature Method 
   return true
 
 /--
-Julia source: base/loading.jl:5248-5252 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:5604-5608 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function precompile(@nospecialize(argt::Type), m::Method)
-    atype, sparams = typeintersect_env(argt, m.sig)
+    atype, sparams = typeintersect_env(hint_call_signature(argt), m.sig)
     mi = Base.Compiler.specialize_method(m, atype, sparams)
     return precompile(mi)
 end
@@ -8500,7 +9079,7 @@ def precompile_type_method {Function FunctionType ArgTypes Signature Method Stat
     (o : LOps X Y E D CI CF V)
     (ops : CompilerMethodOps o Function FunctionType ArgTypes Signature Method StaticParams MethodInstance)
     (argtype : Signature) (method : Method) : LM o Bool := do
-  let (atype, staticParams) ← ops.typeIntersectEnv argtype method
+  let (atype, staticParams) ← ops.typeIntersectEnv (← ops.hintCallSignature argtype) method
   let methodInstance ← ops.specializeMethod method atype staticParams
   precompile_method_instance o ops methodInstance
 
@@ -8939,49 +9518,36 @@ def _include {Mod DepList Mapexpr Table Callback Code Syntax Child Expr Context 
     | none => runtimeOps.deleteSourcePath
     | some previous => runtimeOps.setSourcePath previous)
 
-/-- The `Core.eval` syntax assembled by `evalfile`. -/
-inductive EvalFileBinding (Args Include Eval : Type) where
-  | args (value : Args)
-  | include (value : Include)
-  | eval (value : Eval)
-
-/-- `evalfile` builds a top-level expression containing its anonymous module bindings. -/
+/-- `evalfile` evaluates a top-level expression in an anonymous module. The module gets its own
+`include` and `eval` from `Module(:__anon__)`. -/
 structure EvalFileOps (o : LOps X Y E D CI CF V)
-    (Module Vector Args Include Eval Expr Result : Type) where
+    (Module Vector Args Expr Result : Type) where
   createAnonymousModule : Bytes → LM o Module
   argsValue : List Bytes → LM o Args
-  includeInto : Module → Include
-  evalInto : Module → Eval
-  constBinding : Bytes → EvalFileBinding Args Include Eval → Expr
+  constBinding : Bytes → Args → Expr
   includeCall : Bytes → Expr
   topLevelExpression : List Expr → Expr
   coreEval : Module → Expr → LM o Result
   vectorStrings : Vector → LM o (List Bytes)
 
 /--
-Julia source: base/loading.jl:3559-3567 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:3837-3841 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function evalfile(path::AbstractString, args::Vector{String}=String[])
     m = Module(:__anon__)
     return Core.eval(m,
-        Expr(:toplevel,
-             :(const ARGS = $args),
-             :(const include = $(Base.IncludeInto(m))),
-             :(const eval = $(Core.EvalInto(m))),
-             :(include($path))))
+        Expr(:toplevel, :(const ARGS = $args), :(include($path))))
 end
 ```
 -/
-def evalfile {Module Vector Args Include Eval Expr Result : Type}
+def evalfile {Module Vector Args Expr Result : Type}
     (o : LOps X Y E D CI CF V)
-    (ops : EvalFileOps o Module Vector Args Include Eval Expr Result)
+    (ops : EvalFileOps o Module Vector Args Expr Result)
     (path : Bytes) (args : List Bytes := []) : LM o Result := do
   let module ← ops.createAnonymousModule (lit "__anon__")
   let argsValue ← ops.argsValue args
   let expressions := [
-    ops.constBinding (lit "ARGS") (.args argsValue),
-    ops.constBinding (lit "include") (.include (ops.includeInto module)),
-    ops.constBinding (lit "eval") (.eval (ops.evalInto module)),
+    ops.constBinding (lit "ARGS") argsValue,
     ops.includeCall path]
   ops.coreEval module (ops.topLevelExpression expressions)
 
@@ -8991,9 +9557,9 @@ Julia source: base/loading.jl:3842-3842 @ fde6b21ac586989298989da029d63d1825c4ae
 evalfile(path::AbstractString, args::Vector) = evalfile(path, String[args...])
 ```
 -/
-def evalfile_vector {Module Vector Args Include Eval Expr Result : Type}
+def evalfile_vector {Module Vector Args Expr Result : Type}
     (o : LOps X Y E D CI CF V)
-    (ops : EvalFileOps o Module Vector Args Include Eval Expr Result)
+    (ops : EvalFileOps o Module Vector Args Expr Result)
     (path : Bytes) (args : Vector) : LM o Result :=
   do evalfile o ops path (← ops.vectorStrings args)
 
@@ -9417,7 +9983,6 @@ structure ManifestVersionOps (o : LOps X Y E D CI CF V) (Raw : Type) where
   manifestFile : Bytes → LM o (Option Bytes)
   manifestVersion : Bytes → LM o (Option Raw)
   stringValue : Raw → Option Bytes
-  renderVersionValue : Option Raw → Bytes
   parseVersion : Bytes → LM o V
   versionParts : V → JInt64 × JInt64 × JInt64
   prerelease : V → List Bytes
@@ -9425,7 +9990,7 @@ structure ManifestVersionOps (o : LOps X Y E D CI CF V) (Raw : Type) where
   showVersion : V → Bytes
 
 /--
-Julia source: base/loading.jl:2919-2946 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:3183-3212 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function find_unsuitable_manifests_versions()
     unsuitable_manifests = String[]
@@ -9451,7 +10016,9 @@ function find_unsuitable_manifests_versions()
             end
             continue
         end
-        push!(unsuitable_manifests, string(manifest_file, " (v", man_julia_version, ")"))
+        # a manifest without a julia version was most likely written before Julia 1.7
+        version_str = man_julia_version isa VersionNumber ? "v$man_julia_version" : "julia version not recorded"
+        push!(unsuitable_manifests, string(manifest_file, " (", version_str, ")"))
     end
     return unsuitable_manifests, dev_manifests
 end
@@ -9472,7 +10039,7 @@ def find_unsuitable_manifests_versions {Raw : Type} (o : LOps X Y E D CI CF V)
       | none => continue
       | some manifest =>
         let raw ← ops.manifestVersion manifest
-        let versionText := ops.renderVersionValue raw
+        let mut versionText := lit "julia version not recorded"
         let mut reject := true
         match raw with
         | none => pure ()
@@ -9481,6 +10048,7 @@ def find_unsuitable_manifests_versions {Raw : Type} (o : LOps X Y E D CI CF V)
           | none => pure ()
           | some text =>
             let version ← ops.parseVersion text
+            versionText := lit "v" ++ ops.showVersion version
             let versionPrerelease := ops.prerelease version
             if ops.versionParts version != currentPatch ||
                 versionPrerelease.isEmpty != currentPrerelease.isEmpty then
@@ -9495,7 +10063,7 @@ def find_unsuitable_manifests_versions {Raw : Type} (o : LOps X Y E D CI CF V)
             else
               reject := false
         if reject then
-          unsuitable := unsuitable ++ [manifest ++ lit " (v" ++ versionText ++ lit ")"]
+          unsuitable := unsuitable ++ [manifest ++ lit " (" ++ versionText ++ lit ")"]
   return (unsuitable, dev)
 
 /--
@@ -9553,7 +10121,7 @@ structure LoadPathSetupOps (o : LOps X Y E D CI CF V) where
   reprStrings : List Bytes → Bytes
 
 /--
-Julia source: base/loading.jl:3570-3587 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:3844-3861 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function load_path_setup_code(load_path::Bool=true)
     code = """
@@ -9562,12 +10130,12 @@ function load_path_setup_code(load_path::Bool=true)
     """
     if load_path
         load_path = map(abspath, Base.load_path())
-        path_sep = Sys.iswindows() ? ';' : ':'
+        path_sep = Filesystem.path_list_separator
         any(path -> path_sep in path, load_path) &&
             error("LOAD_PATH entries cannot contain $(repr(path_sep))")
         code *= """
         append!(empty!(Base.LOAD_PATH), $(repr(load_path)))
-        ENV["JULIA_LOAD_PATH"] = $(repr(join(load_path, Sys.iswindows() ? ';' : ':')))
+        ENV["JULIA_LOAD_PATH"] = $(repr(join(load_path, Filesystem.path_list_separator)))
         Base.set_active_project(nothing)
         """
     end
@@ -9725,8 +10293,8 @@ def parse_cache_buildid {Stream : Type} (o : LOps X Y E D CI CF V)
     let checksum ← isvalid_cache_header o ops.io stream
     let checksum ← match checksum with
       | some checksum => pure checksum
-      | none => throwL o (.errorExceptionBytes
-          (lit "Incompatible header in cache file " ++ cachePath ++ lit "."))
+      | none => throwL o (.argumentError
+          (ops.io.bytesToString (lit "Incompatible header in cache file " ++ cachePath ++ lit ".")))
     let _ ← ops.io.readU8 stream
     let _ ← ops.io.readU8 stream
     let _ ← ops.io.readU8 stream
@@ -9866,7 +10434,7 @@ end MtimeCheck
 
 
 /--
-Julia source: base/loading.jl:4802-4857 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:5145-5205 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function any_includes_stale(includes::Vector{CacheHeaderIncludes}, cachefile::String, reasons::Union{Dict{Symbol,Int},Nothing}=nothing)
     for chi in includes
@@ -9876,9 +10444,13 @@ function any_includes_stale(includes::Vector{CacheHeaderIncludes}, cachefile::St
             record_reason(reasons, :unresolved_depot)
             return true
         end
-        # A single stat provides existence, mtime and size; permission errors
-        # propagate like they did from ispath()/mtime()/stat() before.
-        fstat = stat(f)
+        # Reuse the depot lookup stat once; subsequent checks need a fresh stat.
+        fstat = chi.stat
+        if fstat === nothing
+            fstat = stat(f)
+        else
+            chi.stat = nothing
+        end
         if !ispath(fstat)
             _f = fixup_stdlib_path(f)
             if _f != f && isfile(_f) && startswith(_f, Sys.STDLIB)
@@ -9904,14 +10476,15 @@ function any_includes_stale(includes::Vector{CacheHeaderIncludes}, cachefile::St
             end
         else
             fsize = filesize(fstat)
-            if fsize != fsize_req
+            # a directory's size depends on the file system, not on its listing
+            if !isdir(fstat) && fsize != fsize_req
                 @debug "Rejecting stale cache file $cachefile because file size of $f has changed (file size $fsize, before $fsize_req)"
                 record_reason(reasons, :fsize_changed)
                 return true
             end
-            # a read-only file in the content-addressed package store cannot have
-            # changed since precompilation, so trust the recorded hash
-            if !isdir(fstat) && filemode(fstat) & 0o222 == 0 && in_package_store(f)
+            # Trust read-only package and stdlib sources. Cache headers already
+            # exclude other Julia builds.
+            if !isdir(fstat) && filemode(fstat) & 0o222 == 0 && (in_package_store(f) || in_stdlib(f))
                 continue
             end
             hash = isdir(fstat) ? _crc32c(join(readdir(f))) : open(_crc32c, f, "r")
@@ -9939,7 +10512,11 @@ def any_includes_stale {Stream : Type} (o : LOps X Y E D CI CF V)
         lit " because its depot could not be resolved")
       reasons := recordReasonMaybe reasons (lit "unresolved_depot")
       return (true, reasons)
-    let stat ← ops.io.statPath path
+    -- Julia also clears `chi.stat`, so a second call on the same vector would stat again.
+    -- Base calls this once per parsed header.
+    let stat ← match «include».stat with
+      | some stat => pure stat
+      | none => ops.io.statPath path
     if !stat.isPath then
       let fixed ← ops.fixupStdlibPath path
       let stdlibFile ← if fixed != path then
@@ -9959,14 +10536,16 @@ def any_includes_stale {Stream : Type} (o : LOps X Y E D CI CF V)
         return (true, reasons)
     else
       -- `fsize != fsize_req` compares an `Int64` with a `UInt64` by value.
-      if stat.size.val != «include».fsize.val then
+      if !stat.isDirectory && stat.size.val != «include».fsize.val then
         ops.io.logDebug (lit "Rejecting stale cache file " ++ cachefile ++
           lit " because file size of " ++ path ++ lit " has changed")
         reasons := recordReasonMaybe reasons (lit "fsize_changed")
         return (true, reasons)
       let readOnly := JuliaLean.base.int.and_int (ops.io.fileMode stat) (JInt.wrap .u64 0o222) ==
         JInt.wrap .u64 0
-      let trusted ← if !stat.isDirectory && readOnly then in_package_store o path else pure false
+      let trusted ← if !stat.isDirectory && readOnly then
+          (do if ← in_package_store o path then pure true else in_stdlib o path)
+        else pure false
       if trusted then
         continue
       let hash ← if stat.isDirectory then ops.directoryHash path else ops.fileHash path
@@ -10032,10 +10611,10 @@ def stale_prefs {Value : Type} (o : LOps X Y E D CI CF V)
   return false
 
 /-!
-Julia source: base/loading.jl:4913-4915 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:5264-5266 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @constprop :none function stale_cachefile(modpath::String, cachefile::String; kwargs...)
-    return stale_cachefile(PkgLoadSpec(modpath, VERSION_EDITION), cachefile; kwargs...)
+    return stale_cachefile(PkgLoadSpec(modpath, OLDEST_EDITION), cachefile; kwargs...)
 end
 ```
 -/
@@ -10050,12 +10629,12 @@ end
 -/
 
 /-!
-Julia source: base/loading.jl:4919-5139 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:5270-5495 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @constprop :none function stale_cachefile(modkey::PkgId, build_id::UInt128, modspec::PkgLoadSpec, cachefile::String;
                                           ignore_loaded::Bool=false, requested_flags::CacheFlags=CacheFlags(),
                                           reasons::Union{Dict{Symbol,Int},Nothing}=nothing, stalecheck::Bool=true,
-                                          verify_checksums::Bool=true, split_checksums::Bool=true)
+                                          verify_checksums::Bool=true, split_checksums::Bool=true, check_prefs::Bool=true)
     # n.b.: this function does nearly all of the file validation, not just those checks related to stale, so the name is potentially unclear
     io = try
         open(cachefile, "r")
@@ -10065,12 +10644,13 @@ Julia source: base/loading.jl:4919-5139 @ f755f49a9e41380d7da126b3c1db9fe7f83dd0
         return true
     end
     try
-        checksum = isvalid_cache_header(io)
-        if checksum === nothing
+        header = read_cache_header(io)
+        if header === nothing
             @debug "Rejecting cache file $cachefile due to it containing an incompatible cache header"
             record_reason(reasons, :incompatible_header)
             return true # incompatible cache file
         end
+        checksum = header.checksum
         # Check the flags, which come first, before parsing the rest of the header.
         # A depot often holds caches of the same package for different flags (e.g.
         # the bundled stdlibs, with and without `--check-bounds=yes`), and which one
@@ -10091,7 +10671,9 @@ Julia source: base/loading.jl:4919-5139 @ f755f49a9e41380d7da126b3c1db9fe7f83dd0
             return true
         end
         seek(io, header_start)
-        modules, (includes, _, requires), required_modules, srctextpos, prefs_blob, clone_targets, _, syntax_version = parse_cache_header(io, cachefile)
+        # only the source checks below need the include paths resolved against the depots
+        parse_header = stalecheck || coverage_mismatch ? parse_cache_header : _parse_cache_header
+        modules, (includes, _, requires), required_modules, srctextpos, prefs_blob, clone_targets, _, syntax_version = parse_header(io, cachefile)
         if isempty(modules)
             return true # ignore empty file
         end
@@ -10106,19 +10688,18 @@ Julia source: base/loading.jl:4919-5139 @ f755f49a9e41380d7da126b3c1db9fe7f83dd0
             end
         end
         if stalecheck && syntax_version != cache_edition(modspec.julia_edition)
-            @debug "Rejecting cache file $cachefile for $modkey since it was parsed for a different Julia syntax version"
+            @debug "Rejecting cache file $cachefile for $modkey since it was parsed for a different Julia edition"
             record_reason(reasons, :syntax_version)
             return true
         end
-        pkgimage = !isempty(clone_targets)
-        if pkgimage
-            ocachefile = ocachefile_from_cachefile(cachefile)
-            if JLOptions().use_pkgimages == 0
-                # presence of clone_targets means native code cache
-                @debug "Rejecting cache file $cachefile for $modkey since it would require usage of pkgimage"
-                record_reason(reasons, :pkgimages_disabled)
-                return true
-            end
+        if header.flags & JI_FLAG_SPLIT != 0 && JLOptions().use_pkgimages == 0
+            @debug "Rejecting cache file $cachefile for $modkey since it would require usage of pkgimage"
+            record_reason(reasons, :pkgimages_disabled)
+            return true
+        end
+        # a cache written with `--pkgimages=yes` records its CPU target even if it has no
+        # code, since its heap may depend on it
+        if !isempty(clone_targets)
             rejection_reasons = check_clone_targets(clone_targets)
             if !isnothing(rejection_reasons)
                 @debug("Rejecting cache file $cachefile for $modkey:",
@@ -10128,6 +10709,9 @@ Julia source: base/loading.jl:4919-5139 @ f755f49a9e41380d7da126b3c1db9fe7f83dd0
                 record_reason(reasons, :cpu_target)
                 return true
             end
+        end
+        if header.flags & JI_FLAG_SPLIT != 0
+            ocachefile = ocachefile_from_cachefile(cachefile)
             if !isfile(ocachefile)
                 @debug "Rejecting cache file $cachefile for $modkey since pkgimage $ocachefile was not found"
                 record_reason(reasons, :ocachefile_missing)
@@ -10211,12 +10795,12 @@ Julia source: base/loading.jl:4919-5139 @ f755f49a9e41380d7da126b3c1db9fe7f83dd0
             end
         end
 
-        # check if this file is going to provide one of our concrete dependencies
-        # or if it provides a version that conflicts with our concrete dependencies
+        # check if this file is going to provide one of the pinned builds
+        # or if it provides a version that conflicts with them
         # or neither. This is not skipped for a trusted (driver-validated) file:
         # the driver only checks that the file is fresh, not that it carries the
         # build id the parent session pinned.
-        for (req_key, req_build_id) in _concrete_dependencies
+        for (req_key, req_build_id) in pinned_builds()
             build_id = get(modules, req_key, UInt64(0))
             if build_id !== UInt64(0)
                 build_id |= UInt128(checksum) << 64
@@ -10232,16 +10816,16 @@ Julia source: base/loading.jl:4919-5139 @ f755f49a9e41380d7da126b3c1db9fe7f83dd0
 
         # now check if this file's content hash has changed relative to its source files
         if stalecheck
-            if !samefile(includes[1].filename, modspec.path)
-                # In certain cases the path rewritten by `fixup_stdlib_path` may
-                # point to an unreadable directory, make sure we can `stat` the
-                # file before comparing it with `modspec.path`.
-                stdlib_path = fixup_stdlib_path(includes[1].filename)
-                if !(isreadable(stdlib_path) && samefile(stdlib_path, modspec.path))
-                    @debug "Rejecting cache file $cachefile because it is for file $(includes[1].filename) not file $(modspec.path)"
-                    record_reason(reasons, :source_path_changed)
-                    return true # cache file was compiled from a different path
-                end
+            # Do not accept a lexically different path in place of the one requested:
+            # only the exact path spelling is sure to execute to produce the same cache result.
+            # A link in the path may arrive at the same file content, but `@__DIR__` and
+            # `include` would give different answers when run from it.
+            entry_path = abspath(modspec.path)
+            if abspath(includes[1].filename) != entry_path &&
+               abspath(fixup_stdlib_path(includes[1].filename)) != entry_path
+                @debug "Rejecting cache file $cachefile because it is for file $(includes[1].filename) not file $(modspec.path)"
+                record_reason(reasons, :source_path_changed)
+                return true # cache file was compiled from a different path
             end
             for (modkey, req_modkey) in requires
                 # verify that `require(modkey, name(req_modkey))` ==> `req_modkey`
@@ -10261,7 +10845,7 @@ Julia source: base/loading.jl:4919-5139 @ f755f49a9e41380d7da126b3c1db9fe7f83dd0
             return true
         end
 
-        if stale_prefs(prefs_blob)
+        if check_prefs && stale_prefs(prefs_blob)
             @debug "Rejecting cache file $cachefile because preferences have changed"
             record_reason(reasons, :preferences_changed)
             return true
@@ -10305,19 +10889,18 @@ structure CacheStalenessOps (o : LOps X Y E D CI CF V)
   preferences : PreferenceStalenessOps o PrefValue
   registry : ModuleRegistryOps o Mod
   cloneTargets : CloneTargetOps o Reason
-  /-- `jl_match_cache_flags` compares serialized and requested compiler flags (`src/staticdata_utils.c:589-611`). -/
+  /-- `jl_match_cache_flags` compares serialized and requested compiler flags (`src/staticdata_utils.c:591-613`). -/
   jlMatchCacheFlags : CacheU8 → CacheU8 → LM o CacheU8
   usePkgimages : LM o Bool
   coreModule : Mod
   inSysimage : PkgId → LM o Bool
   locatePackageLoadSpec : PkgId → LM o (Option PkgLoadSpec)
-  concreteDependencies : LM o (List (PkgId × CacheU128))
   identifyPackage : PkgId → Bytes → LM o (Option PkgId)
   fixupStdlibPath : Bytes → LM o Bytes
   /-- `jl_cache_flags()`, read by the `CacheFlags()` keyword defaults. -/
   runtimeFlags : CacheFlagsRuntimeOps o
 
-/-- Julia source: base/loading.jl:4919-5139 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027 (quoted
+/-- Julia source: base/loading.jl:5270-5495 @ fde6b21ac586989298989da029d63d1825c4ae6a (quoted
 above). A stale verdict is `stale := true`; a fresh one carries `depmods`, `ocachefile` and
 `id_build`. -/
 def stale_cachefile {Stream Mod Reason PrefValue : Type}
@@ -10325,7 +10908,8 @@ def stale_cachefile {Stream Mod Reason PrefValue : Type}
     (ops : CacheStalenessOps o Stream Mod Reason PrefValue)
     (modkey : PkgId) (wantedBuildId : CacheU128) (modspec : PkgLoadSpec)
     (cachefile : Bytes) (ignoreLoaded : Bool) (requestedFlags : CacheFlags)
-    (reasons : Option (AMap Bytes JInt64)) (staleCheck verifyChecksums splitChecksums : Bool) :
+    (reasons : Option (AMap Bytes JInt64)) (staleCheck verifyChecksums splitChecksums : Bool)
+    (checkPrefs : Bool := true) :
     LM o (CacheStaleDecision Mod) := do
   let reject := fun (reasons : Option (AMap Bytes JInt64)) =>
     rejectedCacheDecision (Mod := Mod) reasons
@@ -10340,11 +10924,10 @@ def stale_cachefile {Stream Mod Reason PrefValue : Type}
       ops.io.logDebug (lit "Rejecting unreadable cache file " ++ cachefile)
       return reject reasons
   tryFinallyL o (do
-    let checksum ← isvalid_cache_header o ops.io stream
     let reasons := reasons
-    if checksum.isNone then
-      ops.io.logDebug (lit "Rejecting cache file with incompatible header " ++ cachefile)
-      return reject (recordReasonMaybe reasons (lit "incompatible_header"))
+    let some fileHeader ← read_cache_header o ops.io stream
+      | ops.io.logDebug (lit "Rejecting cache file with incompatible header " ++ cachefile)
+        return reject (recordReasonMaybe reasons (lit "incompatible_header"))
     let headerStart ← ops.io.position stream
     let firstFlags ← ops.io.readU8 stream
     let coverageFlags ← ops.io.readU8 stream
@@ -10361,7 +10944,9 @@ def stale_cachefile {Stream Mod Reason PrefValue : Type}
       ops.io.logDebug (lit "Rejecting cache file with mismatched flags " ++ cachefile)
       return reject (recordReasonMaybe reasons (lit "flags_mismatch"))
     ops.io.seek stream headerStart
-    let header ← parse_cache_header o ops.io stream cachefile
+    -- only the source checks below need the include paths resolved against the depots
+    let header ← if staleCheck || coverageMismatch then parse_cache_header o ops.io stream cachefile
+      else _parse_cache_header o ops.io stream cachefile
     if header.modules.isEmpty then
       return reject reasons
     if coverageMismatch then
@@ -10376,20 +10961,21 @@ def stale_cachefile {Stream Mod Reason PrefValue : Type}
           ops.io.logDebug (lit "Rejecting cache file without coverage counters " ++ cachefile)
           return reject (recordReasonMaybe reasons (lit "flags_mismatch"))
     if staleCheck && header.syntaxVersion != cache_edition modspec.julia_edition then
-      ops.io.logDebug (lit "Rejecting cache file parsed for another Julia syntax version " ++ cachefile)
+      ops.io.logDebug (lit "Rejecting cache file parsed for another Julia edition " ++ cachefile)
       return reject (recordReasonMaybe reasons (lit "syntax_version"))
-    let hasPkgimage := !header.cloneTargets.isEmpty
-    let objectCache ← if hasPkgimage then
-      some <$> ops.validation.objectCachePath cachefile
-    else pure none
-    if hasPkgimage then
-      if !(← ops.usePkgimages) then
-        ops.io.logDebug (lit "Rejecting cache file that requires a pkgimage " ++ cachefile)
-        return reject (recordReasonMaybe reasons (lit "pkgimages_disabled"))
+    if fileHeader.isSplit && !(← ops.usePkgimages) then
+      ops.io.logDebug (lit "Rejecting cache file that requires a pkgimage " ++ cachefile)
+      return reject (recordReasonMaybe reasons (lit "pkgimages_disabled"))
+    -- a cache written with `--pkgimages=yes` records its CPU target even if it has no code
+    if !header.cloneTargets.isEmpty then
       if (← check_clone_targets o ops.cloneTargets header.cloneTargets).isSome then
         ops.io.logDebug (lit "Rejecting cache file with incompatible CPU targets " ++ cachefile)
         return reject (recordReasonMaybe reasons (lit "cpu_target"))
-      if !(← ops.io.isFile objectCache.get!) then
+    let objectCache ← if fileHeader.isSplit then
+      some <$> ops.validation.objectCachePath cachefile
+    else pure none
+    if let some objectPath := objectCache then
+      if !(← ops.io.isFile objectPath) then
         ops.io.logDebug (lit "Rejecting cache file with missing object image " ++ cachefile)
         return reject (recordReasonMaybe reasons (lit "ocachefile_missing"))
     let (cachePackage, lowBuildId) ← match header.modules with
@@ -10398,7 +10984,7 @@ def stale_cachefile {Stream Mod Reason PrefValue : Type}
     if cachePackage != modkey && modkey != ({ uuid := none, name := lit "" } : PkgId) then
       ops.io.logDebug (lit "Rejecting cache file for another package " ++ cachefile)
       return reject (recordReasonMaybe reasons (lit "pkgid_mismatch"))
-    let checksumValue := (checksum.getD (JInt.wrap .u32 0)).val
+    let checksumValue := fileHeader.checksum.val
     let buildId := JInt.wrap .u128
       (checksumValue * (2 ^ 64) + lowBuildId.val % (2 ^ 64))
     if wantedBuildId.val != 0 && buildId != wantedBuildId then
@@ -10454,9 +11040,9 @@ def stale_cachefile {Stream Mod Reason PrefValue : Type}
               !(currentRequest && (← plain_coverage_cache_accepted o ops.coverage requiredBuildId)) then
             ops.io.logDebug (lit "Rejecting cache file with uncovered loaded dependency " ++ cachefile)
             return reject (recordReasonMaybe reasons (lit "flags_mismatch"))
-    let concreteDependencies ← ops.concreteDependencies
+    let pinned := pinned_builds (← getW o)
     let mut skipSourceChecks := false
-    for (requiredPkg, requiredBuildId) in concreteDependencies do
+    for (requiredPkg, requiredBuildId) in pinned do
       -- `Dict{PkgId, UInt64}(modules)` keeps the last entry for a repeated key.
       let low := (header.modules.reverse.find? (fun item => item.1 == requiredPkg)).map (·.2)
       if let some lowBuildId := low then
@@ -10466,16 +11052,17 @@ def stale_cachefile {Stream Mod Reason PrefValue : Type}
           if actualBuildId == requiredBuildId then
             skipSourceChecks := true
             break
-          ops.io.logDebug (lit "Rejecting cache file with conflicting concrete dependency " ++ cachefile)
+          ops.io.logDebug (lit "Rejecting cache file with conflicting pinned build " ++ cachefile)
           return reject (recordReasonMaybe reasons (lit "dep_buildid_mismatch"))
     let mut reasons := reasons
     if staleCheck && !skipSourceChecks then
       let «include» ← match header.includes.head? with
         | some «include» => pure «include»
         | none => throwL o .boundsError
-      if !(← ops.io.sameFile «include».filename modspec.path) then
-        let fixed ← ops.fixupStdlibPath «include».filename
-        if !(← ops.io.isReadable fixed) || !(← ops.io.sameFile fixed modspec.path) then
+      -- Only the exact path spelling is sure to give the same `@__DIR__` and `include` results.
+      let entryPath ← abspath o modspec.path
+      if (← abspath o «include».filename) != entryPath then
+        if (← abspath o (← ops.fixupStdlibPath «include».filename)) != entryPath then
           ops.io.logDebug (lit "Rejecting cache file from a different source path " ++ cachefile)
           return reject (recordReasonMaybe reasons (lit "source_path_changed"))
       for (moduleKey, requiredPkg) in header.requiredPackages do
@@ -10491,7 +11078,7 @@ def stale_cachefile {Stream Mod Reason PrefValue : Type}
         objectCache reasons splitChecksums
       reasons := updatedReasons
       if invalid then return reject reasons
-    if (← stale_prefs o ops.preferences header.preferencesBlob) then
+    if ← (if checkPrefs then stale_prefs o ops.preferences header.preferencesBlob else pure false) then
       ops.io.logDebug (lit "Rejecting cache file with changed preferences " ++ cachefile)
       return reject (recordReasonMaybe reasons (lit "preferences_changed"))
     if coverageMismatch && currentRequest then accept_plain_coverage_cache o ops.coverage buildId
@@ -10499,7 +11086,7 @@ def stale_cachefile {Stream Mod Reason PrefValue : Type}
              buildId := buildId, reasons := reasons }
     ) (ops.io.close stream)
 
-/-- Julia source: base/loading.jl:4916-4918 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027 (quoted
+/-- Julia source: base/loading.jl:5267-5269 @ fde6b21ac586989298989da029d63d1825c4ae6a (quoted
 above). `requestedFlags := none` is the `CacheFlags()` default. -/
 def stale_cachefile_modspec {Stream Mod Reason PrefValue : Type}
     (o : LOps X Y E D CI CF V)
@@ -10515,7 +11102,7 @@ def stale_cachefile_modspec {Stream Mod Reason PrefValue : Type}
   stale_cachefile o ops ({ uuid := none, name := lit "" } : PkgId) (JInt.wrap .u128 0) modspec cachefile ignoreLoaded
     flags reasons true verifyChecksums true
 
-/-- Julia source: base/loading.jl:4913-4915 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027 (quoted
+/-- Julia source: base/loading.jl:5264-5266 @ fde6b21ac586989298989da029d63d1825c4ae6a (quoted
 above). The keyword arguments are forwarded unchanged. -/
 def stale_cachefile_modpath {Stream Mod Reason PrefValue : Type}
     (o : LOps X Y E D CI CF V)
@@ -10525,7 +11112,7 @@ def stale_cachefile_modpath {Stream Mod Reason PrefValue : Type}
     (reasons : Option (AMap Bytes JInt64) := none)
     (verifyChecksums : Bool := true) :
     LM o (CacheStaleDecision Mod) := do
-  let modspec : PkgLoadSpec := { path := modpath, julia_edition := o.VERSION_EDITION }
+  let modspec ← PkgLoadSpec_new o modpath OLDEST_EDITION
   stale_cachefile_modspec o ops modspec cachefile ignoreLoaded requestedFlags reasons
     verifyChecksums
 
@@ -10539,7 +11126,7 @@ structure DebugInfoSourcePathOps (o : LOps X Y E D CI CF V) where
   setSourcePaths : List Bytes → LM o Unit
 
 /--
-Julia source: base/loading.jl:1355-1364 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:1451-1464 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function init_debuginfo_source_paths()
     share = joinpath(abspath(Sys.BINDIR, DATAROOTDIR, "julia"), "")
@@ -10550,6 +11137,10 @@ function init_debuginfo_source_paths()
     isempty(DATAROOT) || push!(paths, DATAROOT * "julia/", share)
     push!(paths, "", joinpath(share, "base"))
     ccall(:jl_set_debuginfo_source_paths, Cvoid, (Any,), Core.svec(paths...))
+end
+
+function uninit_debuginfo_source_paths()
+    ccall(:jl_set_debuginfo_source_paths, Cvoid, (Any,), Core.svec())
 end
 ```
 -/
@@ -10564,6 +11155,10 @@ def init_debuginfo_source_paths (o : LOps X Y E D CI CF V)
   if !ops.dataRoot.isEmpty then paths := paths ++ [ops.dataRoot ++ lit "julia/", share]
   paths := paths ++ [[], ← joinpath o [share, lit "base"]]
   ops.setSourcePaths paths
+
+/-- `uninit_debuginfo_source_paths()` (`loading.jl:1462-1464`), quoted above. -/
+def uninit_debuginfo_source_paths (o : LOps X Y E D CI CF V)
+    (ops : DebugInfoSourcePathOps o) : LM o Unit := ops.setSourcePaths []
 
 /-- File replacement and platform-specific rename error adapters. -/
 structure RenameUniqueOcacheOps (o : LOps X Y E D CI CF V)
@@ -10637,6 +11232,7 @@ structure CacheFreshestOps (o : LOps X Y E D CI CF V)
   candidates : CacheCandidateOps o
   staleness : CacheStalenessOps o Stream Mod Reason PrefValue
   cachePathsGet : PkgId → LM o (Option (List Bytes))
+  cachePathsSet : PkgId → List Bytes → LM o Unit
   staleCacheGet : CacheFreshKey → LM o (Option Bool)
   staleCacheSet : CacheFreshKey → Bool → LM o Unit
   beginLoadingCache : LM o Bool
@@ -10645,14 +11241,25 @@ structure CacheFreshestOps (o : LOps X Y E D CI CF V)
   updateUnverified : Option (List Bytes) → Option (List Bytes) → LM o Unit
   formatPkgId : PkgId → Bytes
 
+/-- `cachepaths_to_try(pkg, cachepath_cache, remember)` (`loading.jl:2326-2329`), quoted with its
+caller below. -/
+def cachepaths_to_try {Stream Mod Reason PrefValue : Type} (o : LOps X Y E D CI CF V)
+    (ops : CacheFreshestOps o Stream Mod Reason PrefValue) (pkg : PkgId) (remember : Bool) :
+    LM o (List Bytes) := do
+  if let some paths ← ops.cachePathsGet pkg then return paths
+  let paths ← find_all_in_cache_path o ops.candidates pkg
+  if remember then ops.cachePathsSet pkg paths
+  return paths
+
 /--
-Julia source: base/loading.jl:2206-2274 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:2331-2400 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function compilecache_freshest_path(pkg::PkgId;
         ignore_loaded::Bool=false,
         stale_cache::Dict{StaleCacheKey,Bool}=Dict{StaleCacheKey, Bool}(),
         cachepath_cache::Dict{PkgId, Vector{String}}=Dict{PkgId, Vector{String}}(),
-        cachepaths::Vector{String}=get(() -> find_all_in_cache_path(pkg), cachepath_cache, pkg),
+        remember_cachepaths::Bool=false,
+        cachepaths::Vector{String}=cachepaths_to_try(pkg, cachepath_cache, remember_cachepaths),
         sourcespec::Union{PkgLoadSpec,Nothing}=Base.locate_package_load_spec(pkg),
         flags::CacheFlags=CacheFlags(),
         # skipping the full-file corruption checks is only safe for advisory
@@ -10665,7 +11272,7 @@ function compilecache_freshest_path(pkg::PkgId;
         reasons::Union{Dict{Symbol,Int},Nothing}=nothing)
     isnothing(sourcespec) && error("Cannot locate source for $(repr(MIME"text/plain"(), pkg))")
     @lock require_lock begin
-    set_cache = LOADING_CACHE[] === nothing
+    set_cache = loading_cache() === nothing
     set_cache && (LOADING_CACHE[] = LoadingCache())
     try
     try_build_ids = UInt128[UInt128(0)]
@@ -10692,8 +11299,8 @@ function compilecache_freshest_path(pkg::PkgId;
             @label next_dep for dep in staledeps
                 dep isa Module && continue
                 modspec, modkey, modbuild_id = dep::Tuple{PkgLoadSpec, PkgId, UInt128}
-                modpaths = get(() -> find_all_in_cache_path(modkey), cachepath_cache, modkey)
-                for modpath_to_try in modpaths::Vector{String}
+                modpaths = cachepaths_to_try(modkey, cachepath_cache, remember_cachepaths)
+                for modpath_to_try in modpaths
                     stale_cache_key = (modkey, modbuild_id, modspec, modpath_to_try, ignore_loaded, flags)::StaleCacheKey
                     if get!(() -> stale_cachefile(modkey, modbuild_id, modspec, modpath_to_try; ignore_loaded, requested_flags=flags, verify_checksums) === true,
                             stale_cache, stale_cache_key)
@@ -10726,13 +11333,11 @@ def compilecache_freshest_path {Stream Mod Reason PrefValue : Type}
     (cachePaths : Option (List Bytes) := none) (sourceSpec : Option PkgLoadSpec := none)
     (flags : Option CacheFlags := none) (verifyChecksums : Bool := true)
     (unverified : Option (List Bytes) := none)
-    (reasons : Option (AMap Bytes JInt64) := none) : LM o (Option Bytes) := do
+    (reasons : Option (AMap Bytes JInt64) := none) (rememberCachepaths : Bool := false) :
+    LM o (Option Bytes) := do
   let cachePaths ← match cachePaths with
     | some paths => pure paths
-    | none => do
-      match ← ops.cachePathsGet pkg with
-      | some paths => pure paths
-      | none => find_all_in_cache_path o ops.candidates pkg
+    | none => cachepaths_to_try o ops pkg rememberCachepaths
   let sourceSpec ← match sourceSpec with
     | some spec => pure (some spec)
     | none => ops.staleness.locatePackageLoadSpec pkg
@@ -10769,9 +11374,8 @@ def compilecache_freshest_path {Stream Mod Reason PrefValue : Type}
                 let spec ← match dependency.loadSpec with
                   | some spec => pure spec
                   | none => throwL o .boundsError
-                let dependencyPaths ← match ← ops.cachePathsGet dependency.package with
-                  | some paths => pure paths
-                  | none => find_all_in_cache_path o ops.candidates dependency.package
+                let dependencyPaths ←
+                  cachepaths_to_try o ops dependency.package rememberCachepaths
                 let mut dependencyFound := false
                 for dependencyPath in dependencyPaths do
                   if !dependencyFound then
@@ -10811,9 +11415,10 @@ def compilecache_freshest_path {Stream Mod Reason PrefValue : Type}
     ) (ops.endLoadingCache setCache)
 
 /--
-Julia source: base/loading.jl:2289-2292 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:2415-2419 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function isprecompiled(pkg::PkgId; ignore_loaded::Bool=false)
+    in_sysimage(pkg) && return true
     path = compilecache_freshest_path(pkg; ignore_loaded, verify_checksums=false)
     return !isnothing(path)
 end
@@ -10823,7 +11428,66 @@ def isprecompiled {Stream Mod Reason PrefValue : Type}
     (o : LOps X Y E D CI CF V)
     (ops : CacheFreshestOps o Stream Mod Reason PrefValue)
     (pkg : PkgId) (ignoreLoaded : Bool := false) : LM o Bool := do
+  if ← ops.staleness.inSysimage pkg then return true
   return (← compilecache_freshest_path o ops pkg ignoreLoaded none none none false none none).isSome
+
+/--
+Julia source: base/loading.jl:2420-2457 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+
+"""
+    Base.isprecompiled(pkgs::AbstractVector{PkgId}; ignore_loaded::Bool=false) -> Vector{Bool}
+
+Return whether each of `pkgs` is precompiled, like `isprecompiled(pkg)` does for a single
+package. A dependency that several of the packages share is only checked once, which makes
+this much cheaper than asking about the packages one at a time.
+
+A package whose source cannot be located is reported as not precompiled.
+
+!!! compat "Julia 1.15"
+    This method requires at least Julia 1.15.
+"""
+function isprecompiled(pkgs::AbstractVector{PkgId}; ignore_loaded::Bool=false)
+    precompiled = Vector{Bool}(undef, length(pkgs))
+    stale_cache = Dict{StaleCacheKey, Bool}()
+    cachepath_cache = Dict{PkgId, Vector{String}}()
+    @lock require_lock begin
+        # one loading cache for all packages, so that each one is only located once
+        set_cache = LOADING_CACHE[] === nothing
+        set_cache && (LOADING_CACHE[] = LoadingCache())
+        try
+            for (i, pkg) in enumerate(pkgs)
+                precompiled[i] = if in_sysimage(pkg)
+                    true
+                else
+                    sourcespec = locate_package_load_spec(pkg)
+                    sourcespec !== nothing &&
+                        compilecache_freshest_path(pkg; ignore_loaded, stale_cache, cachepath_cache, sourcespec,
+                                                   remember_cachepaths=true, verify_checksums=false) !== nothing
+                end
+            end
+        finally
+            set_cache && (LOADING_CACHE[] = nothing)
+        end
+    end
+    return precompiled
+end
+```
+-/
+def isprecompiled_vector {Stream Mod Reason PrefValue : Type}
+    (o : LOps X Y E D CI CF V)
+    (ops : CacheFreshestOps o Stream Mod Reason PrefValue)
+    (pkgs : List PkgId) (ignoreLoaded : Bool := false) : LM o (List Bool) := withLock o do
+  let setCache := (← getW o).loading_cache.isNone
+  if setCache then
+    let cache ← LoadingCache_new o
+    modifyW o fun w => { w with loading_cache := some cache }
+  tryFinallyL o (pkgs.mapM fun pkg => do
+    if ← ops.staleness.inSysimage pkg then return true
+    let some sourceSpec ← ops.staleness.locatePackageLoadSpec pkg | return false
+    return (← compilecache_freshest_path o ops pkg ignoreLoaded none (some sourceSpec) none false
+      none none true).isSome)
+    (if setCache then modifyW o fun w => { w with loading_cache := none } else pure ())
 
 
 structure CacheRelocatabilityOps (o : LOps X Y E D CI CF V)
@@ -10975,7 +11639,6 @@ structure RequireSearchOps (o : LOps X Y E D CI CF V)
   «include» : IncludeSerializedOps o Mod SV Reports IO Color InternalMethod Exception
   origins : PkgOriginOps o V
   attempt : RequireSearchAttemptOps o Mod Attempt
-  preResolvedCacheGet : PkgId → LM o (Option Bytes)
 
 def cleanupRequireSearchAttempt {Stream Mod Reason PrefValue Task Condition Callback Attempt SV Reports IO Color InternalMethod Exception : Type}
     (o : LOps X Y E D CI CF V)
@@ -11005,9 +11668,10 @@ def requireSearchTryCandidate {Stream Mod Reason PrefValue Task Condition Callba
     (ops : RequireSearchOps o Stream Mod Reason PrefValue Task Condition Callback Attempt SV Reports IO Color InternalMethod Exception)
     (pkg : PkgId) (spec : PkgLoadSpec) (buildId : CacheU128) (path : Bytes)
     (depotPath : List Bytes) (flags : CacheFlags) (staleCheck trusted : Bool)
+    (table : Option PreresolvedTable)
     (reasons : Option (AMap Bytes JInt64)) (tried : Nat) : LM o (Option Mod) := do
   let candidate ← stale_cachefile o ops.freshest.staleness pkg buildId spec path false flags
-    reasons (staleCheck && !trusted) false true
+    reasons (staleCheck && !trusted) false true !trusted
   ops.freshest.updateReasons reasons candidate.reasons
   if candidate.stale then return none
   let mut dependencies : List (RequireSearchDependency Mod) := []
@@ -11054,7 +11718,7 @@ def requireSearchTryCandidate {Stream Mod Reason PrefValue Task Condition Callba
               let task ← ops.packageLoading.currentTask
               let condition ← ops.packageLoading.newCondition
               ops.packageLoading.setLock depKey ⟨task, condition, depBuildId⟩
-              let depPreResolved ← ops.preResolvedCacheGet depKey
+              let depPreResolved := table.bind (·.cachefiles.get depKey)
               let depPaths ← lazy_cachefile_candidates o ops.freshest.candidates
                 depKey depSpec.path (some depotPath)
               let mut cursor : RequireSearchPathCursor :=
@@ -11072,7 +11736,7 @@ def requireSearchTryCandidate {Stream Mod Reason PrefValue Task Condition Callba
                     let depCandidate ← stale_cachefile o ops.freshest.staleness depKey
                       depBuildId depSpec depPath false flags none
                       (staleCheck && !depTrusted)
-                      (!depTrusted && privateDependency.isNone) false
+                      (!depTrusted && privateDependency.isNone) false !depTrusted
                     if !depCandidate.stale then
                       match privateDependency with
                       | some module =>
@@ -11149,7 +11813,7 @@ def requireSearchTryCandidate {Stream Mod Reason PrefValue Task Condition Callba
             | .exception _ => return none
   ) (cleanupRequireSearchAttempt o ops state staleCheck)
 /--
-Julia source: base/loading.jl:2411-2559 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:2583-2733 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @constprop :none function _require_search_from_serialized(pkg::PkgId, sourcespec::PkgLoadSpec, build_id::UInt128, stalecheck::Bool; @nospecialize(reasons::Union{Dict{Symbol,Int},Nothing}=nothing), DEPOT_PATH::typeof(DEPOT_PATH)=DEPOT_PATH)
     assert_havelock(require_lock)
@@ -11169,7 +11833,8 @@ Julia source: base/loading.jl:2411-2559 @ f755f49a9e41380d7da126b3c1db9fe7f83dd0
         lazy_cachefile_candidates(pkg, sourcespec.path, DEPOT_PATH) :
         find_all_in_cache_path(pkg, DEPOT_PATH)
     # Try the driver's validated cache first; fall back to the normal search.
-    pre = get(preresolved_cachefiles, pkg, nothing)
+    table = preresolved_table()
+    pre = table === nothing ? nothing : get(table.cachefiles, pkg, nothing)
     pre !== nothing && (paths = Iterators.flatten(((pre,), paths)))
     tried = 0
     for build_id in try_build_ids
@@ -11178,7 +11843,7 @@ Julia source: base/loading.jl:2411-2559 @ f755f49a9e41380d7da126b3c1db9fe7f83dd0
             trusted = path_to_try === pre
             # Checksums read the whole file, so check them after the deps.
             staledeps = stale_cachefile(pkg, build_id, sourcespec, path_to_try; reasons,
-                                        stalecheck = stalecheck && !trusted, verify_checksums = false)
+                                        stalecheck = stalecheck && !trusted, verify_checksums = false, check_prefs = !trusted)
             if staledeps === true
                 continue
             end
@@ -11222,7 +11887,7 @@ Julia source: base/loading.jl:2411-2559 @ f755f49a9e41380d7da126b3c1db9fe7f83dd0
                     @assert canstart_loading(modkey, modbuild_id, stalecheck) === nothing
                     package_locks[modkey] = (current_task(), Threads.Condition(require_lock), modbuild_id)
                     startedloading = i
-                    mpre = get(preresolved_cachefiles, modkey, nothing)
+                    mpre = table === nothing ? nothing : get(table.cachefiles, modkey, nothing)
                     modpaths = lazy_cachefile_candidates(modkey, modspec.path, DEPOT_PATH)
                     mpre !== nothing && (modpaths = Iterators.flatten(((mpre,), modpaths)))
                     # a private load, such as a stdlib loaded by the REPL, still needs its cache checked against this environment
@@ -11230,7 +11895,8 @@ Julia source: base/loading.jl:2411-2559 @ f755f49a9e41380d7da126b3c1db9fe7f83dd0
                     for modpath_to_try in modpaths
                         modtrusted = modpath_to_try === mpre
                         modstaledeps = stale_cachefile(modkey, modbuild_id, modspec, modpath_to_try;
-                                                       stalecheck = stalecheck && !modtrusted, verify_checksums = !modtrusted && privatedep === nothing, split_checksums = false)
+                                                       stalecheck = stalecheck && !modtrusted, verify_checksums = !modtrusted && privatedep === nothing, split_checksums = false,
+                                                       check_prefs = !modtrusted)
                         if modstaledeps === true
                             continue
                         end
@@ -11326,7 +11992,8 @@ def require_search_from_serialized {Stream Mod Reason PrefValue Task Condition C
     else
       RequireSearchPathSource.eager <$> find_all_in_cache_path o ops.freshest.candidates
         pkg (some depotPath)
-  let preResolved ← ops.preResolvedCacheGet pkg
+  let table := preresolved_table (← getW o)
+  let preResolved := table.bind (·.cachefiles.get pkg)
   let flags := defaultCacheFlags o ops.freshest.staleness.coverage
   let mut tried := 0
   let mut found : Option Mod := none
@@ -11342,13 +12009,15 @@ def require_search_from_serialized {Stream Mod Reason PrefValue Task Condition C
             tried := tried + 1
             let trusted := preResolved == some path
             found ← requireSearchTryCandidate o ops pkg sourcespec candidateBuildId path
-              depotPath flags staleCheck trusted reasons tried
+              depotPath flags staleCheck trusted table reasons tried
   return found
 
 structure TryRequireOps (o : LOps X Y E D CI CF V)
     (Stream Mod Reason PrefValue Task Condition Callback Attempt SV Reports IO Color InternalMethod Exception : Type) where
   search : RequireSearchOps o Stream Mod Reason PrefValue Task Condition Callback Attempt SV Reports IO Color InternalMethod Exception
   argumentError : Bytes → Exception
+  /-- The caught Julia exception as a returned value. -/
+  exceptionOfError : LErr E → Exception
 
 /--
 Julia source: base/loading.jl:2508-2533 @ fde6b21ac586989298989da029d63d1825c4ae6a
@@ -11429,27 +12098,34 @@ def tryrequireFromSerializedByPackage {Stream Mod Reason PrefValue Task Conditio
       lit " failed to load from a cache file."))
 
 /--
-Julia source: base/loading.jl:2370-2407 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:2535-2579 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # loads a precompile cache file, ignoring stale_cachefile tests
 # load all dependent modules first
 function _tryrequire_from_serialized(pkg::PkgId, path::String, ocachepath::Union{Nothing, String})
     assert_havelock(require_lock)
     local depmodnames
-    io = open(path, "r")
+    io = try
+        open(path, "r")
+    catch e
+        # another process may have removed the file since it was found
+        e isa SystemError || rethrow()
+        return e
+    end
     try
-        isvalid_cache_header(io) === nothing && return ArgumentError("Incompatible header in cache file $path.")
-        _, (includes, _, _), depmodnames, _, _, clone_targets, _ = parse_cache_header(io, path)
+        h = read_cache_header(io)
+        h === nothing && return ArgumentError("Incompatible header in cache file $path.")
+        _, _, depmodnames, _, _, _, _ = _parse_cache_header(io, path)
 
-
-        pkgimage = !isempty(clone_targets)
-        if pkgimage
+        if h.flags & JI_FLAG_SPLIT != 0
             ocachepath !== nothing || return ArgumentError("Expected ocachepath to be provided")
             isfile(ocachepath) || return ArgumentError("Ocachepath $ocachepath is not a file.")
             ocachepath == ocachefile_from_cachefile(path) || return ArgumentError("$ocachepath is not the expected ocachefile")
             # TODO: Check for valid clone_targets?
         else
-            @assert ocachepath === nothing
+            # a .ji without a native image (including one without code written with
+            # `--pkgimages=yes`) is restored from the .ji alone
+            ocachepath = nothing
             isvalid_file_crc(io) || return ArgumentError("Invalid checksum in cache file $path.")
         end
     finally
@@ -11477,13 +12153,21 @@ def tryrequireFromSerializedByPath {Stream Mod Reason PrefValue Task Condition C
     (pkg : PkgId) (path : Bytes) (ocachepath : Option Bytes) :
     LM o (SerializedIncludeResult Mod Exception) := do
   assert_havelock o
-  let io ← ops.search.freshest.staleness.io.openRead path
-  let validation : Except Exception ParsedCacheHeader ← tryFinallyL o (do
-    if (← isvalid_cache_header o ops.search.freshest.staleness.io io).isNone then
-      return .error (ops.argumentError
-        (lit "Incompatible header in cache file " ++ path ++ lit "."))
-    let header ← parse_cache_header o ops.search.freshest.staleness.io io path
-    if !header.cloneTargets.isEmpty then
+  -- another process may have removed the file since it was found
+  let io ← tryCatchL o (Except.ok <$> ops.search.freshest.staleness.io.openRead path)
+    fun error =>
+      if ops.search.freshest.staleness.io.isSystemError error then
+        pure (Except.error (ops.exceptionOfError error))
+      else throwL o error
+  let io ← match io with
+    | .ok io => pure io
+    | .error exception => return .exception exception
+  let validation : Except Exception (ParsedCacheHeader × Option Bytes) ← tryFinallyL o (do
+    let some fileHeader ← read_cache_header o ops.search.freshest.staleness.io io
+      | return .error (ops.argumentError
+          (lit "Incompatible header in cache file " ++ path ++ lit "."))
+    let header ← _parse_cache_header o ops.search.freshest.staleness.io io path
+    if fileHeader.isSplit then
       match ocachepath with
       | none =>
           return .error (ops.argumentError (lit "Expected ocachepath to be provided"))
@@ -11495,15 +12179,16 @@ def tryrequireFromSerializedByPath {Stream Mod Reason PrefValue Task Condition C
           if objectPath != expectedPath then
             return .error (ops.argumentError
               (objectPath ++ lit " is not the expected ocachefile"))
+          return .ok (header, some objectPath)
     else
-      if ocachepath.isSome then throwL o (.assertionError "ocachepath === nothing")
+      -- a .ji without a native image is restored from the .ji alone
       if !(← isvalid_file_crc o ops.search.freshest.staleness.io io) then
         return .error (ops.argumentError
           (lit "Invalid checksum in cache file " ++ path ++ lit "."))
-    return .ok header) (ops.search.freshest.staleness.io.close io)
+      return .ok (header, none)) (ops.search.freshest.staleness.io.close io)
   match validation with
   | .error exception => return .exception exception
-  | .ok header =>
+  | .ok (header, ocachepath) =>
       let mut dependencies : List (SerializedDependency Mod) := []
       for (depKey, depBuildId) in header.requiredModules do
         match ← tryrequireFromSerializedByPackage o ops depKey depBuildId with
@@ -11520,6 +12205,8 @@ structure RequireWorldOps (o : LOps X Y E D CI CF V) (Mod WorldAge : Type) where
   invokeRequireSymbol : WorldAge → Mod → Bytes → LM o Mod
   /-- Invokes the selected `__require` method with Julia's `invoke_in_world`. -/
   invokeRequirePkgId : WorldAge → PkgId → LM o Mod
+  /-- Invokes `__require_stdlib` with Julia's `invoke_in_world`. -/
+  invokeRequireStdlib : WorldAge → PkgId → Option Bytes → Mod → LM o Mod
 
 /--
 Julia source: base/loading.jl:3102-3108 @ fde6b21ac586989298989da029d63d1825c4ae6a
@@ -11562,11 +12249,11 @@ structure RequirePackageOps (o : LOps X Y E D CI CF V) (Mod : Type) where
   requirePrelocked : PkgId → LM o Mod
 
 /--
-Julia source: base/loading.jl:2977-2987 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:3243-3253 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function __require(uuidkey::PkgId)
     @lock require_lock begin
-    set_cache = LOADING_CACHE[] === nothing
+    set_cache = loading_cache() === nothing
     set_cache && (LOADING_CACHE[] = LoadingCache())
     try
         return _require_prelocked(uuidkey)
@@ -11579,7 +12266,7 @@ end
 -/
 def requirePackageId {Mod : Type} (o : LOps X Y E D CI CF V)
     (ops : RequirePackageOps o Mod) (pkg : PkgId) : LM o Mod := withLock o do
-  let setCache := (← getW o).loading_cache.isNone
+  let setCache := (loading_cache (← getW o)).isNone
   if setCache then
     let cache ← LoadingCache_new o
     modifyW o fun world => {world with loading_cache := some cache}
@@ -11604,7 +12291,7 @@ structure RequireModuleOps (o : LOps X Y E D CI CF V) (Mod Raw : Type) where
   requirePrelocked : PkgId → Option Bytes → LM o Mod
 
 /--
-Julia source: base/loading.jl:2867-2917 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:3122-3181 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function __require(into::Module, mod::Symbol)
     if into === __toplevel__ && generating_output(#=incremental=#true)
@@ -11616,6 +12303,15 @@ function __require(into::Module, mod::Symbol)
         return topmod
     end
     @lock require_lock begin
+    table = preresolved_table()
+    uuidkey = table === nothing ? nothing : get(table.names, (PkgId(into), String(mod)), nothing)
+    if uuidkey !== nothing
+        if _track_dependencies[]
+            path = binpack(uuidkey)
+            push!(_require_dependencies, (into, path, UInt64(0), UInt32(0), 0.0))
+        end
+        return _require_prelocked(uuidkey)
+    end
     LOADING_CACHE[] = LoadingCache()
     try
         uuidkey_env = identify_package_env(into, String(mod))
@@ -11669,6 +12365,12 @@ def requireModule {Mod Raw : Type} (o : LOps X Y E D CI CF V)
   let topmod := ops.moduleRegistry.moduleroot into
   if ops.moduleRegistry.moduleName topmod == mod then return topmod
   withLock o do
+    let table := preresolved_table (← getW o)
+    let preresolvedKey := table.bind
+      (·.names.get (root_module_key ops.moduleRegistry into, ops.symbolString mod))
+    if let some key := preresolvedKey then
+      if ← ops.trackDependencies then ops.pushRequireDependency into (ops.binpack key)
+      return ← ops.requirePrelocked key none
     let cache ← LoadingCache_new o
     modifyW o fun world => {world with loading_cache := some cache}
     tryFinallyL o (do
@@ -11748,7 +12450,7 @@ def require_from_serialized {Stream Mod Reason PrefValue Task Condition Callback
       pure module
 
 structure IncludePackageForOutputOps (o : LOps X Y E D CI CF V)
-    (Mod Task Condition Inferred ConcreteDeps : Type) where
+    (Mod Task Condition Inferred : Type) where
   registry : ModuleRegistryOps o Mod
   origins : PkgOriginOps o V
   packageLoading : PackageLoadingOps o Mod Task Condition (Option Mod)
@@ -11761,18 +12463,13 @@ structure IncludePackageForOutputOps (o : LOps X Y E D CI CF V)
   setActiveProjectNothing : LM o Unit
   setTrackDependencies : Bool → LM o Unit
   setPrecompileTrackDependencyLoad : Bool → LM o Unit
-  replaceConcreteDependencies : ConcreteDeps → LM o Unit
-  setPreresolvedCachefile : PkgId → Bytes → LM o Unit
   uuidWords : UUID → LM o (JInt .u64 × JInt .u64)
   /-- Calls `jl_set_module_uuid` (`src/module.c:2528`). -/
   setModuleUuid : Mod → JInt .u64 × JInt .u64 → LM o Unit
   setSourcePath : Bytes → LM o Unit
   inferred : List Inferred
-  /-- Calls `jl_set_newly_inferred` (`src/staticdata_utils.c:122-136`). -/
+  /-- Calls `jl_set_newly_inferred` (`src/staticdata_utils.c:59-69`). -/
   setNewlyInferred : Option (List Inferred) → LM o Unit
-  outputObject : LM o (Option Bytes)
-  /-- Calls `jl_set_precompile_keep_ir` (`src/gf.c:1125-1128`). -/
-  setPrecompileKeepIR : JInt .i8 → LM o Unit
   cacheEdition : JInt64 × JInt64 → JInt .u8
   cumulativeCompileTiming : Bool → LM o Unit
   cumulativeCompileTimeNs : LM o (JInt .u64 × JInt .u64)
@@ -11792,11 +12489,10 @@ structure IncludePackageForOutputOps (o : LOps X Y E D CI CF V)
   printTiming : JInt .u64 → JInt .u64 → JInt .u64 → Nat → LM o Unit
 
 /--
-Julia source: base/loading.jl:3593-3670 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:3867-3932 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function include_package_for_output(pkg::PkgId, input::String, edition::Tuple{Int, Int}, depot_path::Vector{String}, dl_load_path::Vector{String}, load_path::Vector{String},
-                                    concrete_deps::typeof(_concrete_dependencies), source::Union{Nothing,String},
-                                    preresolved::Vector{Pair{PkgId,String}}=Pair{PkgId,String}[])
+                                    source::Union{Nothing,String}, preresolved::Vector{PreresolvedPkg}=PreresolvedPkg[])
 
     @lock require_lock begin
     m = start_loading(pkg, UInt128(0), false)
@@ -11804,14 +12500,11 @@ function include_package_for_output(pkg::PkgId, input::String, edition::Tuple{In
     append!(empty!(Base.DEPOT_PATH), depot_path)
     append!(empty!(Base.DL_LOAD_PATH), dl_load_path)
     append!(empty!(Base.LOAD_PATH), load_path)
-    ENV["JULIA_LOAD_PATH"] = join(load_path, Sys.iswindows() ? ';' : ':')
+    ENV["JULIA_LOAD_PATH"] = join(load_path, Filesystem.path_list_separator)
     set_active_project(nothing)
     Base._track_dependencies[] = true
     get!(Base.PkgOrigin, Base.pkgorigins, pkg).path = input
-    append!(empty!(Base._concrete_dependencies), concrete_deps)
-    for (k, v) in preresolved
-        preresolved_cachefiles[k] = v
-    end
+    isempty(preresolved) || (PRERESOLVED[] = PreresolvedTable(preresolved))
     end
 
     uuid_tuple = pkg.uuid === nothing ? (UInt64(0), UInt64(0)) : convert(NTuple{2, UInt64}, pkg.uuid)
@@ -11822,15 +12515,8 @@ function include_package_for_output(pkg::PkgId, input::String, edition::Tuple{In
     end
 
     ccall(:jl_set_newly_inferred, Cvoid, (Any,), newly_inferred)
-    # When this worker is producing a native object pkgimage, retain raw
-    # inferred IR on `CodeInstance.inferred` for the non-inlineable methods
-    # that would otherwise be discarded, so the irgen pass can short-circuit
-    # `typeinf_ext` instead of re-inferring. `jl_finalize_precompile_inferred`
-    # clears them (and the flag) before staticdata serialization.
-    keep_ir = JLOptions().outputo != C_NULL
-    keep_ir && ccall(:jl_set_precompile_keep_ir, Cvoid, (Int8,), 1)
     # This one changes the parser behavior
-    __toplevel__.var"#_internal_julia_parse" = VersionedParse(edition)
+    Core.set_edition(__toplevel__, edition)
     # This one is the compatibility marker for cache loading
     __toplevel__._internal_syntax_version = cache_edition(edition)
     cumulative_compile_timing(true)
@@ -11850,7 +12536,7 @@ function include_package_for_output(pkg::PkgId, input::String, edition::Tuple{In
         t_include_end = time_ns()
         cumulative_compile_timing(false)
         _precompile_track_dep_load[] = false
-        if Base.get_bool_env("JULIA_PRECOMP_REPORT_TIMING", false)
+        if Base.get_bool_env("JULIA_PRECOMP_REPORT_TIMING", false) === true
             println(stderr, PRECOMPILE_VERBOSE_TIMING_MARKER,
                     " include_ns=", t_include_end -% t_include_start,
                     " deps_ns=", _precompile_dep_load_ns[],
@@ -11858,7 +12544,6 @@ function include_package_for_output(pkg::PkgId, input::String, edition::Tuple{In
                     " methods=", length(newly_inferred))
         end
         ccall(:jl_set_newly_inferred, Cvoid, (Any,), nothing)
-        keep_ir && ccall(:jl_set_precompile_keep_ir, Cvoid, (Int8,), 0)
     end
     # check that the package defined the expected module so we can give a nice error message if not
     m = maybe_root_module(pkg)
@@ -11874,12 +12559,11 @@ function include_package_for_output(pkg::PkgId, input::String, edition::Tuple{In
 end
 ```
 -/
-def include_package_for_output {Mod Task Condition Inferred ConcreteDeps : Type}
+def include_package_for_output {Mod Task Condition Inferred : Type}
     (o : LOps X Y E D CI CF V)
-    (ops : IncludePackageForOutputOps o Mod Task Condition Inferred ConcreteDeps)
+    (ops : IncludePackageForOutputOps o Mod Task Condition Inferred)
     (pkg : PkgId) (input : Bytes) (edition : JInt64 × JInt64) (depotPath dlLoadPath loadPath : List Bytes)
-    (concreteDeps : ConcreteDeps) (source : Option Bytes)
-    (preResolved : List (PkgId × Bytes) := []) : LM o Unit := do
+    (source : Option Bytes) (preResolved : List PreresolvedPkg := []) : LM o Unit := do
   withLock o do
     let loaded ← start_loading o ops.registry ops.packageLoading pkg (JInt.wrap .u128 0) false
     if loaded.isSome then throwL o (.assertionError "m === nothing")
@@ -11893,17 +12577,15 @@ def include_package_for_output {Mod Task Condition Inferred ConcreteDeps : Type}
       | some origin => pure origin
       | none => pure PkgOrigin_new
     ops.origins.set pkg {origin with path := some input}
-    ops.replaceConcreteDependencies concreteDeps
-    for (key, path) in preResolved do
-      ops.setPreresolvedCachefile key path
+    if !preResolved.isEmpty then
+      let table ← PreresolvedTable_new o preResolved
+      modifyW o fun w => { w with preresolved := some table }
   let uuidWords ← match pkg.uuid with
     | none => pure (JInt.lit .u64 0, JInt.lit .u64 0)
     | some uuid => ops.uuidWords uuid
   ops.setModuleUuid ops.topLevelModule uuidWords
   if let some sourcePath := source then ops.setSourcePath sourcePath
   ops.setNewlyInferred (some ops.inferred)
-  let keepIR := (← ops.outputObject).isSome
-  if keepIR then ops.setPrecompileKeepIR (JInt.lit .i8 1)
   ops.topLevel.setParseEdition edition
   ops.topLevel.setSyntaxVersion (ops.cacheEdition edition)
   ops.cumulativeCompileTiming true
@@ -11926,30 +12608,28 @@ def include_package_for_output {Mod Task Condition Inferred ConcreteDeps : Type}
         ops.printTiming (ops.wrappingSubtract includeEnd includeStart)
           (← ops.dependencyLoadTime)
           (ops.wrappingSubtract compileAfter compileBefore) ops.inferred.length
-      ops.setNewlyInferred none
-      if keepIR then ops.setPrecompileKeepIR (JInt.lit .i8 0))
+      ops.setNewlyInferred none)
   let module ← match ← maybe_root_module o ops.registry pkg with
     | some module => pure module
     | none => check_package_module_loaded_error o pkg
   ops.setNewlyInferred (some ops.inferred)
   withLock o (end_loading o ops.packageLoading pkg (some module))
 
-structure PrecompileWorkerScript (ConcreteDeps LoadableExts : Type) where
+structure PrecompileWorkerScript (LoadableExts : Type) where
   pkg : PkgId
   inputPath : Bytes
   edition : JInt64 × JInt64
   depotPath : List Bytes
   dynamicLoadPath : List Bytes
   loadPath : List Bytes
-  concreteDependencies : ConcreteDeps
   sourcePath : Option Bytes
-  preResolved : List (PkgId × Bytes)
+  preResolved : List PreresolvedPkg
   nestedStack : List PkgId
   loadableExtensions : Option LoadableExts
   precompilingExtension : Bool
 
 structure CreateExprCacheOps (o : LOps X Y E D CI CF V)
-    (Cmd IO Process ConcreteDeps LoadableExts : Type) where
+    (Cmd IO Process LoadableExts : Type) where
   paths : LoadPathSetupOps o
   extensionTriggers : PkgId → LM o (Option (List PkgId))
   firstExtensionTrigger : List PkgId → LM o PkgId
@@ -11973,23 +12653,22 @@ structure CreateExprCacheOps (o : LOps X Y E D CI CF V)
   precompileStack : LM o (List PkgId)
   sourcePath : LM o (Option Bytes)
   precompilingExtension : LM o Bool
-  preResolvedCachefiles : LM o (List (PkgId × Bytes))
   emptyCmd : Cmd
   internalStderr : IO
   internalStdout : IO
   logDebug : Bytes → LM o Unit
   pkgLog : PkgLogOps o
   /-- Renders the worker's Julia program without evaluating it in this process. -/
-  renderWorkerScript : PrecompileWorkerScript ConcreteDeps LoadableExts → LM o Bytes
+  renderWorkerScript : PrecompileWorkerScript LoadableExts → LM o Bytes
 
 /--
-Julia source: base/loading.jl:3688-3766 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:3978-4056 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function create_expr_cache(pkg::PkgId, input::PkgLoadSpec, output::String, output_o::Union{Nothing, String},
-                           concrete_deps::typeof(_concrete_dependencies), flags::Cmd=``, cacheflags::CacheFlags=CacheFlags(),
-                           internal_stderr::IO = stderr, internal_stdout::IO = stdout, loadable_exts::Union{Vector{PkgId},Nothing}=nothing;
+                           flags::Cmd=``, cacheflags::CacheFlags=CacheFlags(),
+                           internal_stderr::Redirectable = stderr, internal_stdout::Redirectable = stdout, loadable_exts::Union{Vector{PkgId},Nothing}=nothing;
                            report_timing::Bool=false,
-                           preresolved::Vector{Pair{PkgId,String}} = @lock(require_lock, collect(preresolved_cachefiles)))
+                           preresolved::Vector{PreresolvedPkg} = preresolved_entries())
     @nospecialize internal_stderr internal_stdout
     depot_path = String[abspath(x) for x in DEPOT_PATH]
     dl_load_path = String[abspath(x) for x in DL_LOAD_PATH]
@@ -12055,25 +12734,25 @@ function create_expr_cache(pkg::PkgId, input::PkgLoadSpec, output::String, outpu
     # write data over stdin to avoid the (unlikely) case of exceeding max command line size
     write(io.in, """
         empty!(Base.EXT_DORMITORY) # If we have a custom sysimage with `EXT_DORMITORY` prepopulated
-        Base.track_nested_precomp($(_pkg_str(vcat(Base.precompilation_stack, pkg))))
+        Base.track_nested_precomp($(_pkg_str(push!(copy(precompilation_stack), pkg))))
         Base.loadable_extensions = $(_pkg_str(loadable_exts))
         Base.precompiling_extension = $(loading_extension)
         Base.include_package_for_output($(_pkg_str(pkg)), $(repr(abspath(input.path))), $(repr(input.julia_edition)), $(repr(depot_path)), $(repr(dl_load_path)),
-            $(repr(load_path)), $(_pkg_str(concrete_deps)), $(repr(source_path(nothing))), $(_pkg_str(preresolved)))
+            $(repr(load_path)), $(repr(source_path(nothing))), $(_preresolved_str(preresolved)))
         """)
     close(io.in)
     return io
 end
 ```
 -/
-def create_expr_cache {Cmd IO Process ConcreteDeps LoadableExts : Type}
+def create_expr_cache {Cmd IO Process LoadableExts : Type}
     (o : LOps X Y E D CI CF V)
-    (ops : CreateExprCacheOps o Cmd IO Process ConcreteDeps LoadableExts)
+    (ops : CreateExprCacheOps o Cmd IO Process LoadableExts)
     (pkg : PkgId) (input : PkgLoadSpec) (output : Bytes) (outputObject : Option Bytes)
-    (concreteDeps : ConcreteDeps) (flags : Option Cmd := none)
+    (flags : Option Cmd := none)
     (cacheFlags : Option CacheFlags := none) (internalStderr internalStdout : Option IO := none)
     (loadableExts : Option LoadableExts := none) (reportTiming : Bool := false)
-    (preResolved : Option (List (PkgId × Bytes)) := none) : LM o Process := do
+    (preResolved : Option (List PreresolvedPkg) := none) : LM o Process := do
   let depotPath ← (← ops.paths.depotPath).mapM ops.paths.abspath
   let dynamicLoadPath ← (← ops.paths.dynamicLoadPath).mapM ops.paths.abspath
   let mut loadPath ← (← ops.paths.loadPath).mapM ops.paths.abspath
@@ -12138,20 +12817,62 @@ def create_expr_cache {Cmd IO Process ConcreteDeps LoadableExts : Type}
     (internalStdout.getD ops.internalStdout) ops.standardOutput
   let preResolved ← match preResolved with
     | some entries => pure entries
-    | none => ops.preResolvedCachefiles
+    | none => preresolved_entries o
   let sourcePath ← ops.sourcePath
   let nestedStack ← ops.precompileStack
   let precompilingExtension ← ops.precompilingExtension
   let program ← ops.renderWorkerScript
     { pkg, inputPath := input.path, edition := input.julia_edition, depotPath, dynamicLoadPath,
-      loadPath, concreteDependencies := concreteDeps, sourcePath, preResolved, nestedStack,
+      loadPath, sourcePath, preResolved, nestedStack,
       loadableExtensions := loadableExts, precompilingExtension }
   ops.writeInput io program
   ops.closeInput io
   return io
 
+/--
+Julia source: base/loading.jl:2910-2926 @ fde6b21ac586989298989da029d63d1825c4ae6a
+```julia
+end
+
+# The builds loaded here are the only ones the process may load, as are those the parent of
+# this process pinned, unless the process is to ignore them.
+function pin_loaded_modules(entries::Vector{PreresolvedPkg}, keep_loaded_modules::Bool)
+    pins = Dict{PkgId,UInt128}()
+    keep_loaded_modules && @lock require_lock for (pkg, mod) in loaded_modules
+        pins[pkg] = module_build_id(mod)
+    end
+    entries = PreresolvedPkg[
+        PreresolvedPkg(e.pkg, e.deps, e.spec, e.cachefile, pop!(pins, e.pkg, keep_loaded_modules ? e.build_id : UInt128(0)), e.exts)
+        for e in entries]
+    for (pkg, build_id) in pins
+        push!(entries, PreresolvedPkg(pkg, PkgId[], nothing, nothing, build_id, nothing))
+    end
+    return entries
+end
+```
+-/
+def pin_loaded_modules {Mod : Type} (o : LOps X Y E D CI CF V) (ops : ModuleRegistryOps o Mod)
+    (loadedModules : LM o (List (PkgId × Mod))) (entries : List PreresolvedPkg)
+    (keepLoadedModules : Bool) : LM o (List PreresolvedPkg) := do
+  let mut pins : AMap PkgId U128 := []
+  if keepLoadedModules then
+    pins ← withLock o do
+      let mut pins : AMap PkgId U128 := []
+      for (pkg, module) in (← loadedModules) do
+        pins := pins.set pkg (← module_build_id o ops module)
+      return pins
+  let mut result : List PreresolvedPkg := []
+  for e in entries do
+    let build_id := (pins.get e.pkg).getD
+      (if keepLoadedModules then e.build_id else JInt.lit .u128 0)
+    pins := AMap.remove pins e.pkg
+    result := result ++ [{ e with build_id }]
+  for (pkg, build_id) in pins do
+    result := result ++ [⟨pkg, [], none, none, build_id, none⟩]
+  return result
+
 structure CompileCacheOps (o : LOps X Y E D CI CF V)
-    (Cmd IO Process Stream Mod Task Condition Loaded Callback Attempt SV Reports Color InternalMethod Exception ConcreteDeps LoadableExts Channel : Type) where
+    (Cmd IO Process Stream Mod Task Condition Loaded Callback Attempt SV Reports Color InternalMethod Exception LoadableExts Channel : Type) where
   path : CachePathOps o
   coverage : CoverageOps o
   candidates : CacheCandidateOps o
@@ -12159,14 +12880,19 @@ structure CompileCacheOps (o : LOps X Y E D CI CF V)
   io : CacheIOOps o Stream
   rename : RenameUniqueOcacheOps o Stream
   modules : ModuleRegistryOps o Mod
-  createExpr : CreateExprCacheOps o Cmd IO Process ConcreteDeps LoadableExts
-  copyConcreteDependencies : LM o ConcreteDeps
-  emptyConcreteDependencies : LM o ConcreteDeps
-  pushConcreteDependency : ConcreteDeps → PkgId → U128 → LM o Unit
+  createExpr : CreateExprCacheOps o Cmd IO Process LoadableExts
   loadedModules : LM o (List (PkgId × Mod))
-  isCoreMainOrBase : PkgId → Bool
-  usePkgimages : LM o Bool
-  maxNumPrecompileFiles : LM o Nat
+  /-- `cachefile_with_build_id` (`base/loading_cache.jl:18-22`). -/
+  cachefileWithBuildId : Bytes → U64 → LM o Bytes
+  /-- `built_against_other_sources` (`base/loading_cache.jl:200-211`). -/
+  builtAgainstOtherSources : List (PkgId × CacheU128) → LM o Bool
+  /-- `lock_cachefile_shared` (`base/loading_cache.jl:50-59`). -/
+  lockCachefileShared : Bytes → LM o CachefileLock
+  /-- `keep_session_build_lock` (`base/loading_cache.jl:87-102`). -/
+  keepSessionBuildLock : PkgId → Bytes → Bytes → CachefileLock → LM o Unit
+  /-- `prune_cachefiles(pkg, slot_cachefile, cachefile; session_only)`
+  (`base/loading_cache.jl:140-179`). -/
+  pruneCachefiles : PkgId → Bytes → Bytes → Bool → LM o Unit
   mktemp : Bytes → LM o (Bytes × Stream)
   /-- Adapter to the installed `base/process.jl` model's `getpid`. -/
   processPid : Process → LM o (JInt .i32)
@@ -12189,9 +12915,9 @@ structure CompileCacheOps (o : LOps X Y E D CI CF V)
   isApple : LM o Bool
   writeU32 : Stream → CacheU32 → LM o Unit
 
-def compilecacheSignalLoop {Cmd IO Process Stream Mod Task Condition Loaded Callback Attempt SV Reports Color InternalMethod Exception ConcreteDeps LoadableExts Channel : Type}
+def compilecacheSignalLoop {Cmd IO Process Stream Mod Task Condition Loaded Callback Attempt SV Reports Color InternalMethod Exception LoadableExts Channel : Type}
     (o : LOps X Y E D CI CF V)
-    (ops : CompileCacheOps o Cmd IO Process Stream Mod Task Condition Loaded Callback Attempt SV Reports Color InternalMethod Exception ConcreteDeps LoadableExts Channel)
+    (ops : CompileCacheOps o Cmd IO Process Stream Mod Task Condition Loaded Callback Attempt SV Reports Color InternalMethod Exception LoadableExts Channel)
     (process : Process) (channel : Channel) : LM o Unit := do
   match ← ops.nextSignal channel with
   | none => pure ()
@@ -12205,35 +12931,26 @@ def compilecacheSignalLoop {Cmd IO Process Stream Mod Task Condition Loaded Call
 partial_fixpoint
 
 /--
-Julia source: base/loading.jl:3840-4002 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:4130-4283 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
-function compilecache(pkg::PkgId, spec::PkgLoadSpec, internal_stderr::IO = stderr, internal_stdout::IO = stdout,
+function compilecache(pkg::PkgId, spec::PkgLoadSpec, internal_stderr::Redirectable = stderr, internal_stdout::Redirectable = stdout,
                       keep_loaded_modules::Bool = true; flags::Cmd=``, cacheflags::CacheFlags=CacheFlags(),
                       loadable_exts::Union{Vector{PkgId},Nothing}=nothing, signal_channel::Union{Channel{Int32},Nothing}=nothing,
                       pid_channel::Union{Channel{Int32},Nothing}=nothing, report_timing::Bool=false,
-                      preresolved::Vector{Pair{PkgId,String}} = @lock(require_lock, collect(preresolved_cachefiles)))
+                      preresolved::Vector{PreresolvedPkg} = preresolved_entries())
 
     @nospecialize internal_stderr internal_stdout
     # decide where to put the resulting cache file
     cachepath = compilecache_dir(pkg)
 
-    # build up the list of modules that we want the precompile process to preserve
-    if keep_loaded_modules
-        concrete_deps = copy(_concrete_dependencies)
-        for (pkgreq, modreq) in loaded_modules
-            if !(pkgreq === Main || pkgreq === Core || pkgreq === Base)
-                push!(concrete_deps, pkgreq => module_build_id(modreq))
-            end
-        end
-    else
-        concrete_deps = empty(_concrete_dependencies)
-    end
+    # the modules that we want the precompile process to preserve
+    preresolved = pin_loaded_modules(preresolved, keep_loaded_modules)
     # run the expression and cache the result
 
     # create a temporary file in `cachepath` directory, write the cache in it,
     # write the checksum, _and then_ atomically move the file to `cachefile`.
     mkpath(cachepath)
-    cache_objects = JLOptions().use_pkgimages == 1
+    cache_objects = cacheflags.use_pkgimages
     tmppath, tmpio = mktemp(cachepath)
 
     if cache_objects
@@ -12249,7 +12966,7 @@ function compilecache(pkg::PkgId, spec::PkgLoadSpec, internal_stderr::IO = stder
             close(tmpio_o)
             close(tmpio_so)
         end
-        p = create_expr_cache(pkg, spec, tmppath, tmppath_o, concrete_deps, flags, cacheflags, internal_stderr, internal_stdout, loadable_exts; report_timing, preresolved)
+        p = create_expr_cache(pkg, spec, tmppath, tmppath_o, flags, cacheflags, internal_stderr, internal_stdout, loadable_exts; report_timing, preresolved)
 
         # Report the PID of the compilation subprocess
         if pid_channel !== nothing
@@ -12283,19 +13000,21 @@ function compilecache(pkg::PkgId, spec::PkgLoadSpec, internal_stderr::IO = stder
         end
 
         if result
-            if cache_objects
+            # Read preferences blob back from .ji file (we can't precompute because we don't
+            # actually know what the list of compile-time preferences are without compiling)
+            header_flags = Ref{UInt32}()
+            modules, _, required_modules, _, prefs_blob = parse_cache_header(tmppath, header_flags)
+            slot_cachefile = compilecache_path(pkg, prefs_blob; flags=cacheflags)
+
+            # an image with no native code is not split, and gets no object to link
+            has_native = header_flags[] & JI_FLAG_SPLIT != 0
+            if has_native
                 # Run linker over tmppath_o
                 Compiler.@zone "PRECOMPILE_LINK" Linking.link_image(tmppath_o, tmppath_so)
             end
 
-            # Read preferences blob back from .ji file (we can't precompute because we don't
-            # actually know what the list of compile-time preferences are without compiling)
-            prefs_blob = preferences_blob(tmppath)
-            cachefile = compilecache_path(pkg, prefs_blob; flags=cacheflags)
-            ocachefile = cache_objects ? ocachefile_from_cachefile(cachefile) : nothing
-
             # append checksum for so to the end of the .ji file:
-            crc_so = if cache_objects
+            crc_so = if has_native
                 open(_crc32c, tmppath_so, "r")
             else
                 UInt32(0)
@@ -12316,27 +13035,18 @@ function compilecache(pkg::PkgId, spec::PkgLoadSpec, internal_stderr::IO = stder
             # (`filemode` is 0 if the source has disappeared in the meantime)
             chmod(tmppath, filemode(spec.path) & 0o777 | 0o600)
 
-            # prune the directory with cache files
+            cachefile = slot_cachefile
+            session_only = false
             if pkg.uuid !== nothing
-                entrypath, entryfile = cache_file_entry(pkg)
-                cachefiles = filter!(x -> startswith(x, entryfile * "_") && endswith(x, ".ji"), readdir(cachepath))
-                if length(cachefiles) >= MAX_NUM_PRECOMPILE_FILES[]
-                    idx = findmin(mtime.(joinpath.(cachepath, cachefiles)))[2]
-                    evicted_cachefile = joinpath(cachepath, cachefiles[idx])
-                    @debug "Evicting file from cache" evicted_cachefile
-                    rm(evicted_cachefile; force=true)
-                    try
-                        rm(ocachefile_from_cachefile(evicted_cachefile); force=true)
-                        @static if Sys.isapple()
-                            rm(ocachefile_from_cachefile(evicted_cachefile) * ".dSYM"; force=true, recursive=true)
-                        end
-                    catch e
-                        e isa IOError || rethrow()
-                    end
-                end
+                # never replace an older build, as another session may use it; the prune below
+                # removes it once no session holds it
+                cachefile = cachefile_with_build_id(slot_cachefile, last(first(modules)) % UInt64)
+                session_only = built_against_other_sources(required_modules)
+                session_only && keep_session_build_lock(pkg, slot_cachefile, cachefile, lock_cachefile_shared(tmppath))
             end
+            ocachefile = has_native ? ocachefile_from_cachefile(cachefile) : nothing
 
-            if cache_objects
+            if has_native
                 ocachefile_new = rename_unique_ocachefile(tmppath_so, ocachefile)
                 if ocachefile_new != ocachefile
                     cachefile = cachefile_from_ocachefile(ocachefile_new)
@@ -12348,10 +13058,17 @@ function compilecache(pkg::PkgId, spec::PkgLoadSpec, internal_stderr::IO = stder
                     rm(joinpath(ocachefile * ".dSYM", "Contents", "Resources", "Relocations"); force=true, recursive=true)
                 end
             end
-            # this is atomic according to POSIX (not Win32):
-            # but force=true means it will fall back to non atomic
-            # move if the initial rename fails.
-            mv(tmppath, cachefile; force=true)
+            if !has_native
+                # A loaded image keeps its .ji mapped, which Windows will not replace,
+                # so fall back to a new name as for a loaded native image.
+                cachefile = rename_unique_ocachefile(tmppath, cachefile)
+            else
+                # this is atomic according to POSIX (not Win32):
+                # but force=true means it will fall back to non atomic
+                # move if the initial rename fails.
+                mv(tmppath, cachefile; force=true)
+            end
+            pkg.uuid === nothing || prune_cachefiles(pkg, slot_cachefile, cachefile; session_only)
             return cachefile, ocachefile
         end
     finally
@@ -12372,22 +13089,22 @@ function compilecache(pkg::PkgId, spec::PkgLoadSpec, internal_stderr::IO = stder
 end
 ```
 -/
-def compilecache_spec {Cmd IO Process Stream Mod Task Condition Loaded Callback Attempt SV Reports Color InternalMethod Exception ConcreteDeps LoadableExts Channel : Type}
+def compilecache_spec {Cmd IO Process Stream Mod Task Condition Loaded Callback Attempt SV Reports Color InternalMethod Exception LoadableExts Channel : Type}
     (o : LOps X Y E D CI CF V)
-    (ops : CompileCacheOps o Cmd IO Process Stream Mod Task Condition Loaded Callback Attempt SV Reports Color InternalMethod Exception ConcreteDeps LoadableExts Channel)
+    (ops : CompileCacheOps o Cmd IO Process Stream Mod Task Condition Loaded Callback Attempt SV Reports Color InternalMethod Exception LoadableExts Channel)
     (pkg : PkgId) (spec : PkgLoadSpec) (internalStderr internalStdout : IO)
     (keepLoadedModules : Bool := true) (flags : Option Cmd := none)
     (cacheFlags : Option CacheFlags := none) (loadableExts : Option LoadableExts := none)
     (signalChannel pidChannel : Option Channel := none) (reportTiming : Bool := false)
-    (preResolved : Option (List (PkgId × Bytes)) := none) : LM o (Bytes × Option Bytes) := do
+    (preResolved : Option (List PreresolvedPkg) := none) : LM o (Bytes × Option Bytes) := do
+  let preResolved ← match preResolved with
+    | some entries => pure entries
+    | none => preresolved_entries o
   let cachePath ← compilecache_dir o pkg
-  let concreteDeps ← if keepLoadedModules then ops.copyConcreteDependencies else ops.emptyConcreteDependencies
-  if keepLoadedModules then
-    for (requiredPkg, module) in (← ops.loadedModules) do
-      if !ops.isCoreMainOrBase requiredPkg then
-        ops.pushConcreteDependency concreteDeps requiredPkg (← module_build_id o ops.modules module)
+  -- the modules that we want the precompile process to preserve
+  let preResolved ← pin_loaded_modules o ops.modules ops.loadedModules preResolved keepLoadedModules
   ops.path.mkpath cachePath
-  let cacheObjects ← ops.usePkgimages
+  let cacheObjects := (cacheFlags.getD ops.createExpr.defaultCacheFlags).use_pkgimages
   let (temporary, temporaryIo) ← ops.mktemp cachePath
   let mut temporaryObject : Option Bytes := none
   let mut temporaryObjectIo : Option Stream := none
@@ -12405,7 +13122,8 @@ def compilecache_spec {Cmd IO Process Stream Mod Task Condition Loaded Callback 
     if let some stream := temporaryObjectIo then ops.io.close stream
     if let some stream := temporarySharedObjectIo then ops.io.close stream
     let spawned ← create_expr_cache o ops.createExpr pkg spec temporary temporaryObject
-      concreteDeps flags cacheFlags (some internalStderr) (some internalStdout) loadableExts reportTiming preResolved
+      flags cacheFlags (some internalStderr) (some internalStdout) loadableExts reportTiming
+      (some preResolved)
     if let some channel := pidChannel then
       let _ ← tryCatchL o (do
         ops.putPid channel (← ops.processPid spawned)
@@ -12418,16 +13136,15 @@ def compilecache_spec {Cmd IO Process Stream Mod Task Condition Loaded Callback 
        | some channel => ops.closeSignal channel
        | none => pure ())
     if !succeeded then return Sum.inl spawned
-    if cacheObjects then
+    let (fileHeader, header) ← parse_cache_header_file_flags o ops.io temporary
+    let slotCachefile ← compilecache_path o ops.path ops.coverage pkg header.preferencesBlob cacheFlags
+    -- an image with no native code is not split, and gets no object to link
+    let hasNative := fileHeader.isSplit
+    if hasNative then
       match temporaryObject, temporarySharedObject with
       | some objectPath, some sharedObjectPath => ops.linkImage objectPath sharedObjectPath
       | _, _ => throwL o .boundsError
-    let preferences ← preferences_blob_file o ops.io temporary
-    let cachefile ← compilecache_path o ops.path ops.coverage pkg preferences cacheFlags
-    let objectCacheFile ← if cacheObjects then
-      pure (some (ocachefile_from_cachefile ops.candidates cachefile))
-    else pure none
-    let sharedObjectCrc ← if cacheObjects then
+    let sharedObjectCrc ← if hasNative then
       match temporarySharedObject with
       | some path => ops.io.crc32cPath path (JInt.lit .u32 0)
       | none => throwL o .boundsError
@@ -12435,9 +13152,9 @@ def compilecache_spec {Cmd IO Process Stream Mod Task Condition Loaded Callback 
     let stream ← ops.io.openReadWrite temporary
     tryFinallyL o (do
       if (← isvalid_cache_header o ops.io stream).isNone then
-        throwL o (.argumentError (ops.io.bytesToString
+        throwL o (.errorExceptionBytes
           (lit "Incompatible header for " ++ (← ops.pkgLog.reprPlainPkg pkg) ++
-           lit " in new cache file " ++ temporary ++ lit ".")))
+           lit " in new cache file " ++ ops.createExpr.paths.reprString temporary ++ lit "."))
       ops.io.seekEnd stream
       ops.writeU32 stream sharedObjectCrc
       ops.io.seekStart stream
@@ -12451,39 +13168,20 @@ def compilecache_spec {Cmd IO Process Stream Mod Task Condition Loaded Callback 
       (JuliaLean.base.int.and_int sourceMode (JInt.wrap .u64 0o777))
       (JInt.wrap .u64 0o600)
     ops.io.chmod temporary mode
+    let mut cachefile := slotCachefile
+    let mut sessionOnly := false
     if pkg.uuid.isSome then
-      let (_, entryFile) ← cache_file_entry o pkg
-      let entries ← ops.io.readdir cachePath
-      let mut cacheFiles := []
-      for entry in entries do
-        if (← startswith o entry (entryFile ++ lit "_")) && cacheBytesEndsWith entry (lit ".ji") then
-          cacheFiles := cacheFiles ++ [entry]
-      let maxFiles ← ops.maxNumPrecompileFiles
-      if cacheFiles.length ≥ maxFiles then
-        let mut oldestIndex := 0
-        let firstPath ← joinpath o [cachePath, cacheFiles[0]!]
-        let firstStat ← ops.io.statPath firstPath
-        let mut oldestTime := firstStat.mtime
-        let mut index := 1
-        while index < cacheFiles.length do
-          let candidatePath ← joinpath o [cachePath, cacheFiles[index]!]
-          let candidateStat ← ops.io.statPath candidatePath
-          if JuliaLean.base.float.lt_IEEEFloat candidateStat.mtime oldestTime then
-            oldestIndex := index
-            oldestTime := candidateStat.mtime
-          index := index + 1
-        let evicted ← joinpath o [cachePath, cacheFiles[oldestIndex]!]
-        ops.io.logDebug (lit "Evicting file from cache " ++ evicted)
-        ops.io.remove evicted true
-        tryCatchL o (do
-          let objectPath := ocachefile_from_cachefile ops.candidates evicted
-          ops.io.remove objectPath true
-          if ← ops.isApple then ops.io.removeRecursive (objectPath ++ lit ".dSYM")
-          pure ()) (fun error =>
-            if ops.io.isIOError error then pure () else throwL o error)
-    let mut cachefile := cachefile
-    let mut objectCacheFile := objectCacheFile
-    if cacheObjects then
+      -- never replace an older build, as another session may use it; the prune below removes it
+      let buildId ← match header.modules with
+        | (_, buildId) :: _ => pure buildId
+        | [] => throwL o .boundsError
+      cachefile ← ops.cachefileWithBuildId slotCachefile (JInt.wrap .u64 buildId.val)
+      sessionOnly ← ops.builtAgainstOtherSources header.requiredModules
+      if sessionOnly then
+        ops.keepSessionBuildLock pkg slotCachefile cachefile (← ops.lockCachefileShared temporary)
+    let mut objectCacheFile := if hasNative then
+      some (ocachefile_from_cachefile ops.candidates cachefile) else none
+    if hasNative then
       match temporarySharedObject, objectCacheFile with
       | some sharedObjectPath, some objectPath =>
           let newObjectPath ← rename_unique_ocachefile o ops.rename
@@ -12497,7 +13195,12 @@ def compilecache_spec {Cmd IO Process Stream Mod Task Condition Loaded Callback 
               lit "Contents", lit "Resources", lit "Relocations"]
             ops.io.removeRecursive relocations
       | _, _ => throwL o .boundsError
-    ops.io.move temporary cachefile true
+    if !hasNative then
+      -- a loaded image keeps its .ji mapped, which Windows will not replace
+      cachefile ← rename_unique_ocachefile o ops.rename temporary cachefile cachefile
+    else
+      ops.io.move temporary cachefile true
+    if pkg.uuid.isSome then ops.pruneCachefiles pkg slotCachefile cachefile sessionOnly
     return Sum.inr (cachefile, objectCacheFile)
     ) do
       if let some channel := signalChannel then ops.closeSignal channel
@@ -12517,9 +13220,9 @@ def compilecache_spec {Cmd IO Process Stream Mod Task Condition Loaded Callback 
          lit " to " ++ temporary ++ lit " (" ++ (← ops.processStatus process) ++ lit ")."))
 
 /--
-Julia source: base/loading.jl:3831-3836 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:4121-4126 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
-function compilecache(pkg::PkgId, internal_stderr::IO = stderr, internal_stdout::IO = stdout; flags::Cmd=``, cacheflags::CacheFlags=CacheFlags(), loadable_exts::Union{Vector{PkgId},Nothing}=nothing, signal_channel::Union{Channel{Int32},Nothing}=nothing, report_timing::Bool=false)
+function compilecache(pkg::PkgId, internal_stderr::Redirectable = stderr, internal_stdout::Redirectable = stdout; flags::Cmd=``, cacheflags::CacheFlags=CacheFlags(), loadable_exts::Union{Vector{PkgId},Nothing}=nothing, signal_channel::Union{Channel{Int32},Nothing}=nothing, report_timing::Bool=false)
     @nospecialize internal_stderr internal_stdout
     spec = locate_package_load_spec(pkg)
     spec === nothing && throw(ArgumentError("$(repr(MIME"text/plain"(), pkg)) not found during precompilation"))
@@ -12527,9 +13230,9 @@ function compilecache(pkg::PkgId, internal_stderr::IO = stderr, internal_stdout:
 end
 ```
 -/
-def compilecache {Cmd IO Process Stream Mod Task Condition Loaded Callback Attempt SV Reports Color InternalMethod Exception ConcreteDeps LoadableExts Channel : Type}
+def compilecache {Cmd IO Process Stream Mod Task Condition Loaded Callback Attempt SV Reports Color InternalMethod Exception LoadableExts Channel : Type}
     (o : LOps X Y E D CI CF V)
-    (ops : CompileCacheOps o Cmd IO Process Stream Mod Task Condition Loaded Callback Attempt SV Reports Color InternalMethod Exception ConcreteDeps LoadableExts Channel)
+    (ops : CompileCacheOps o Cmd IO Process Stream Mod Task Condition Loaded Callback Attempt SV Reports Color InternalMethod Exception LoadableExts Channel)
     (pkg : PkgId) (internalStderr internalStdout : IO) (flags : Option Cmd := none)
     (cacheFlags : Option CacheFlags := none) (loadableExts : Option LoadableExts := none)
     (signalChannel : Option Channel := none) (reportTiming : Bool := false) : LM o (Bytes × Option Bytes) := do
@@ -12665,14 +13368,13 @@ structure RequirePrelockedOps (o : LOps X Y E D CI CF V)
   pkgLog : PkgLogOps o
   reasonText : ReasonTextOps o
   orderedReasons : AMap Bytes JInt64 → List (Bytes × JInt64)
-  locatePackageEnv : PkgId → Option Bytes → LM o (Option (PkgLoadSpec × Bytes))
   setModuleUuid : Mod → U64 × U64 → LM o Unit
   /-- `Base.include(::Module, ::String)`; its model is not yet installed. -/
   «include» : Mod → Bytes → LM o Unit
-  versionEdition : LM o (JInt64 × JInt64)
   useCompiledModules : LM o JInt64
   incremental : LM o JInt64
-  concreteDependencies : LM o (List (PkgId × U128))
+  /-- `undo_early_prompt()` resets the REPL's early prompt before other output. -/
+  undoEarlyPrompt : LM o Unit
   warnConcreteDependency : PkgId → U128 → LM o Unit
   precompilationDefined : LM o Bool
   waitForPendingPackage : PkgId → LM o Bool
@@ -12695,20 +13397,19 @@ def triggerSubset (left right : List PkgId) : Bool :=
   left.all (fun item => right.any (fun other => decide (item = other)))
 
 /--
-Julia source: base/loading.jl:3140-3301 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:3407-3572 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function __require_prelocked(pkg::PkgId, env)
     assert_havelock(require_lock)
 
     # perform the search operation to select the module file require intends to load
-    specenv = locate_package_env(pkg, env)
-    if specenv === nothing
+    spec = locate_package_load_spec(pkg, env)
+    if spec === nothing
         throw(ArgumentError("""
             Package $(repr(MIME"text/plain"(), pkg)) is required but does not seem to be installed:
              - Run `Pkg.instantiate()` to install all recorded dependencies.
             """))
     end
-    spec = specenv[1]
     path = spec.path
     set_pkgorigin_version_path(pkg, path)
 
@@ -12730,7 +13431,7 @@ function __require_prelocked(pkg::PkgId, env)
     # loaded, and once its cache file is gone nothing a worker can do will produce
     # it again, so the dependent has to be loaded from source in that session
     # rather than reported as a precompilation failure.
-    for (concrete_pkg, concrete_build_id) in _concrete_dependencies
+    for (concrete_pkg, concrete_build_id) in pinned_builds()
         if pkg == concrete_pkg
             @warn """Module $(pkg.name) with build ID $((UUID(concrete_build_id))) is missing from the cache.
                  This may mean $(repr(MIME"text/plain"(), pkg)) does not support precompilation but is imported by a module that does."""
@@ -12762,6 +13463,8 @@ function __require_prelocked(pkg::PkgId, env)
 
                     unlock(require_lock)
                     try
+                        # precompile output and its key handling need a clean line and the terminal in its normal mode
+                        undo_early_prompt()
                         # a cache-fetch hook gets one chance to materialize a
                         # cachefile before we spend time compiling; returning
                         # `nothing` retries the cache search from the top
@@ -12824,6 +13527,8 @@ function __require_prelocked(pkg::PkgId, env)
             else
                 cachefile, ocachefile = loaded::Tuple{String, Union{Nothing, String}}
                 loaded = _tryrequire_from_serialized(pkg, cachefile, ocachefile)
+                # another process building the same slot may have replaced this build with its own
+                !isa(loaded, Module) && !isfile(cachefile) && @goto load_from_cache
                 if !isa(loaded, Module)
                     @warn "The call to compilecache failed to create a usable precompiled cache file for $(repr(MIME"text/plain"(), pkg))" exception=loaded
                 else
@@ -12845,13 +13550,14 @@ function __require_prelocked(pkg::PkgId, env)
     if uuid !== old_uuid
         ccall(:jl_set_module_uuid, Cvoid, (Any, NTuple{2, UInt64}), __toplevel__, uuid)
     end
-    __toplevel__.var"#_internal_julia_parse" = VersionedParse(spec.julia_edition)
+    old_toplevel_edition = Core.get_edition(__toplevel__)
+    Core.set_edition(__toplevel__, spec.julia_edition)
     unlock(require_lock)
     try
         include(__toplevel__, path)
         loaded = maybe_root_module(pkg)
     finally
-        __toplevel__.var"#_internal_julia_parse" = VersionedParse(VERSION_EDITION)
+        Core.set_edition(__toplevel__, old_toplevel_edition)
         lock(require_lock)
         if uuid !== old_uuid
             ccall(:jl_set_module_uuid, Cvoid, (Any, NTuple{2, UInt64}), __toplevel__, old_uuid)
@@ -12866,7 +13572,7 @@ def __require_prelocked {Mod Task Condition Stream Reason PrefValue Callback Att
     (ops : RequirePrelockedOps o Mod Task Condition Stream Reason PrefValue Callback Attempt SV Reports IO Color InternalMethod Exception Hook PidInfo)
     (pkg : PkgId) (env : Option Bytes := none) : LM o Mod := do
   assert_havelock o
-  let some (spec, _locatedEnv) ← ops.locatePackageEnv pkg env
+  let some spec ← locate_package_load_spec o pkg env
     | throwL o (ops.argumentError
         (lit "Package " ++ ops.search.«include».formatPkgId pkg ++
           lit " is required but does not seem to be installed:\n - Run `Pkg.instantiate()` to install all recorded dependencies."))
@@ -12889,7 +13595,7 @@ def __require_prelocked {Mod Task Condition Stream Reason PrefValue Callback Att
     else
       if !concreteDependenciesChecked then
         concreteDependenciesChecked := true
-        let concreteDeps ← ops.concreteDependencies
+        let concreteDeps := pinned_builds (← getW o)
         for (concretePkg, concreteBuildId) in concreteDeps do
           if concretePkg == pkg then
             ops.warnConcreteDependency pkg concreteBuildId
@@ -12915,6 +13621,7 @@ def __require_prelocked {Mod Task Condition Stream Reason PrefValue Callback Att
           | none => pure ()
           modifyW o fun world => {world with require_lock := world.require_lock - 1}
           tryFinallyL o (do
+            ops.undoEarlyPrompt
             let hookAvailable ← if baseAttempt.cacheFetchAttempted then
                 pure false
               else
@@ -12984,6 +13691,8 @@ def __require_prelocked {Mod Task Condition Stream Reason PrefValue Callback Att
                     loaded := some module
                     finished := true
                 | .exception error =>
+                    -- another process building the same slot may have replaced this build
+                    if !(← ops.search.freshest.staleness.io.isFile cachefile) then continue
                     ops.warnSerializedFailure pkg error
                     finished := true
         if finished && loaded.isNone && (← ops.incremental).val != 0 then
@@ -12999,13 +13708,14 @@ def __require_prelocked {Mod Task Condition Stream Reason PrefValue Callback Att
         | some uuid => uuidWords uuid
       let previousUuid := ops.search.freshest.staleness.registry.moduleUuid target
       if packageUuid != previousUuid then ops.setModuleUuid target packageUuid
+      let previousEdition ← ops.topLevel.parseEdition
       ops.topLevel.setParseEdition spec.julia_edition
       modifyW o fun world => {world with require_lock := world.require_lock - 1}
       let includedModule ← tryFinallyL o (do
         ops.«include» target path
         maybe_root_module o ops.search.freshest.staleness.registry pkg)
         (do
-          ops.topLevel.setParseEdition (← ops.versionEdition)
+          ops.topLevel.setParseEdition previousEdition
           modifyW o fun world => {world with require_lock := world.require_lock + 1}
           if packageUuid != previousUuid then ops.setModuleUuid target previousUuid)
       match includedModule with
@@ -13020,17 +13730,22 @@ structure RequireStdlibOps (o : LOps X Y E D CI CF V)
   callbacks : LoadingCallbacksOps o Callback
   search : RequireSearchOps o Stream Mod Reason PrefValue Task Condition Callback Attempt SV Reports IO Color InternalMethod Exception
   origins : PkgOriginOps o V
-  baseModule : Mod
   stdlibPath : LM o Bytes
-  versionEdition : LM o (JInt64 × JInt64)
   appendBundledDepotPath : List Bytes → LM o (List Bytes)
   cacheEntryPath : PkgId → LM o Bytes
   requirePrelocked : PkgId → LM o Mod
 
 /--
-Julia source: base/loading.jl:3368-3418 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/loading.jl:3639-3696 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function require_stdlib(package_uuidkey::PkgId, ext::Union{Nothing, String}, from::Module)
+    world = _require_world_age[]
+    if world == typemax(UInt)
+        world = get_world_counter()
+    end
+    return invoke_in_world(world, __require_stdlib, package_uuidkey, ext, from)
+end
+function __require_stdlib(package_uuidkey::PkgId, ext::Union{Nothing, String}, from::Module)
     if generating_output(#=incremental=#true)
         # Otherwise this would lead to awkward dependency issues by loading a package that isn't in the Project/Manifest
         error("This interactive function requires a stdlib to be loaded, and package code should instead use it directly from that stdlib.")
@@ -13039,6 +13754,8 @@ function require_stdlib(package_uuidkey::PkgId, ext::Union{Nothing, String}, fro
     # the PkgId of the ext, or package if not an ext
     this_uuidkey = ext isa String ? PkgId(uuid5(package_uuidkey.uuid, ext), ext) : package_uuidkey
     env = Sys.STDLIB
+    # the environment may not have the parent, whose project file then gives the extension's deps
+    ext isa String && get!(EXT_PRIMED, this_uuidkey, PkgId[package_uuidkey])
     newm = start_loading(this_uuidkey, UInt128(0), true)
     newm === nothing || return newm
     try
@@ -13063,7 +13780,7 @@ function require_stdlib(package_uuidkey::PkgId, ext::Union{Nothing, String}, fro
                 sourcepath = find_ext_path(normpath(joinpath(env, package_uuidkey.name)), ext)
             end
             set_pkgorigin_version_path(this_uuidkey, sourcepath)
-            newm = _require_search_from_serialized(this_uuidkey, PkgLoadSpec(sourcepath, VERSION_EDITION), UInt128(0), false; DEPOT_PATH=depot_path)
+            newm = _require_search_from_serialized(this_uuidkey, PkgLoadSpec(sourcepath, LATEST_EDITION), UInt128(0), false; DEPOT_PATH=depot_path)
         end
     finally
         end_loading(this_uuidkey, newm)
@@ -13074,8 +13791,6 @@ function require_stdlib(package_uuidkey::PkgId, ext::Union{Nothing, String}, fro
         run_package_callbacks(this_uuidkey)
     else
         # if the user deleted their bundled depot, next try to load it completely normally
-        # if it is an extension, we first need to indicate where to find its parent via EXT_PRIMED
-        ext isa String && (EXT_PRIMED[this_uuidkey] = PkgId[package_uuidkey])
         newm = _require_prelocked(this_uuidkey)
     end
     return newm
@@ -13083,7 +13798,7 @@ function require_stdlib(package_uuidkey::PkgId, ext::Union{Nothing, String}, fro
 end
 ```
 -/
-def require_stdlib {Mod Task Condition Callback Stream Reason PrefValue Attempt SV Reports IO Color InternalMethod Exception : Type}
+def __require_stdlib {Mod Task Condition Callback Stream Reason PrefValue Attempt SV Reports IO Color InternalMethod Exception : Type}
     (o : LOps X Y E D CI CF V)
     (ops : RequireStdlibOps o Mod Task Condition Callback Stream Reason PrefValue Attempt SV Reports IO Color InternalMethod Exception)
     (pkg : PkgId) (extension : Option Bytes) (fromModule : Mod) : LM o Mod := do
@@ -13098,6 +13813,8 @@ def require_stdlib {Mod Task Condition Callback Stream Reason PrefValue Attempt 
           | none => throwL o .typeError
           | some uuid => pure (JuliaLean.base.pkgid.PkgId_UUID id (uuid5 o uuid name) name)
     let env ← ops.stdlibPath
+    if extension.isSome && ((← getW o).ext_primed.get thisPkg).isNone then
+      modifyW o fun world => {world with ext_primed := world.ext_primed.set thisPkg [pkg]}
     let loaded ← start_loading o ops.registry ops.packageLoading thisPkg (JInt.lit .u128 0) true
     if let some module := loaded then return module
     let newModule ← tryCatchL o (do
@@ -13124,7 +13841,7 @@ def require_stdlib {Mod Task Condition Callback Stream Reason PrefValue Attempt 
               let path ← joinpath o [env, pkg.name]
               find_ext_path o (← normpath o path) ext
         set_pkgorigin_version_path o ops.registry ops.origins thisPkg sourcePath
-        let spec := PkgLoadSpec_new sourcePath (← ops.versionEdition)
+        let spec ← PkgLoadSpec_new o sourcePath (LATEST_EDITION o)
         require_search_from_serialized o ops.search thisPkg spec
           (JInt.lit .u128 0) false none (some depots)
       else pure none
@@ -13137,10 +13854,15 @@ def require_stdlib {Mod Task Condition Callback Stream Reason PrefValue Attempt 
         insert_extension_triggers_env o env thisPkg
         run_package_callbacks o ops.callbacks thisPkg
         return module
-    | none =>
-        if extension.isSome then
-          modifyW o fun world => {world with ext_primed := world.ext_primed.set thisPkg [pkg]}
-        ops.requirePrelocked thisPkg
+    | none => ops.requirePrelocked thisPkg
+
+/-- `require_stdlib(package_uuidkey, ext, from)` (`loading.jl:3639-3645`), quoted above. -/
+def require_stdlib {Mod WorldAge : Type} (o : LOps X Y E D CI CF V)
+    (ops : RequireWorldOps o Mod WorldAge) (pkg : PkgId) (extension : Option Bytes)
+    (fromModule : Mod) : LM o Mod := do
+  let world ← ops.requireWorldAge
+  let world ← if ops.isDefaultWorldAge world then ops.worldCounter else pure world
+  ops.invokeRequireStdlib world pkg extension fromModule
 
 /--
 Julia source: base/loading.jl:3638-3638 @ fde6b21ac586989298989da029d63d1825c4ae6a
@@ -13148,11 +13870,9 @@ Julia source: base/loading.jl:3638-3638 @ fde6b21ac586989298989da029d63d1825c4ae
 require_stdlib(package_uuidkey::PkgId) = require_stdlib(package_uuidkey, nothing, Base)
 ```
 -/
-def require_stdlib_default {Mod Task Condition Callback Stream Reason PrefValue Attempt SV Reports IO Color InternalMethod Exception : Type}
-    (o : LOps X Y E D CI CF V)
-    (ops : RequireStdlibOps o Mod Task Condition Callback Stream Reason PrefValue Attempt SV Reports IO Color InternalMethod Exception)
-    (pkg : PkgId) : LM o Mod :=
-  require_stdlib o ops pkg none ops.baseModule
+def require_stdlib_default {Mod WorldAge : Type} (o : LOps X Y E D CI CF V)
+    (ops : RequireWorldOps o Mod WorldAge) (baseModule : Mod) (pkg : PkgId) : LM o Mod :=
+  require_stdlib o ops pkg none baseModule
 
 end JuliaLean.base.loading
 
@@ -13375,16 +14095,16 @@ def stringView (heap : ByteHeap) (size : Nat) (small : size < 2 ^ 62) : JString 
     UInt8.ofNat (heap.readByte (1 + offset)).val.toNat), by simpa using small⟩
 
 /-- Exact Int-to-Csize conversion and existing `jl_alloc_string` model for the
-fresh digest string, base/strings/string.jl:184-185 and base/strings/util.jl:1321.
+fresh digest string, base/strings/string.jl:166-167 and base/strings/util.jl:1321.
 The only runtime decision parameter is the existing allocation outcome. Initial bytes
 are arbitrary fresh-memory contents, never a supplied encoder.
 The `size < 2^62` guard enforces the installed JString representation invariant;
 this private adapter is used only for source-valid 40/64-byte digest allocations,
 so that guard is unreachable on every modeled SHA1/SHA256 call. It is not a
 claim about the general `_string_n` method at unrepresentable string sizes. -/
--- Source: base/strings/string.jl:184-185 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/strings/string.jl:166-167 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- @eval _string_n(n::Integer) = $(Expr(:foreigncall, QuoteNode(:jl_alloc_string), Ref{String},
---     :(Core.svec(Csize_t)), 1, QuoteNode((:ccall, _string_n_override, false)), :(convert(Csize_t, n))))
+--     :(Core.svec(Csize_t)), 0, QuoteNode((:ccall, _string_n_override, false)), :(convert(Csize_t, n))))
 -- /Source
 def allocateStorage (allocation : Nat → StringAllocationOutcome)
     (initial : Nat → Byte) (n : JInt64) : StringResult Storage :=
@@ -13447,9 +14167,9 @@ def tupleIterate (bytes : Bytes) (state : Option JInt64) : Jl (Option (UInt8 × 
       (fun (byte, index) => (byte, JInt.wrap .i64 index)))
 
 /-- Bind the existing Enumerate constructor and iterator to the fixed byte tuple,
-base/iterators.jl:207-216. The Nat is solely a structural recursion measure;
+base/iterators.jl:213-222. The Nat is solely a structural recursion measure;
 both Julia counters in the carried state use Int64 wrapping operations. -/
--- Source: base/iterators.jl:207-216 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/iterators.jl:211-220 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- enumerate(iter) = Enumerate(iter)
 --
 -- length(e::Enumerate) = length(e.itr)
@@ -13627,7 +14347,7 @@ def prefixInitial (kind : Kind) (initial : Nat → Byte) (address : Nat) : Byte 
   else initial address
 
 /-- Use the existing allocation-aware String storage at the actual
-_string_n call, base/strings/substring.jl:270 and strings/string.jl:184-185.
+_string_n call, base/strings/substring.jl:270 and strings/string.jl:166-167.
 Its checked Csize_t conversion and jlAllocString raw outcome are retained.
 Only lengths6/8 are reached, so its documented JStr representation guard is
 unreachable. The heap additionally records the already-existing readable
@@ -13662,9 +14382,9 @@ literal regions; no extra allocation occurs for either constant. -/
 --     return out
 -- end
 -- /Source
--- Source: base/strings/string.jl:184-185 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/strings/string.jl:166-167 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- @eval _string_n(n::Integer) = $(Expr(:foreigncall, QuoteNode(:jl_alloc_string), Ref{String},
---     :(Core.svec(Csize_t)), 1, QuoteNode((:ccall, _string_n_override, false)), :(convert(Csize_t, n))))
+--     :(Core.svec(Csize_t)), 0, QuoteNode((:ccall, _string_n_override, false)), :(convert(Csize_t, n))))
 -- /Source
 def allocatePrefix (kind : Kind) (allocation : Nat → StringAllocationOutcome)
     (initial : Nat → Byte) (size : JInt64) : StringResult SHAString.Storage := do
@@ -14463,13 +15183,13 @@ def liftRange {α : Type} (result : JuliaLean.base.range.JlX α) :
   | .error error => JuliaLean.base.strings.io.throwCallback (.range error)
 
 /-- Raw outcomes of the three explicit allocations reached by IOBuffer(sizehint),
-base/strings/string.jl:184-185,195 and base/iobuffer.jl:96-107. The first is
+base/strings/string.jl:166-167,195 and base/iobuffer.jl:96-107. The first is
 jl_alloc_string's existing GC allocator outcome. The second is the nonempty
 String-to-Memory header allocation. The third is the mutable IOBuffer object.
 No high-level constructor or string encoder is supplied as a callback. -/
--- Source: base/strings/string.jl:184-185 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/strings/string.jl:166-167 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- @eval _string_n(n::Integer) = $(Expr(:foreigncall, QuoteNode(:jl_alloc_string), Ref{String},
---     :(Core.svec(Csize_t)), 1, QuoteNode((:ccall, _string_n_override, false)), :(convert(Csize_t, n))))
+--     :(Core.svec(Csize_t)), 0, QuoteNode((:ccall, _string_n_override, false)), :(convert(Csize_t, n))))
 -- /Source
 -- Source: base/strings/string.jl:177-177 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- unsafe_wrap(::Type{Memory{UInt8}}, s::String) = ccall(:jl_string_to_genericmemory, Ref{Memory{UInt8}}, (Any,), s)
@@ -14532,12 +15252,12 @@ instance bufferErrors : MonadExceptOf JuliaLean.base.iobuffer.IOErr
     | result => result
 
 /-- Actual jl_alloc_string size checks and raw allocation outcome,
-base/strings/string.jl:184-185. Bytes in fresh uninitialized storage are arbitrary.
+base/strings/string.jl:166-167. Bytes in fresh uninitialized storage are arbitrary.
 This directly repairs the always-successful allocator in the old installed
 strings.io.newBufferState without changing that frozen declaration. -/
--- Source: base/strings/string.jl:184-185 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/strings/string.jl:166-167 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- @eval _string_n(n::Integer) = $(Expr(:foreigncall, QuoteNode(:jl_alloc_string), Ref{String},
---     :(Core.svec(Csize_t)), 1, QuoteNode((:ccall, _string_n_override, false)), :(convert(Csize_t, n))))
+--     :(Core.svec(Csize_t)), 0, QuoteNode((:ccall, _string_n_override, false)), :(convert(Csize_t, n))))
 -- /Source
 def allocateString (allocation : Allocation) (initial : Nat → UInt8)
     (size : JInt .u64) : JuliaLean.base.strings.io.BufferShowM OpError (List UInt8) := do
@@ -15353,12 +16073,12 @@ open JuliaLean.base.pointer (Byte ByteHeap ByteCodec Ptr PtrResult)
 open JuliaLean.base.strings.string (CStringOutcome StringPointerPrimitive)
 
 /-- Full in-memory snapshot of the pinned JLOptions struct, base/options.jl:4-78.
-On the supplied 64-bit little-endian ABI it has 264 bytes and alignment 8.
-All 72 declared fields and padding are retained, including fields this method
+On the supplied 64-bit little-endian ABI it has 272 bytes and alignment 8.
+All 73 declared fields and padding are retained, including fields this method
 never projects. The only selected fields are Int8 bytes 101/103 and the native
 UInt8 pointer at 104; these offsets follow the complete source field layout.
 This is a runtime byte representation, not a callback producing JLOptions. -/
--- Source: base/options.jl:3-78 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/options.jl:3-79 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- # NOTE: This type needs to be kept in sync with jl_options in src/jloptions.h
 -- struct JLOptions
 --     quiet::Int8
@@ -15436,16 +16156,16 @@ This is a runtime byte representation, not a callback producing JLOptions. -/
 -- end
 --
 -- /Source
-abbrev Image := Fin 264 → Byte
+abbrev Image := Fin 272 → Byte
 
 /-- Fixed byte codec for the complete options snapshot, base/options.jl:86.
-The source's unsafe_load reads all 264 bytes once. Codec proofs establish only
+The source's unsafe_load reads all 272 bytes once. Codec proofs establish only
 representation round-trip and size, not a new method property. -/
 -- Source: base/options.jl:86-86 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- JLOptions() = unsafe_load(cglobal(:jl_options, JLOptions))
 -- /Source
 def imageCodec : ByteCodec Image where
-  elementSize := JInt.wrap .i64 264
+  elementSize := JInt.wrap .i64 272
   size_nonnegative := by decide
   encode := List.ofFn
   decode bytes i := bytes.getD i.val (JInt.wrap .u8 0)
@@ -15475,7 +16195,7 @@ def loadOptions (optionsAddress : Ptr Image) (memory : ByteHeap) : PtrResult Ima
 
 /-- The source Int8 field is interpreted with its signed byte type,
 base/options.jl:26,28. Byte offset selection is fixed ABI metadata. -/
--- Source: base/options.jl:4-77 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/options.jl:4-78 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- struct JLOptions
 --     quiet::Int8
 --     banner::Int8
@@ -15539,7 +16259,6 @@ base/options.jl:26,28. Byte offset selection is fixed ABI metadata. -/
 --     hard_heap_limit::UInt64
 --     heap_target_increment::UInt64
 --     trace_compile_timing::Int8
---     trim::Int8
 --     trace_eval::Int8
 --     task_metrics::Int8
 --     timeout_for_safepoint_straggler_s::Int16
@@ -15547,18 +16266,20 @@ base/options.jl:26,28. Byte offset selection is fixed ABI metadata. -/
 --     compress_sysimage::Int8
 --     alert_on_critical_error::Int8
 --     target_sanitize_memory::Int8
+--     target_sanitize_memory_origins::Int8
 --     target_sanitize_thread::Int8
 --     target_sanitize_address::Int8
+--     coverage_exclude::Ptr{UInt8}
 -- end
 -- /Source
-def signedByte (image : Image) (offset : Fin 264) : JInt .i8 :=
+def signedByte (image : Image) (offset : Fin 272) : JInt .i8 :=
   JuliaLean.base.int.bitcast .i8 (image offset) rfl
 
 /-- Native Ptr{UInt8} field decoding, base/options.jl:29. Its eight bytes
 are interpreted with installed UInt64 shifts/or on the supplied little-endian
 ABI. The finite Nat enumeration describes the fixed representation's eight
 byte positions; it does not replace Julia arithmetic. -/
--- Source: base/options.jl:4-77 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/options.jl:4-78 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- struct JLOptions
 --     quiet::Int8
 --     banner::Int8
@@ -15622,7 +16343,6 @@ byte positions; it does not replace Julia arithmetic. -/
 --     hard_heap_limit::UInt64
 --     heap_target_increment::UInt64
 --     trace_compile_timing::Int8
---     trim::Int8
 --     trace_eval::Int8
 --     task_metrics::Int8
 --     timeout_for_safepoint_straggler_s::Int16
@@ -15630,8 +16350,10 @@ byte positions; it does not replace Julia arithmetic. -/
 --     compress_sysimage::Int8
 --     alert_on_critical_error::Int8
 --     target_sanitize_memory::Int8
+--     target_sanitize_memory_origins::Int8
 --     target_sanitize_thread::Int8
 --     target_sanitize_address::Int8
+--     coverage_exclude::Ptr{UInt8}
 -- end
 -- /Source
 def trackedPointer (image : Image) : Ptr (JInt .u8) :=
@@ -15642,7 +16364,7 @@ def trackedPointer (image : Image) : Ptr (JInt .u8) :=
         (JInt.wrap .i64 (Int.ofNat (8 * position.val))))) (JInt.wrap .u64 0)⟩
 
 /-- Existing raw global-address and string-pointer primitive inputs for
-base/options.jl:86 and base/strings/string.jl:176-179. Both reads use one shared
+base/options.jl:86 and base/c.jl:94-97. Both reads use one shared
 byte heap; tracked_path may point into any readable C-string region, including
 an alias of another region. The readable global object is a representation
 invariant. strlen and allocation retain their installed C primitive interface;
@@ -15653,7 +16375,7 @@ no whole options loader or unsafe_string implementation is an input. -/
 structure Runtime where
   optionsAddress : Ptr Image
   strings : StringPointerPrimitive
-  optionsReadable : strings.heap.validRange optionsAddress.address.val.toNat 264
+  optionsReadable : strings.heap.validRange optionsAddress.address.val.toNat 272
 
 /-- Complete current_coverage_path body, base/loading.jl:2120-2124, after
 one concrete typed JLOptions snapshot. Int8/Int64 comparisons use the installed
@@ -15662,8 +16384,8 @@ conversion when coverage is not path mode or malloc logging is active.
 The selected branch uses installed unsafe_string, jl_cstr_to_string,
 strlen/byte-copy and checked allocation; null errors, OutOfMemoryError and
 invalid-memory behavior remain distinct in the supplied error/outcome carriers. -/
--- Source: base/loading.jl:2003-2008 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- # The tracked path if this process collects `@path` coverage with instrumented images.
+-- Source: base/loading.jl:2119-2124 @ fde6b21ac586989298989da029d63d1825c4ae6a
+-- # The tracked paths if this process collects `@path` coverage with instrumented images.
 -- function current_coverage_path()
 --     opts = JLOptions()
 --     opts.code_coverage == 3 && opts.malloc_log == 0 || return nothing
@@ -16060,14 +16782,14 @@ def stringBytes (storage : StringStorage) : Bytes :=
   (storage.heap.readBytes 1 storage.size.val.toNat).map
     (fun byte => UInt8.ofNat byte.val.toNat)
 
-/-- Actual _string_n conversion/allocation, base/strings/string.jl:184-185.
+/-- Actual _string_n conversion/allocation, base/strings/string.jl:166-167.
 No artificial JStr bound or allocation-success premise is introduced. The raw
 allocator and arbitrary fresh bytes are the existing native boundary inputs.
 The zero-length singleton and C overflow guard are handled by jlAllocString;
 the observation records only calls that reach its raw allocator. -/
--- Source: base/strings/string.jl:184-185 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/strings/string.jl:166-167 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- @eval _string_n(n::Integer) = $(Expr(:foreigncall, QuoteNode(:jl_alloc_string), Ref{String},
---     :(Core.svec(Csize_t)), 1, QuoteNode((:ccall, _string_n_override, false)), :(convert(Csize_t, n))))
+--     :(Core.svec(Csize_t)), 0, QuoteNode((:ccall, _string_n_override, false)), :(convert(Csize_t, n))))
 -- /Source
 def allocateString (allocation : Allocation) (initial : AllocationSite → Nat → Byte)
     (site : AllocationSite) (n : JInt64) : Except StringFailure StringStorage :=
@@ -16567,7 +17289,7 @@ UInt128 shift dispatch; both `% UInt64` operations select the installed
 generated BitInteger type-remainder methods. The high argument is evaluated
 before the low argument. No Julia integer operation uses an unbounded Int.
 The accepted-image set and all C effects remain the explicit existing
-CoverageOps.acceptPlainCoverageCache boundary, src/coverage.c:277-294. -/
+CoverageOps.acceptPlainCoverageCache boundary, src/coverage.c:277-296. -/
 -- Source: base/loading.jl:2183-2184 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- accept_plain_coverage_cache(build_id::UInt128) =
 --     @ccall jl_coverage_accept_plain_image(((build_id >> 64) % UInt64)::UInt64, (build_id % UInt64)::UInt64)::Cvoid
@@ -16619,7 +17341,7 @@ def liftIO {X Y D CI CF V A : Type}
     | some (.error (error, nextWorld)) => some (.error (.ext error), nextWorld)
 
 /-- Read the build identifier and package UUID from a cache file.
-Julia source: base/loading.jl:2324-2341 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:2489-2506 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 The IOStream skip call reuses the installed `base.iostream.skip`, including its
 lock protocol, signed offset conversion, status checks and exception classes.
 `access`, `locks`, `runtime` and `systemerror` are precisely that installed
@@ -16687,7 +17409,7 @@ open JuliaLean
 open JuliaLean.base.loading
 
 /-- Declare whether the current file permits any kind of precompilation.
-Julia source: base/loading.jl:2803-2808 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:3058-3063 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 Calls the installed generating_output wrapper with its actual default `nothing`.
 The two input actions are the existing runtime_internals.generatingOutput
 boundary: the C query and the JLOptions observation. The latter is never
@@ -16766,15 +17488,15 @@ abbrev OriginM {X Y E D CI CF V : Type}
     (_o : LOps X Y E D CI CF V) (A : Type) :=
   ExceptT (LErr E) (StateT (OriginState X D CI CF V) Option) A
 
-/-- Allocate a fresh mutable PkgOrigin whose three fields are nothing.
-Julia source: base/loading.jl:3032 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
-The installed PkgOrigin_new supplies the three field initializers. This
+/-- Allocate a fresh mutable PkgOrigin whose four fields are nothing.
+Julia source: base/loading.jl:3299 @ fde6b21ac586989298989da029d63d1825c4ae6a.
+The installed PkgOrigin_new supplies the four field initializers. This
 additive constructor gives each allocation its own cell and returns that
 identity, preserving Julia mutable-struct semantics from
 manual/types.md:470-498. It does not insert into pkgorigins; get! performs
 that separate source operation later. -/
--- Source: base/loading.jl:3032-3032 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- PkgOrigin() = PkgOrigin(nothing, nothing, nothing)
+-- Source: base/loading.jl:3299-3299 @ fde6b21ac586989298989da029d63d1825c4ae6a
+-- PkgOrigin() = PkgOrigin(nothing, nothing, nothing, nothing)
 -- /Source
 def PkgOrigin_new {X Y E D CI CF V : Type}
     (o : LOps X Y E D CI CF V) : OriginM o OriginRef := do
@@ -16790,7 +17512,7 @@ open JuliaLean
 open JuliaLean.base.loading
 
 /-- Register a root module, applying the installed incremental-output predicate.
-Julia source: base/loading.jl:3056-3075 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:3323-3342 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 The existing module reflection, dictionary state, locking, build-ID and logging
 interfaces remain explicit boundaries. Presence and indexed value are observed
 separately; a failed indexed read raises KeyError. The Julia-level
@@ -16844,7 +17566,7 @@ def register_root_module {X Y D CI CF V Mod : Type}
   return ()
 
 /-- Register a reused module only when its root-package key is absent.
-Julia source: base/loading.jl:3079-3083 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:3346-3350 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 The installed key constructor and locked lookup are reused. The registration
 call is the group-specific implementation with a concrete generating_output
 callee; an already-present module returns false without observing either
@@ -16875,7 +17597,7 @@ open JuliaLean.base.loading
 open JuliaLean.base.pkgid (PkgId)
 
 /-- Remove a registered module while retaining the source's returned value.
-Julia source: base/loading.jl:3115-3123 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:3381-3389 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 The outer lock contains the membership check and conditional pop. An existing
 entry returns the popped module, because the final assignment is the value of
 Julia's if expression; an absent entry returns nothing. No operation touches
@@ -16920,7 +17642,7 @@ structure TraceEvalRuntime {X Y E D CI CF V : Type}
   optionTraceEval : LM o (JInt .i8)
 
 /-- Select the explicit trace setting, or use the Int8 command-line option.
-Julia source: base/loading.jl:3421-3430 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:3699-3708 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 Every read of mutable TRACE_EVAL occurs in source order. In particular, a first
 observation of :no/:loc/:full causes a second observation to be returned, which
 may now be any Symbol or nothing; the model makes no atomic-snapshot promise.
@@ -16975,7 +17697,7 @@ open JuliaLean.base.loading
 
 /-- The local `list()` closure reads `precompilation_stack` when called.
 Julia source: base/loading.jl:4065, within base/loading.jl:4062-4068
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+@ fde6b21ac586989298989da029d63d1825c4ae6a.
 The existing `NestedPrecompOps.stack` is the global-ref read boundary.
 Names are joined by the installed concrete `joinWithBytes`; the unrelated
 `NestedPrecompOps.join` interface is not used. -/
@@ -17001,7 +17723,7 @@ abbrev FileIdentity :=
   JuliaLean.base.float.FV .f64
 
 /-- Convert the three integral stat fields to Float64 and retain both timestamps.
-Julia source: base/loading.jl:4061 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:4380 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 Unsigned device/inode conversion and signed file-size conversion call the
 installed floating-point constructors, including their rounding behavior. -/
 -- Source: base/loading.jl:4380-4380 @ fde6b21ac586989298989da029d63d1825c4ae6a
@@ -17014,7 +17736,7 @@ def file_identity (st : CacheFileStat) : FileIdentity :=
    st.mtime, st.ctime)
 
 /-- Build a stream/object cache identity, observing object stat before stream stat.
-Julia source: base/loading.jl:4063-4066 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:4382-4385 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 The missing-object identity is the source's five positive Float64 zero literals.
 Both `stat` operations retain the existing `CacheIOOps` filesystem boundary;
 no new callback is introduced for field conversion or identity construction. -/
@@ -17112,7 +17834,7 @@ def recordChecksumReason {X Y E D CI CF V : Type} {reasonSlots : Nat}
 
 /-- Validate the serialized-cache checksum, optionally its native-image checksum,
 and mutate the caller's shared reason dictionary when a checksum is rejected.
-Julia source: base/loading.jl:4070-4083 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:4389-4402 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 The early exit applies only when split checks are disabled AND an object cache
 exists. A ji-only cache is always checked. Existing isvalid_file_crc and
 isvalid_pkgimage_crc implement both validations at the existing CacheIOOps
@@ -17407,21 +18129,25 @@ def checksumForgetKey {X Y E D CI CF V : Type} {reasonSlots : Nat}
 
 /-- Check a driver-accepted cache now, preserving source exception and cleanup
 scope. Julia source: base/loading.jl:4438-4455
-@ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
-Path derivation and isfile precede the try. After opening, object stat precedes
+@ fde6b21ac586989298989da029d63d1825c4ae6a.
+Path derivation and isfile follow the header check inside the try; the object
+file counts only for a split image. After that, object stat precedes
 stream stat; the completed checksum gate runs with reasons=nothing and its
-default split_checksums=true. Only an invalid checksum deletes the exact key,
+default split_checksums=true. A rejected header returns false. Only an invalid checksum deletes the exact key,
 through the installed Set/Dict/tuple/Float64/memory models while locked. The
 logger sees the same global Set and reason heap. Close always follows a
 terminating opened body, and recognized IO/System errors inside the try return
 false with their actual final state. The existing CacheIOOps primitives and
 platform extension remain explicit runtime boundaries. -/
--- Source: base/loading.jl:4119-4133 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:4438-4455 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function checksums_valid_now(cachefile::String)
---     opath = ocachefile_from_cachefile(cachefile)
---     ocachefile = isfile(opath) ? opath : nothing
 --     try
 --         open(cachefile, "r") do io
+--             h = read_cache_header(io)
+--             h === nothing && return false
+--             opath = ocachefile_from_cachefile(cachefile)
+--             # a sibling .so of a .ji that is not split is left over from another build
+--             ocachefile = h.flags & JI_FLAG_SPLIT != 0 && isfile(opath) ? opath : nothing
 --             key = checksum_key(io, ocachefile)
 --             invalid = checksums_invalid(io, cachefile, ocachefile, nothing)
 --             invalid && @lock require_lock delete!(checksums_valid, key)
@@ -17441,13 +18167,15 @@ def checksums_valid_now {X Y E D CI CF V Stream : Type} {reasonSlots : Nat}
     (tupleCarrier : JuliaLean.base.tuple.Ops FileIdentity)
     (keyLayout : ChecksumKeyLayout) (cachefile : JuliaLean.Strings.JStr) :
     ChecksumM o reasonSlots Bool := do
-  let objectPath ← liftChecksumLoading o (checksumObjectCachePath o candidates cachefile)
-  let ocachefile ← if ← liftChecksumLoading o (ops.isFile objectPath) then
-      pure (some objectPath)
-    else pure none
   checksumCatch o (do
     let stream ← liftChecksumLoading o (ops.openRead cachefile.bytes)
     checksumFinally o (do
+      let some header ← liftChecksumLoading o (read_cache_header o ops stream) | return false
+      let objectPath ← liftChecksumLoading o (checksumObjectCachePath o candidates cachefile)
+      let ocachefile ← if header.isSplit then
+          (do if ← liftChecksumLoading o (ops.isFile objectPath) then pure (some objectPath)
+              else pure none)
+        else pure none
       let key ← liftChecksumLoading o (checksum_key o ops stream ocachefile)
       let invalid ← checksums_invalid_io o ops logging stream cachefile.bytes ocachefile .nothing
       if invalid then checksumForgetKey o dictCarrier tupleCarrier keyLayout key
@@ -17467,14 +18195,14 @@ open JuliaLean
 open JuliaLean.base.loading
 
 /-- Request compilation of a signature and optionally warn about an inactive hint.
-Julia source: base/loading.jl:5225-5231 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027.
+Julia source: base/loading.jl:5581-5587 @ fde6b21ac586989298989da029d63d1825c4ae6a.
 The existing `CompilerMethodOps` fields are the established C compiler,
 global warning-ref, and logging boundaries. Explicit nested conditionals
 preserve Julia's short-circuit order: a successful hint never reads the
 warning flag. This wrapper does not assert correctness of the C compiler. -/
--- Source: base/loading.jl:5225-5231 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5581-5587 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function precompile(@nospecialize(argt::Type))
---     ret = ccall(:jl_compile_hint, Int32, (Any,), argt) != 0
+--     ret = ccall(:jl_compile_hint, Int32, (Any,), hint_call_signature(argt)) != 0
 --     if !ret && ENABLE_PRECOMPILE_WARNINGS[]
 --         @warn "Inactive precompile statement" maxlog=100 form=argt _module=nothing _file=nothing _line=0
 --     end
@@ -17486,7 +18214,7 @@ def precompile_type {X Y E D CI CF V Function FunctionType ArgTypes Signature
     (o : LOps X Y E D CI CF V)
     (ops : CompilerMethodOps o Function FunctionType ArgTypes Signature Method StaticParams MethodInstance)
     (argtype : Signature) : LM o Bool := do
-  let rawFlag ← ops.compileHint argtype
+  let rawFlag ← ops.compileHint (← ops.hintCallSignature argtype)
   let compiled := !(JuliaLean.base.int.eq rawFlag (JInt.lit .i64 0))
   if !compiled then
     if ← ops.warningsEnabled then
@@ -17649,13 +18377,19 @@ def isAccessibleFile {m : Type → Type} [Monad m] {E P Other : Type}
 `path` untyped, so a more-specific user method may replace the Base fallback.
 Selection itself is dispatch metadata, not an extra Julia function call.
 Julia source: base/loading.jl:10-22. -/
--- Source: base/loading.jl:10-16 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:10-22 @ fde6b21ac586989298989da029d63d1825c4ae6a
 --     isfile_casesensitive(path) = isaccessiblefile(path)
 -- elseif Sys.iswindows()
---     # GetLongPathName Win32 function returns the case-preserved filename on NTFS.
+--     # Compare against the case-preserved filename in the directory entry.
 --     function isfile_casesensitive(path)
 --         isaccessiblefile(path) || return false  # Fail fast
---         basename(Filesystem.longpath(path)) == basename(path)
+--         name = basename(path)
+--         isempty(name) && return false # e.g. a trailing path separator, which `stat` ignores
+--         # Filesystem queries can block.
+--         # Not `Cwstring`, whose conversion calls `repr(::Vector{UInt16})` that `--trim` cannot verify.
+--         matches = @ccall gc_safe=true jl_win_filename_matches(cwstring(path)::Ptr{UInt16}, cwstring(name)::Ptr{UInt16})::Cint
+--         # Accept existing files if the directory entry cannot be read (e.g. permission denied).
+--         return matches != 0
 --     end
 -- /Source
 inductive AccessibleFileSelection where
@@ -17711,12 +18445,18 @@ def isFileCaseSensitiveUnix {m : Type → Type} [Monad m] {E P Other : Type}
 String stand-ins. Distinct fields retain both basename calls and their order.
 No complete native longpath implementation is claimed by these generic leaves.
 Julia source: base/loading.jl:13-22. -/
--- Source: base/loading.jl:11-16 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:11-22 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- elseif Sys.iswindows()
---     # GetLongPathName Win32 function returns the case-preserved filename on NTFS.
+--     # Compare against the case-preserved filename in the directory entry.
 --     function isfile_casesensitive(path)
 --         isaccessiblefile(path) || return false  # Fail fast
---         basename(Filesystem.longpath(path)) == basename(path)
+--         name = basename(path)
+--         isempty(name) && return false # e.g. a trailing path separator, which `stat` ignores
+--         # Filesystem queries can block.
+--         # Not `Cwstring`, whose conversion calls `repr(::Vector{UInt16})` that `--trim` cannot verify.
+--         matches = @ccall gc_safe=true jl_win_filename_matches(cwstring(path)::Ptr{UInt16}, cwstring(name)::Ptr{UInt16})::Cint
+--         # Accept existing files if the directory entry cannot be read (e.g. permission denied).
+--         return matches != 0
 --     end
 -- /Source
 structure WindowsCaseOps (m : Type → Type) (P Other Long Left Right : Type) where
@@ -17730,10 +18470,16 @@ structure WindowsCaseOps (m : Type → Type) (P Other Long Left Right : Type) wh
 final equality value. The accessibility handler has already finished when the
 condition is checked; later errors therefore escape. All effects remain ordered.
 Julia source: base/loading.jl:13-22. -/
--- Source: base/loading.jl:13-16 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:13-22 @ fde6b21ac586989298989da029d63d1825c4ae6a
 --     function isfile_casesensitive(path)
 --         isaccessiblefile(path) || return false  # Fail fast
---         basename(Filesystem.longpath(path)) == basename(path)
+--         name = basename(path)
+--         isempty(name) && return false # e.g. a trailing path separator, which `stat` ignores
+--         # Filesystem queries can block.
+--         # Not `Cwstring`, whose conversion calls `repr(::Vector{UInt16})` that `--trim` cannot verify.
+--         matches = @ccall gc_safe=true jl_win_filename_matches(cwstring(path)::Ptr{UInt16}, cwstring(name)::Ptr{UInt16})::Cint
+--         # Accept existing files if the directory entry cannot be read (e.g. permission denied).
+--         return matches != 0
 --     end
 -- /Source
 def isFileCaseSensitiveWindows {m : Type → Type} [Monad m]
@@ -20316,7 +21062,7 @@ theorem hintLiteralBytesLength (s : String) : s.toUTF8.toList.length = s.utf8Byt
 /-- A fixed UTF-8 source literal with the native String size bound. This is
 representation metadata for the three ASCII constants, not an allocation or
 conversion in the Julia caller. Core.str supplies the existing native value.
-Julia source: base/loading.jl:3113,2860,2862. -/
+Julia source: base/loading.jl:3113,3115,3117. -/
 -- Source: base/loading.jl:3110-3120 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function check_for_hint(into, mod)
 --     return begin
@@ -20388,7 +21134,7 @@ def hintEmpty : HintLiteral := ⟨"", by rw [hintLiteralBytesLength]; decide⟩
 /-- The actual native two-element tuple representation, using the installed
 Core tuple, Bool and String value constructors. The tuple is not replaced by
 an arbitrary value, a host pair, or a selected constructor callback.
-Julia source: base/loading.jl:3113,2860,2862. -/
+Julia source: base/loading.jl:3113,3115,3117. -/
 -- Source: base/loading.jl:3110-3120 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function check_for_hint(into, mod)
 --     return begin
@@ -20743,217 +21489,68 @@ def tomlEgalIdentity {W L : Type} (core : JuliaLean.base.boot.CoreOps W L)
     (left right : GenericValue L) : Bool :=
   JuliaLean.base.loading.toml_egal_identity core.same left right
 
-/-- Runtime type metadata for length results: native Int64 values retain
-their machine representation, while notInt carries the actual value of every
-other result type. The tag is not a conversion or a restriction on custom
-length methods.
-Julia source: base/loading.jl:4876-4883. -/
--- Source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- function toml_egal(A::AbstractDict, B::AbstractDict)
---     isa(A,IdDict) != isa(B,IdDict) && return false
---     length(A)::Int != length(B)::Int && return false
---     for pair in A
---         !in(pair, B, toml_egal) && return false
+/-- A value the TOML parser produces: a leaf compared with `===`, a `BigInt`, a `Vector`, or a
+`Dict{String,Any}` given by its entries.
+Julia source: base/loading.jl:5211-5234. -/
+inductive TomlValue (Leaf : Type) where
+  | leaf (value : Leaf)
+  | bigint (value : Int)
+  | array (elements : List (TomlValue Leaf))
+  | dict (entries : List (Bytes × TomlValue Leaf))
+
+/-- `get(dict, key)` on the entries of a dictionary. -/
+def TomlValue.get? {Leaf : Type} (entries : List (Bytes × TomlValue Leaf)) (key : Bytes) :
+    Option (TomlValue Leaf) :=
+  (entries.find? (fun entry => entry.1 == key)).map (·.2)
+
+mutual
+/-- `toml_egal(A, B)`. `same` is `===` on leaves. Two values of different kinds are never egal.
+Vectors are compared elementwise and dictionaries by key.
+Julia source: base/loading.jl:5214-5234. -/
+-- Source: base/loading.jl:5214-5215 @ fde6b21ac586989298989da029d63d1825c4ae6a
+-- toml_egal(@nospecialize(A), @nospecialize(B)) = A === B
+-- toml_egal(A::BigInt, B::BigInt) = A == B # a large integer is parsed to a new object each time
+-- /Source
+-- Source: base/loading.jl:5217-5234 @ fde6b21ac586989298989da029d63d1825c4ae6a
+-- # Restrict these methods to the container types produced by the TOML parser, so that
+-- # methods added by packages cannot invalidate the loading code through them.
+-- function toml_egal(A::Vector, B::Vector)
+--     length(A) != length(B) && return false
+--     for i in eachindex(A, B)
+--         !toml_egal(A[i], B[i]) && return false
+--     end
+--     return true
+-- end
+-- 
+-- function toml_egal(A::Dict{String,Any}, B::Dict{String,Any})
+--     length(A) != length(B) && return false
+--     for (k, v) in A
+--         haskey(B, k) || return false
+--         !toml_egal(v, B[k]) && return false
 --     end
 --     return true
 -- end
 -- /Source
-inductive TomlLengthValue (L : Type) where
-  | nativeInt (value : JInt .i64)
-  | notInt (value : GenericValue L)
+def tomlEgal {Leaf : Type} (same : Leaf → Leaf → Bool) : TomlValue Leaf → TomlValue Leaf → Bool
+  | .leaf a, .leaf b => same a b
+  | .bigint a, .bigint b => a == b
+  | .array as, .array bs => as.length == bs.length && tomlEgalElements same as bs
+  | .dict as, .dict bs => as.length == bs.length && tomlEgalEntries same as bs
+  | _, _ => false
 
-/-- The exact function object passed as the third argument to in. This
-fixed tag denotes Base.toml_egal, not a supplied alternative comparator.
-Julia source: base/loading.jl:4876-4883. -/
--- Source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- function toml_egal(A::AbstractDict, B::AbstractDict)
---     isa(A,IdDict) != isa(B,IdDict) && return false
---     length(A)::Int != length(B)::Int && return false
---     for pair in A
---         !in(pair, B, toml_egal) && return false
---     end
---     return true
--- end
--- /Source
-inductive TomlComparator where
-  | tomlEgal
+def tomlEgalElements {Leaf : Type} (same : Leaf → Leaf → Bool) :
+    List (TomlValue Leaf) → List (TomlValue Leaf) → Bool
+  | a :: as, b :: bs => tomlEgal same a b && tomlEgalElements same as bs
+  | _, _ => true
 
-
-/-- All open operations dispatch on subtypes this method does not fix.
-Iteration returns nothing or an arbitrary raw value; Core field reads below
-retain malformed-result errors. Membership receives the exact comparator tag.
-Known Bool negation, Int checks/comparison and IdDict isa remain concrete.
-idDictType denotes the fixed Base.IdDict type rather than a membership
-algorithm or a user predicate.
-Julia source: base/loading.jl:4876-4883. -/
--- Source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- function toml_egal(A::AbstractDict, B::AbstractDict)
---     isa(A,IdDict) != isa(B,IdDict) && return false
---     length(A)::Int != length(B)::Int && return false
---     for pair in A
---         !in(pair, B, toml_egal) && return false
---     end
---     return true
--- end
--- /Source
-structure TomlEgalOps (W L : Type) where
-  core : JuliaLean.base.boot.CoreOps W L
-  idDictType : GenericValue L
-  iterateFirst : GenericValue L → GenericM W L (Option (GenericValue L))
-  iterateNext : GenericValue L → GenericValue L → GenericM W L (Option (GenericValue L))
-  length : GenericValue L → GenericM W L (TomlLengthValue L)
-  member : GenericValue L → GenericValue L → TomlComparator →
-    GenericM W L (DispatchValue (GenericValue L))
-  notOther : GenericValue L → GenericM W L (DispatchValue (GenericValue L))
-
-/-- A Julia Boolean condition accepts only native Bool. A selected
-non-Bool result raises at this guard, without running the guarded branch.
-Julia source: base/loading.jl:4876-4883. -/
--- Source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- function toml_egal(A::AbstractDict, B::AbstractDict)
---     isa(A,IdDict) != isa(B,IdDict) && return false
---     length(A)::Int != length(B)::Int && return false
---     for pair in A
---         !in(pair, B, toml_egal) && return false
---     end
---     return true
--- end
--- /Source
-def tomlBoolGuard {W L : Type} (value : DispatchValue (GenericValue L)) :
-    GenericM W L Bool :=
-  match value with
-  | .bool flag => pure flag
-  | .other _ => throw (DispatchError.typeError : DispatchError (GenericValue L))
-
-/-- The source ! call uses installed native Bool negation for a Bool
-result. On any other type it calls the selected ! method, preserving its
-effects/errors and then checking the actual returned value as a Bool guard.
-Julia source: base/loading.jl:4876-4883. -/
--- Source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- function toml_egal(A::AbstractDict, B::AbstractDict)
---     isa(A,IdDict) != isa(B,IdDict) && return false
---     length(A)::Int != length(B)::Int && return false
---     for pair in A
---         !in(pair, B, toml_egal) && return false
---     end
---     return true
--- end
--- /Source
-def tomlNegatedGuard {W L : Type} (ops : TomlEgalOps W L)
-    (value : DispatchValue (GenericValue L)) : GenericM W L Bool := do
-  match value with
-  | .bool flag => pure (JuliaLean.base.bool.notBool flag)
-  | .other other => tomlBoolGuard (← ops.notOther other)
-
-/-- The source ::Int assertion does not convert a custom result. Native
-Int64 is retained unchanged; any other type throws the installed Core TypeError
-with the original value and Int64 type at this exact assertion point.
-Julia source: base/loading.jl:4876-4883. -/
--- Source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- function toml_egal(A::AbstractDict, B::AbstractDict)
---     isa(A,IdDict) != isa(B,IdDict) && return false
---     length(A)::Int != length(B)::Int && return false
---     for pair in A
---         !in(pair, B, toml_egal) && return false
---     end
---     return true
--- end
--- /Source
-def tomlAssertInt {W L : Type} (ops : TomlEgalOps W L) (value : TomlLengthValue L) :
-    GenericM W L (JInt .i64) :=
-  match value with
-  | .nativeInt integer => pure integer
-  | .notInt other => liftCoreAction
-      (JuliaLean.base.boot.throwTypeError ops.core "typeassert" ""
-        (JuliaLean.base.boot.coreV ops.core "Int64") other)
-
-/-- The lowering of for iteration reads actual value/state fields
-through installed Core.getfield with native Int64 selectors. A malformed
-result preserves its real field/bounds/type exception and failure world.
-Julia source: base/loading.jl:4876-4883. -/
--- Source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- function toml_egal(A::AbstractDict, B::AbstractDict)
---     isa(A,IdDict) != isa(B,IdDict) && return false
---     length(A)::Int != length(B)::Int && return false
---     for pair in A
---         !in(pair, B, toml_egal) && return false
---     end
---     return true
--- end
--- /Source
--- Source: base/tuple.jl:161-172 @ fde6b21ac586989298989da029d63d1825c4ae6a
--- indexed_iterate(t::Tuple, i::Int, state=1) = (@inline; (getfield(t, i), i+1))
--- indexed_iterate(a::Union{Array,Memory}, i::Int, state=1) = (@inline; (a[i], i+1))
--- function indexed_iterate(I, i)
---     x = iterate(I)
---     x === nothing && throw(BoundsError(I, i))
---     x
--- end
--- function indexed_iterate(I, i, state)
---     x = iterate(I, state)
---     x === nothing && throw(BoundsError(I, i))
---     x
--- end
--- /Source
-def tomlIterationField {W L : Type} (ops : TomlEgalOps W L)
-    (value : GenericValue L) (index : JInt .i64) : GenericM W L (GenericValue L) :=
-  liftCoreAction (ops.core.getfield value (JuliaLean.base.boot.intV ops.core index))
-
-
-
-
-/-- The actual dictionary loop obtains pair/state via Core fields and
-passes the original B and exact toml_egal function identity to selected in.
-It neither assumes Pair-shaped yielded values nor replaces in with a Bool-only
-lookup. Its returned value is negated through the correct selected ! call.
-Julia source: base/loading.jl:4876-4883. -/
--- Source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- function toml_egal(A::AbstractDict, B::AbstractDict)
---     isa(A,IdDict) != isa(B,IdDict) && return false
---     length(A)::Int != length(B)::Int && return false
---     for pair in A
---         !in(pair, B, toml_egal) && return false
---     end
---     return true
--- end
--- /Source
-def tomlDictLoop {W L : Type} (ops : TomlEgalOps W L)
-    (left right : GenericValue L) (current : Option (GenericValue L)) : GenericM W L Bool := do
-  match current with
-  | none => pure true
-  | some iteration =>
-      let pair ← tomlIterationField ops iteration (JInt.lit .i64 1)
-      let state ← tomlIterationField ops iteration (JInt.lit .i64 2)
-      let member ← ops.member pair right .tomlEgal
-      if ← tomlNegatedGuard ops member then return false
-      let next ← ops.iterateNext left state
-      tomlDictLoop ops left right next
-partial_fixpoint
-
-/-- The complete AbstractDict body retains fixed Core isa checks, both
-source-ordered native Int assertions and the installed machine comparison.
-It then runs its own generic iterator loop. The source accepts every native
-Int length, including negative values supplied by custom dictionary methods.
-Julia source: base/loading.jl:4876-4883. -/
--- Source: base/loading.jl:4876-4883 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
--- function toml_egal(A::AbstractDict, B::AbstractDict)
---     isa(A,IdDict) != isa(B,IdDict) && return false
---     length(A)::Int != length(B)::Int && return false
---     for pair in A
---         !in(pair, B, toml_egal) && return false
---     end
---     return true
--- end
--- /Source
-def tomlEgalDict {W L : Type} (ops : TomlEgalOps W L)
-    (left right : GenericValue L) : GenericM W L Bool := do
-  if JuliaLean.base.bool.xorBool
-      (ops.core.isa left ops.idDictType) (ops.core.isa right ops.idDictType) then return false
-  let leftLength ← tomlAssertInt ops (← ops.length left)
-  let rightLength ← tomlAssertInt ops (← ops.length right)
-  if JuliaLean.base.bool.notBool (JuliaLean.base.int.eq_int leftLength rightLength) then return false
-  let first ← ops.iterateFirst left
-  tomlDictLoop ops left right first
+def tomlEgalEntries {Leaf : Type} (same : Leaf → Leaf → Bool) :
+    List (Bytes × TomlValue Leaf) → List (Bytes × TomlValue Leaf) → Bool
+  | [], _ => true
+  | (key, value) :: rest, bs =>
+    (match TomlValue.get? bs key with
+      | some other => tomlEgal same value other
+      | none => false) && tomlEgalEntries same rest bs
+end
 
 end JuliaLean.base.loading.Models2Group4
 
@@ -21146,7 +21743,7 @@ These tags denote Base.iterate and Core.apply_type. The installed native
 _apply_iterate primitive retains argument limits, tuple handling, allocation
 failures and type-construction errors.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -21158,7 +21755,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 inductive PrecompilableBuiltin where
@@ -21168,7 +21765,7 @@ inductive PrecompilableBuiltin where
 /-- Extend the installed runtime leaf carrier with the exact builtin
 identities. All other runtime objects and type values remain representable.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -21180,7 +21777,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 abbrev PrecompilableLeaf (L : Type) := Sum PrecompilableBuiltin L
@@ -21188,7 +21785,7 @@ abbrev PrecompilableLeaf (L : Type) := Sum PrecompilableBuiltin L
 /-- The complete runtime value carrier retains function objects, type
 objects, invalid type parameters and exact exception values.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -21200,7 +21797,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 abbrev PrecompilableValue (L : Type) := GenericValue (PrecompilableLeaf L)
@@ -21210,7 +21807,7 @@ arbitrary Julia values: there is no type-only or Vararg-position premise.
 The bound describes native tuple arity. Re-embedding immutable tuple fields
 uses installed Core tuple representation, not selected Julia conversion.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -21222,7 +21819,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 abbrev PrecompilableArguments (L : Type) :=
@@ -21232,7 +21829,7 @@ abbrev PrecompilableArguments (L : Type) :=
 more-specific method on the constructed Tuple type parameterization. This
 metadata is pure dispatch selection, not a caller-supplied body law.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -21244,7 +21841,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 inductive PrecompilableSelection where
@@ -21256,7 +21853,7 @@ carrier. Only typed jl_is_compilable is reached by installed isprecompilable_typ
 The old pure functionType and tupleType fields and the other compiler fields
 remain arbitrary and are never used here.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -21268,7 +21865,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 abbrev PrecompilableCompilerOps {X Y D CI CF Version L : Type}
@@ -21281,7 +21878,7 @@ abbrev PrecompilableCompilerOps {X Y D CI CF Version L : Type}
 C query body; the custom branch can return Bool or any other runtime value,
 throw with mutation, or diverge. No successful-result law is imposed.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -21293,7 +21890,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 structure PrecompilableDispatch {X Y D CI CF Version L : Type}
@@ -21306,7 +21903,7 @@ structure PrecompilableDispatch {X Y D CI CF Version L : Type}
 fixed by these callers. Keep actual Base body selection and unrestricted
 custom return, effects, errors and divergence separate.
 Julia source: base/loading.jl:5563-5569; base/boot.jl:297-309. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -21318,7 +21915,7 @@ Julia source: base/loading.jl:5563-5569; base/boot.jl:297-309. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 structure PrecompilableTypeofOps {X Y D CI CF Version L : Type}
@@ -21330,7 +21927,7 @@ structure PrecompilableTypeofOps {X Y D CI CF Version L : Type}
 loading monad. Every Core exception value is retained in LErr.ext; mutations
 on success and failure and outer Option divergence survive unchanged.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -21342,7 +21939,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 def liftPrecompilableCore {X Y D CI CF Version L A : Type}
@@ -21362,7 +21959,7 @@ precondition or normalization of invalid parameters is introduced.
 Julia documentation: base/boot.jl:297-309,1256-1257;
 doc/src/manual/functions.md:667-714; doc/src/devdocs/functions.md (builtins).
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -21374,7 +21971,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 def precompilableSignature {X Y D CI CF Version L : Type}
@@ -21398,7 +21995,7 @@ its native Int32 nonzero test; a custom selection returns its arbitrary value
 unchanged. The source caller has no Bool return annotation. All earlier
 errors and mutation worlds survive and prevent the final query.
 Julia source: base/loading.jl:5563-5569. -/
--- Source: base/loading.jl:5201-5213 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5557-5569 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- """
 --     isprecompilable(f, argtypes::Tuple{Vararg{Any}})
 -- 
@@ -21410,7 +22007,7 @@ Julia source: base/loading.jl:5563-5569. -/
 -- end
 -- 
 -- function isprecompilable(@nospecialize(argt::Type))
---     ccall(:jl_is_compilable, Int32, (Any,), argt) != 0
+--     ccall(:jl_is_compilable, Int32, (Any,), hint_call_signature(argt)) != 0
 -- end
 -- /Source
 def isPrecompilableFunction {X Y D CI CF Version L : Type}
@@ -21435,14 +22032,14 @@ the caller bodies or a callback for type construction. No concrete Base
 precompile binding is claimed; in particular the frozen eager-warning model
 is not reused as a purported faithful instantiation.
 Julia source: base/loading.jl:5576-5602. -/
--- Source: base/loading.jl:5220-5246 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5576-5602 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function precompile(@nospecialize(f), @nospecialize(argtypes::Tuple))
 --     precompile(Tuple{Core.Typeof(f), argtypes...})
 -- end
 -- 
 -- const ENABLE_PRECOMPILE_WARNINGS = Ref(false)
 -- function precompile(@nospecialize(argt::Type))
---     ret = ccall(:jl_compile_hint, Int32, (Any,), argt) != 0
+--     ret = ccall(:jl_compile_hint, Int32, (Any,), hint_call_signature(argt)) != 0
 --     if !ret && ENABLE_PRECOMPILE_WARNINGS[]
 --         @warn "Inactive precompile statement" maxlog=100 form=argt _module=nothing _file=nothing _line=0
 --     end
@@ -21522,9 +22119,9 @@ In particular compilerSpecializeMethod does not denote Base.specialize_method
 or a similarly named runtime_internals declaration. The tag is call-site
 identity metadata, not an extra Julia argument.
 Julia source: base/loading.jl:5604-5608. -/
--- Source: base/loading.jl:5248-5252 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5604-5608 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function precompile(@nospecialize(argt::Type), m::Method)
---     atype, sparams = typeintersect_env(argt, m.sig)
+--     atype, sparams = typeintersect_env(hint_call_signature(argt), m.sig)
 --     mi = Base.Compiler.specialize_method(m, atype, sparams)
 --     return precompile(mi)
 -- end
@@ -21545,9 +22142,9 @@ It handles malformed indexed_iterate results at their real projection points.
 Julia source: base/loading.jl:5604-5608.
 Julia documentation: doc/src/manual/functions.md:394-432;
 base/tuple.jl:161-172 (indexed_iterate dispatch). -/
--- Source: base/loading.jl:5248-5252 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5604-5608 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function precompile(@nospecialize(argt::Type), m::Method)
---     atype, sparams = typeintersect_env(argt, m.sig)
+--     atype, sparams = typeintersect_env(hint_call_signature(argt), m.sig)
 --     mi = Base.Compiler.specialize_method(m, atype, sparams)
 --     return precompile(mi)
 -- end
@@ -21568,9 +22165,9 @@ installed adapter, and a failed operation prevents all later operations.
 Julia source: base/loading.jl:5604-5608.
 Julia documentation: doc/src/manual/functions.md:394-432;
 base/tuple.jl:161-172 (destructuring's selected calls). -/
--- Source: base/loading.jl:5248-5252 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: base/loading.jl:5604-5608 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- function precompile(@nospecialize(argt::Type), m::Method)
---     atype, sparams = typeintersect_env(argt, m.sig)
+--     atype, sparams = typeintersect_env(hint_call_signature(argt), m.sig)
 --     mi = Base.Compiler.specialize_method(m, atype, sparams)
 --     return precompile(mi)
 -- end
@@ -21702,11 +22299,9 @@ inductive RawManifestValue where
   | arrayTables (hasUuid : Bool)
   deriving DecidableEq, Repr
 
-/-- `is_v1_format_manifest`; `base/loading.jl:1109-1120`. -/
-def isV1FormatManifest : Option RawManifestValue → Bool
-  | none => true
-  | some (.table true) => true
-  | some _ => false
+/-- `is_v1_format_manifest`; `base/loading.jl:1211`. -/
+def isV1FormatManifest (manifestFormat : Option RawManifestValue) : Bool :=
+  manifestFormat.isNone
 
 abbrev ManifestDeps := List (Str × List LoadingDocument)
 
@@ -21762,7 +22357,7 @@ structure CacheFacts where
   deriving DecidableEq, Repr
 
 /-- The early rejection sequence of `stale_cachefile`;
-`base/loading.jl:5270-5491`. -/
+`base/loading.jl:5270-5495`. -/
 def staleCache (facts : CacheFacts) : Bool :=
   if !facts.openable then true
   else if !facts.headerCompatible then true
@@ -22403,10 +22998,10 @@ def method916 (declared identityMatches : Bool) (path : String) (edition : Nat) 
 def method930 (declaredName fallbackName : String) (declaredUuid dummyUuid : Option Nat) : PackageId :=
   ⟨choose declaredUuid dummyUuid, if declaredName.isEmpty then fallbackName else declaredName⟩
 
-def method938 (syntaxVersion compat current oldest : Option Nat) : Nat :=
+def method938 (syntaxVersion compat _current oldest : Option Nat) : Nat :=
   let selected := choose syntaxVersion compat
   match selected with
-  | none => current.getD 0
+  | none => oldest.getD 0
   | some version => max (oldest.getD 0) version
 
 def method970 (oldPath entryfile : Option String) (defaultPath : String) (edition : Nat) : LoadSpec :=

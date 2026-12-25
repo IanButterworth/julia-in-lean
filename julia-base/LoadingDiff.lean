@@ -9,7 +9,7 @@ import JuliaLean.base.loading
 Reads JSON lines on stdin and prints one JSON line per case.
 
 * Environment lines update the state the model's callees answer from: `F` registers a file's bytes
-  with the results of `jl_read_verify_header` and `_crc32c` on it, `FS` upserts `stat` results,
+  with whether `jl_read_verify_incremental_header` accepts it and its `_crc32c`, `FS` upserts `stat` results,
   `RD` upserts `readdir(dir, sort=false)` listings, `ENV` replaces other callee answers (loaded
   modules, `identify_package`, `locate_package_load_spec`, preferences, `fixup_stdlib_path`, ...),
   and `MCF`/`MCC` give the `jl_match_cache_flags`/`jl_match_cache_coverage` tables.
@@ -43,6 +43,14 @@ def files0 : JuliaLean.base.path.FileBindings W :=
     WString := Unit, Chan := Unit, Cmd := Unit, Pipe := Unit, IterObj := Unit, DirPtr := Unit,
     DiskBuf := Unit, DiskStatRaw := Unit, PathVal := Unit
     ops := by repeat (first | exact default | intro _ | constructor) }
+
+/-- `files0` with the calls of `pwd()` answering `cwd`. -/
+def filesAt (cwd : String) : JuliaLean.base.path.FileBindings W :=
+  { files0 with ops := { files0.ops with
+      newStringVector := fun _ => pure (), stringVectorLength := fun _ => pure (i64 0)
+      newSizeRef := fun _ => pure (), uvCwd := fun _ _ => pure (JInt.wrap .i32 0)
+      getSizeRef := fun _ => pure (JInt.wrap .u64 0), resizeStringVector := fun _ _ => pure ()
+      stringVectorString := fun _ => pure cwd } }
 
 set_option maxHeartbeats 2000000 in
 set_option maxRecDepth 100000 in
@@ -209,10 +217,8 @@ def checkEnt (e : FsEnt) : Except (LErr U) FsEnt :=
 
 structure FileReg where
   bytes : ByteArray
-  status : Int
-  flags : Nat
-  checksum : Nat
-  pos : Nat
+  /-- `jl_read_verify_incremental_header` accepts the header. -/
+  verified : Bool
   crcBody : Nat
   deriving Inhabited
 
@@ -236,6 +242,8 @@ structure Env where
   vmajor : String := "1"
   vminor : String := "15"
   edition : Int × Int := (1, 15)
+  headerSize : Nat := 0
+  cwd : String := "/"
   mcf : Std.HashMap (Nat × Nat) Nat := {}
   mcc : Std.HashMap (Nat × Nat) Bool := {}
   imageCov : Nat := 0
@@ -255,7 +263,7 @@ structure Env where
   loaded : List (PkgId × DMod) := []
   precomp : List (PkgId × List DMod) := []
   insys : List PkgId := []
-  concrete : List (PkgId × Nat) := []
+  pinned : List (PkgId × Nat) := []
   prefs : List (Nat × List (Bytes × Json)) := []
   prefsParsed : Std.HashMap String
     (List (Bytes × List (Bytes × Json)) × Option (List (Bytes × List Bytes))) := {}
@@ -292,6 +300,7 @@ def mkFs (env : Env) : FsOps U :=
 def mkO (env : Env) : LOps U U U U U U U :=
   { baseOps0 with
     pathKernel := "Linux"
+    pathFiles := filesAt env.cwd
     fs := mkFs env
     sys := { isunix := true, islinux := true, isbsd := false, isapple := false,
              iswindows := false, isfreebsd := false, isopenbsd := false, isnetbsd := false,
@@ -300,7 +309,7 @@ def mkO (env : Env) : LOps U U U U U U U :=
     version_major := B env.vmajor
     version_minor := B env.vminor
     crc32c_UUID := fun u => JInt.wrap .u32 ((lookupL env.uuidcrc u.value.val.toNat).getD 0)
-    VERSION_EDITION := (i64 env.edition.1, i64 env.edition.2) }
+    jl_ver_major_minor := (i64 env.edition.1, i64 env.edition.2) }
 
 def leNat (bs : List UInt8) : Nat := bs.foldr (fun b acc => acc * 256 + b.toNat) 0
 
@@ -351,6 +360,18 @@ def binunpack (s : Bytes) : M env PkgId := do
     let uuid := leNat (rest.take 16)
     return JuliaLean.base.pkgid.PkgId_UUID (fun x => x) (uuidOf uuid) (rest.drop 16)
 
+/-- `sizeof(JIHeader)`: 8 magic bytes to `header_size`, the flags, the checksum, 128 bytes of
+`compat`, nine `UInt64` and the image sections (`base/loading.jl:4323-4350`). -/
+def headerSize : Nat := env.headerSize
+
+/-- `read!(f, Ref{JIHeader}())` at the current position. -/
+def readJIHeader (p : Bytes) : M env JIHeader := do
+  let bytes ← readExact env p (headerSize env)
+  let field := fun (offset size : Nat) => leNat ((bytes.drop offset).take size)
+  return { flags := JInt.wrap .u32 (field 16 4), checksum := JInt.wrap .u32 (field 20 4)
+           payload_start := JInt.wrap .u64 (field 160 8)
+           payload_size := JInt.wrap .u64 (field 168 8) }
+
 def ioOps : CacheIOOps (O env) Bytes :=
   { openRead := fun p => do
       let e ← fsEnt env p
@@ -397,12 +418,13 @@ def ioOps : CacheIOOps (O env) Bytes :=
       if !e.isFile then throwL (O env) (.ioError "could not open")
       if seed.val != 0 then throwL (O env) (unm "crc32c seed")
       return JInt.wrap .u32 e.hash
-    readVerifyHeader := fun p => do
+    readVerifyIncrementalHeader := fun p => do
       let f ← fileOf env p
       if (← getPos env) != 0 then throwL (O env) (unm "verify header not at start")
-      setPos env f.pos
-      return { status := JInt.wrap .i32 f.status, flags := JInt.wrap .u32 f.flags
-               checksum := JInt.wrap .u32 f.checksum }
+      if f.verified then return some (← readJIHeader env p)
+      setPos env (min f.bytes.size (headerSize env))
+      return none
+    readHeader := readJIHeader env
     statPath := statOf env
     statStream := statOf env
     removeRecursive := fun p => throwL (O env) (unm s!"rm {S p}")
@@ -458,25 +480,23 @@ def validationOps : CacheValidationOps (O env) :=
 
 end Ops
 
-/-- `toml_egal` on the tagged encoding `{"t": type, "v": value}` of the TOML values in
-preferences; arrays elementwise, dictionaries as sets of pairs. -/
-partial def tomlEgal (a b : Json) : Bool :=
-  match (a.getObjVal? "t").toOption, (b.getObjVal? "t").toOption with
-  | some (.str "array"), some (.str "array") =>
-    match (a.getObjVal? "v" >>= Json.getArr?).toOption, (b.getObjVal? "v" >>= Json.getArr?).toOption with
-    | some xs, some ys => xs.size == ys.size && (xs.zip ys).all fun (x, y) => tomlEgal x y
-    | _, _ => false
-  | some (.str "dict"), some (.str "dict") =>
-    match (a.getObjVal? "v" >>= Json.getArr?).toOption, (b.getObjVal? "v" >>= Json.getArr?).toOption with
-    | some xs, some ys =>
-      let pair := fun (p : Json) => match p.getArr? with
-        | .ok ps => (ps[0]!, ps[1]!)
-        | .error _ => (Json.null, Json.null)
-      xs.size == ys.size && xs.all fun x =>
-        let (k, v) := pair x
-        ys.any fun y => let (k', v') := pair y; k == k' && tomlEgal v v'
-    | _, _ => false
-  | _, _ => a == b
+instance : Inhabited (Models2Group4.TomlValue String) := ⟨.leaf ""⟩
+
+/-- The model's `TomlValue` from the tagged encoding `{"t": type, "v": value}` of the TOML values in
+preferences. A leaf is its encoding, so leaves are equal exactly when they are `===`. -/
+partial def decToml (j : Json) : Models2Group4.TomlValue String :=
+  let entries := (j.getObjVal? "v" >>= Json.getArr?).toOption.map Array.toList
+  match (j.getObjVal? "t").toOption, entries with
+  | some (.str "array"), some xs => .array (xs.map decToml)
+  | some (.str "dict"), some xs => .dict (xs.map fun p => match p.getArr? with
+      | .ok #[.str k, v] => (B k, decToml v)
+      | _ => ([], .leaf p.compress))
+  | some (.str "BigInt"), _ => match j.getObjVal? "v" >>= Json.getInt? with
+      | .ok n => .bigint n
+      | .error _ => .leaf j.compress
+  | _, _ => .leaf j.compress
+
+def tomlEgal (a b : Json) : Bool := Models2Group4.tomlEgal (· == ·) (decToml a) (decToml b)
 
 def parseUUIDString (s : Bytes) : Option Nat :=
   let str := S s
@@ -554,7 +574,6 @@ def staleOps : CacheStalenessOps (O env) Bytes DMod Unit Json :=
       | some r, _ => pure r
       | none, some c => throwL (O env) (fsErr c)
       | none, none => throwL (O env) (unm s!"locate {S p.name}")
-    concreteDependencies := pure (env.concrete.map fun (p, b) => (p, u128 b))
     identifyPackage := fun m n =>
       match lookupL env.identify (m, n), lookupL env.identifyErr (m, n) with
       | some r, _ => pure r
@@ -581,6 +600,7 @@ def freshestOps : CacheFreshestOps (O env) Bytes DMod Unit Json :=
   { candidates := candidateOps env
     staleness := staleOps env
     cachePathsGet := fun _ => pure none
+    cachePathsSet := fun _ _ => pure ()
     staleCacheGet := fun _ => pure none
     staleCacheSet := fun _ _ => pure ()
     beginLoadingCache := pure true
@@ -630,7 +650,12 @@ def encDecision (d : CacheStaleDecision DMod) : Json :=
       | none, none => Json.mkObj [("bad", Json.null)]).toArray)]
 
 def runIn (env : Env) {α : Type} (x : M env α) (enc : α → Json) : Json :=
-  let w : W := { world0 with depot_path := env.depotPath.map B }
+  let table : PreresolvedTable :=
+    { entries := [], load_path := [], depot_path := [], names := [], specs := [], cachefiles := []
+      exts := [], pinned := env.pinned.map fun (p, b) => (p, u128 b) }
+  let w : W := { world0 with
+    depot_path := env.depotPath.map B
+    preresolved := if env.pinned.isEmpty then none else some table }
   match (ExceptT.run x).run w with
   | none => Json.mkObj [("err", Json.str "NONTERMINATION")]
   | some (.ok a, _) => enc a
@@ -664,7 +689,7 @@ def runCase (env : Env) (j : Json) : Except String Json := do
     let hint ← getK j "hint"
     let h ← if hint.isNull then pure none else some <$> decBytes hint
     let inc ← decBytes (← getK j "inc")
-    return runIn env (resolve_depot o inc h) encResolution
+    return runIn env (resolve_depot o (ioOps env) inc h) encResolution
   | "normalize" =>
     return runIn env (normalize_depots_for_relocation o)
       fun ds => Json.arr (ds.map encBytes).toArray
@@ -700,8 +725,9 @@ def runCase (env : Env) (j : Json) : Except String Json := do
     let stalecheck ← getB j "stalecheck"
     let verify ← getB j "verify"
     let split ← getB j "split"
+    let prefs ← getB j "prefs"
     return runIn env (stale_cachefile o (staleOps env) modkey build spec file
-      ignoreLoaded flags reasons stalecheck verify split) encDecision
+      ignoreLoaded flags reasons stalecheck verify split prefs) encDecision
   | "findall" =>
     let pkg ← decPkg (← getK j "pkg")
     return runIn env (find_all_in_cache_path o (candidateOps env) pkg)
@@ -758,6 +784,8 @@ def applyEnv (env : Env) (j : Json) : Except String Env := do
   if has j "edition" then
     let xs ← getA j "edition"
     env := { env with edition := (← (← at! xs 0).getInt?, ← (← at! xs 1).getInt?) }
+  if has j "cwd" then env := { env with cwd := ← getS j "cwd" }
+  if has j "headerSize" then env := { env with headerSize := ← getN j "headerSize" }
   if has j "imageCov" then env := { env with imageCov := ← getN j "imageCov" }
   if has j "sysimageCov" then env := { env with sysimageCov := ← getN j "sysimageCov" }
   if has j "jlCacheFlags" then env := { env with jlCacheFlags := ← getN j "jlCacheFlags" }
@@ -805,10 +833,10 @@ def applyEnv (env : Env) (j : Json) : Except String Env := do
       return (← decPkg k, ← (← arr ms).mapM decMod)
     env := { env with precomp := xs }
   if has j "insys" then env := { env with insys := ← (← getA j "insys").mapM decPkg }
-  if has j "concrete" then
-    let xs ← (← pairsOf (← getK j "concrete")).mapM fun (k, b) => do
+  if has j "pinned" then
+    let xs ← (← pairsOf (← getK j "pinned")).mapM fun (k, b) => do
       return (← decPkg k, ← hexNat (← b.getStr?))
-    env := { env with concrete := xs }
+    env := { env with pinned := xs }
   if has j "prefs" then
     let xs ← (← pairsOf (← getK j "prefs")).mapM fun (u, ps) => do
       return (← hexNat (← u.getStr?), ← decPrefs ps)
@@ -836,10 +864,8 @@ def applyEnv (env : Env) (j : Json) : Except String Env := do
 
 def applyLine (env : Env) (j : Json) : Except String Env := do
   if let .ok f := getK j "F" then
-    let xs ← arr (← getK f "verify")
-    let reg : FileReg := { bytes := ← hexBytes (← getS f "hex"), status := ← (← at! xs 0).getInt?
-                           flags := ← (← at! xs 1).getNat?, checksum := ← (← at! xs 2).getNat?
-                           pos := ← (← at! xs 3).getNat?, crcBody := ← getN f "crc" }
+    let reg : FileReg := { bytes := ← hexBytes (← getS f "hex"), verified := ← getB f "verify"
+                           crcBody := ← getN f "crc" }
     return { env with files := env.files.insert (S (← decBytes (← getK f "p"))) reg }
   if let .ok fs := getK j "FS" then
     let mut m := env.fs

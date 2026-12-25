@@ -97,18 +97,18 @@ duplicates:
   issues: []
   queries: ["jl_check_pkgimage_clones segfault", "corrupt cache file segfault", "corrupted .ji crash", "clone_targets corrupt", "deserialize_targets", "pkgimage clone targets crash", "corrupted precompile cache segmentation fault", "check_clone_targets", "clone targets", "segfault corrupted cache", "corrupt pkgimage", "cache file corrupt", "processor.cpp segfault", "corrupted ji", "pkgimage crash corrupt", "prs: check_clone_targets", "issues: corrupted cache segfault using", "issues: pkgimage segfault loading cache", "issues: image targets corrupt", "prs: jl_check_pkgimage_clones", "issues: truncated ji file crash", "issues: jl_check_pkgimage_clones"]
 lean:
-  property: JuliaLean.base.loading.check_clone_targets
-  theorem: JuliaLean.Proofs.base.loading.staleCachefileRejectsDamagedCloneTargets_refuted
+  property: JuliaLean.Proofs.base.loading.Cachefile.StaleCachefileRejectsDamagedCloneTargets
+  theorem: JuliaLean.Proofs.base.loading.Cachefile.staleCachefileRejectsDamagedCloneTargets_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
   reproduced: true
   output: |
-    1.15.0-DEV.184 f755f49a9e41380d7da126b3c1db9fe7f83dd027
+    1.15.0-DEV.1444 fde6b21ac586989298989da029d63d1825c4ae6a
     image target: znver3
-    Fault at memory address: 0x7f8a81c00000
-    _ZN2tp19deserialize_targetsEPKh at .../libjulia-internal.so.1.15 (unknown line)
-    match_image_targets at src/processor.cpp:514:69
-    check_clone_targets at loading.jl:4643:0 (pc: 9) [inlined]
-    #stale_cachefile#1121 at loading.jl:4986:0 (pc: 693)
+    Fault at memory address: 0x78b818c02324
+    _ZN2tp19deserialize_targetsEPKh at usr/bin/../lib/libjulia-internal.so.1.15 (unknown line)
+    match_image_targets at src/processor.cpp:525:69
+    check_clone_targets at loading.jl:4983:0 (pc: 9) [inlined]
+    #stale_cachefile#1159 at loading.jl:5339:0 (pc: 704)
     child exit code 0, signal 11
     REPRODUCED compiler-loading-clone-targets-oob
