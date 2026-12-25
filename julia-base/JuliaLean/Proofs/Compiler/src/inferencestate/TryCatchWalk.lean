@@ -1,8 +1,7 @@
 import JuliaLean.Proofs.Compiler.src.inferencestate.TryCatchBasic
 
 /-!
-The invariant of the second loop of `ComputeTryCatch`, and the proofs of `HandlersMatchPaths`,
-`NoThrowOnWellFormed`, `Terminates` and `NothingIffNoEnter`.
+The invariant of the second loop of `ComputeTryCatch`.
 
 `Inv w P` says what holds when the statements `P` are reached but not visited yet: every visited
 statement has handed its state to its successors (`Done`), and every index in `handler_at` of a
@@ -79,6 +78,7 @@ structure Inv (w : Walk) (cur : Option Int) (P : List Int) : Prop where
   done : ∀ x, at? w.reached x = some true → x ∉ cur.toList ++ P → Done code bbs hs w x
   good : ∀ x a b, Val w x (a, b) → GoodId hs w P a ∧ GoodId hs w P b
   wit : ∀ x v, Val w x v → Witness code bbs hs w x v
+  first : Val w 1 (0, 0)
 
 /-- `w'` reached more statements than `w` and changed nothing at those of `w`. -/
 def Ext (w w' : Walk) : Prop := ∀ x v, Val w x v → Val w' x v
@@ -181,14 +181,15 @@ theorem Inv.mark (I : Inv code bbs hs hat₀ w cur P) {l : Int} {v : Int × Int}
     (hl : at? w.reached l = some false) (g1 : GoodId hs w P v.1) (g2 : GoodId hs w P v.2)
     (hw : Witness code bbs hs w l v) :
     ∃ hat' r', aset w.handlerAt l v = .ok hat' ∧ aset w.reached l true = .ok r' ∧
+      (∀ x, x ≠ l → at? r' x = at? w.reached x) ∧
       ∀ ip, Inv code bbs hs hat₀ ⟨hat', r', ip⟩ cur (l :: P) ∧ Ext w ⟨hat', r', ip⟩ ∧
-        Val ⟨hat', r', ip⟩ l v ∧ unreachedCount r' + 1 = unreachedCount w.reached := by
+        Val ⟨hat', r', ip⟩ l v := by
   have hrange := at?_range hl
   obtain ⟨y, hy⟩ := at?_of_range (a := w.handlerAt) (i := l)
     (by rw [I.sizeH, ← I.sizeR]; exact hrange)
   obtain ⟨hat', e1, z1, a1, -⟩ := aset_some v hy
-  obtain ⟨r', e2, z2, a2, s2⟩ := aset_some true hl
-  refine ⟨hat', r', e1, e2, fun ip => ?_⟩
+  obtain ⟨r', e2, z2, a2, -⟩ := aset_some true hl
+  refine ⟨hat', r', e1, e2, fun x hx => by rw [a2, ite_eq_right hx], fun ip => ?_⟩
   have hx : Ext w ⟨hat', r', ip⟩ := by
     intro x v' hv'
     have : x ≠ l := by rintro rfl; have := hv'.1; rw [hl] at this; cases this
@@ -208,8 +209,7 @@ theorem Inv.mark (I : Inv code bbs hs hat₀ w cur P) {l : Int} {v : Int × Int}
     rw [a2, ite_eq_right hne] at h1; rw [a1, ite_eq_right hne] at h2
     exact ⟨h1, h2⟩
   have hlP : l ∉ cur.toList ++ P := fun h => hnp l (I.pending l h) rfl
-  refine ⟨⟨z1.trans I.sizeH, z2.trans I.sizeR, ?_, ?_, ?_, ?_, ?_, ?_⟩, hx, hvl,
-    unreachedCount_set hl s2⟩
+  refine ⟨⟨z1.trans I.sizeH, z2.trans I.sizeR, ?_, ?_, ?_, ?_, ?_, ?_, hx _ _ I.first⟩, hx, hvl⟩
   · intro x hxf
     have : x ≠ l := by rintro rfl; rw [a2, ite_eq_left rfl] at hxf; cases hxf
     rw [a2, ite_eq_right this] at hxf
@@ -260,7 +260,7 @@ theorem Inv.enter {pc : Int} (I : Inv code bbs hs hat₀ w none (pc :: P)) :
       · exact .inl h
       · exact .inr ⟨k, h1, h2, fun h => h3 (List.mem_cons_of_mem _ h)⟩
     have := I.good x a b h
-    exact ⟨weak _ this.1, weak _ this.2⟩, I.wit⟩
+    exact ⟨weak _ this.1, weak _ this.2⟩, I.wit, I.first⟩
 
 /-- End the visit of `pc`. -/
 theorem Inv.leave {pc : Int} (I : Inv code bbs hs hat₀ w (some pc) P)
@@ -268,7 +268,7 @@ theorem Inv.leave {pc : Int} (I : Inv code bbs hs hat₀ w (some pc) P)
   have h := I.nodup
   simp only [Option.toList, List.singleton_append, List.nodup_cons] at h
   refine ⟨I.sizeH, I.sizeR, I.init, h.2, fun x hx => I.pending x (List.mem_append_right _ hx),
-    fun x hr hn => ?_, I.good, I.wit⟩
+    fun x hr hn => ?_, I.good, I.wit, I.first⟩
   by_cases hp : x = pc
   · exact hp ▸ hd
   · refine I.done x hr ?_
