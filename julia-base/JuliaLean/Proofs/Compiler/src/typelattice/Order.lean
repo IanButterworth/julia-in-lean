@@ -30,7 +30,7 @@ def condAnyInt : LElt := .conditional 1 0 (.ty anyType) (.ty longType) false
 /-- Counterexample: `Const(true) ⊑ Conditional(1, 0, Any, Union{})` and
 `Conditional(1, 0, Any, Union{}) ⊑ Conditional(1, 0, Any, Int)`, but
 `Const(true) ⋢ Conditional(1, 0, Any, Int)`: the `Const(Bool)` case of
-`⊑(::AnyConditionalsLattice, ...)` (`Compiler/src/typelattice.jl:434-442`) requires the branch
+`⊑(::AnyConditionalsLattice, ...)` (`Compiler/src/typelattice.jl:434-441`) requires the branch
 that cannot be taken to have type `Union{}`, which `issubconditional` does not preserve. -/
 theorem sqsubTransitiveTypeinf_refuted : ¬ SqsubTransitiveTypeinf := by
   intro h
@@ -250,7 +250,7 @@ theorem sqsubLimitedEpsilon_proven : SqsubLimitedEpsilon := by
 
 /-! ## `⊑(::AnyMustAliasesLattice, ...)` -/
 
-/-- `⊑` on the must-alias layers (`Compiler/src/typelattice.jl:447-458`), for every parent layer:
+/-- `⊑` on the must-alias layers (`Compiler/src/typelattice.jl:446-457`), for every parent layer:
 an alias stands for its field (`MustAlias` docstring), so
 
 * only `Union{}` is below an alias among the elements that are not aliases;
@@ -302,7 +302,7 @@ theorem sqsubMustAliasSpec_proven : SqsubMustAliasSpec := by
 
 /-! ## `⊑(::PartialsLattice, ...)` outside the field loops -/
 
-/-- `⊑` on the partials layer (`Compiler/src/typelattice.jl:460-545`), for every parent layer,
+/-- `⊑` on the partials layer (`Compiler/src/typelattice.jl:459-544`), for every parent layer,
 on the branches that do not run the field-by-field loops:
 
 * a `PartialStruct` is below a type `T` exactly when its `typ <: T` (it is described by `typ`);

@@ -11,7 +11,7 @@ The pilot already modelled `unioncomplexity` (`unioncomplexity`), `unwraptv_ub` 
 `valid_as_lattice`, `isconstType` and `isstructtype` in `typeutils.lean`; they are reused here.
 
 Not modelled: `is_identity_free_argtype` and `is_mutation_free_argtype`
-(`Compiler/src/typeutils.jl:449-450,481-483`), which read the `isidentityfree` and
+(`Compiler/src/typeutils.jl:463-464,481-483`), which read the `isidentityfree` and
 `ismutationfree` flags that C computes for each `DataType` and the type model does not record.
 
 `fargs` entries are `FArg`s. An `argtypes::Vector{Any}` is a `List LElt`; a `SimpleVector` of
@@ -31,7 +31,7 @@ def subtypeChecked (n : Nat) (E : CEnv) (a b : Val) : CM Bool := do
 
 /-- `isnotbrokensubtype(a, b)`
 
-Julia source: Compiler/src/typeutils.jl:34-38 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeutils.jl:34-38 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # Subtyping currently intentionally answers certain queries incorrectly for kind types. For
 # some of these queries, this check can be used to somewhat protect against making incorrect
@@ -74,7 +74,7 @@ def typemaxInt : Int := 9223372036854775807
 /-- `unionsplitcost(𝕃, argtypes; fargs)`; `isVector` says whether `argtypes` is a `Vector{Any}`
 (alias groups from `MustAlias`) or a `SimpleVector`.
 
-Julia source: Compiler/src/typeutils.jl:285-316 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeutils.jl:305-336 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # Gives a cost function over the effort to switch a tuple-union representation
 # as a cartesian product, relative to the size of the original representation.
@@ -132,7 +132,7 @@ def unionsplitcost (n : Nat) (E : CEnv) (L : Lattice) (argtypes : List LElt) (is
 
 /-- `is_union_split_eligible(𝕃, argtypes, max_union_splitting; fargs)`
 
-Julia source: Compiler/src/abstractinterpretation.jl:395-398 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/abstractinterpretation.jl:388-391 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 is_union_split_eligible(𝕃::AbstractLattice, argtypes::Vector{Any}, max_union_splitting::Int;
                         fargs::Union{Nothing,Vector{Any}}=nothing) =
@@ -149,7 +149,7 @@ def isUnionSplitEligible (n : Nat) (E : CEnv) (L : Lattice) (argtypes : List LEl
 by value, so the restores after each loop leave nothing to undo; they are kept to mirror the
 source.
 
-Julia source: Compiler/src/typeutils.jl:333-392 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeutils.jl:353-412 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function _switchtupleunion(𝕃::AbstractLattice, t::Vector{Any}, i::Int, tunion::Vector{Any},
                            @nospecialize(origt), groups::Union{Nothing,Vector{Int}}=nothing)
@@ -254,7 +254,7 @@ def switchtupleunion_ {α : Type} (n : Nat) (E : CEnv) (L : Lattice) (emit : Arr
 
 /-- `switchtupleunion(ty)`
 
-Julia source: Compiler/src/typeutils.jl:318-324 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeutils.jl:338-344 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # take a Tuple where one or more parameters are Unions
 # and return an array such that those Unions are removed
@@ -278,7 +278,7 @@ def switchtupleunion (n : Nat) (E : CEnv) (ty : Val) : CM (List Val) := do
 
 /-- `switchtupleunion(𝕃, argtypes; fargs)`
 
-Julia source: Compiler/src/typeutils.jl:326-331 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeutils.jl:346-351 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function switchtupleunion(𝕃::AbstractLattice, argtypes::Vector{Any};
                           fargs::Union{Nothing,Vector{Any}}=nothing)
@@ -406,7 +406,7 @@ function _is_immutable_type(@nospecialize ty)
     return !isabstracttype(ty) && !ismutabletype(ty)
 end
 ```
-`ismutabletype(t)` (`base/runtime_internals.jl:854-859`) is
+`ismutabletype(t)` (`base/runtime_internals.jl:851-856`) is
 `(t = unwrap_unionall(t); isa(t, DataType) && ismutabletypename(t.name))`. -/
 def isImmutableType_ (E : CEnv) : Val → CM Bool
   | .union a b => do
@@ -423,7 +423,7 @@ def isImmutableType (E : CEnv) (ty : Val) : CM Bool := isImmutableType_ E ty.unw
 
 /-- `is_immutable_argtype(argtype)`
 
-Julia source: Compiler/src/typeutils.jl:452-461 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeutils.jl:466-475 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 """
     is_immutable_argtype(argtype)::Bool

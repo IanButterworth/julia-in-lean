@@ -1,7 +1,7 @@
 import JuliaLean.Proofs.Compiler.src.typelimits.Bottom
 
 /-!
-Lattice laws of `tmerge` (`Compiler/src/typelimits.jl:450-789`) that inference relies on: the
+Lattice laws of `tmerge` (`Compiler/src/typelimits.jl:492-836`) that inference relies on: the
 result is an upper bound of both arguments, and `tmerge(a, a) ⊑ a`.
 
 Both are stated in the partial-correctness form of `Lattice.Returns`: they constrain the results
@@ -61,32 +61,32 @@ def TmergeUpperBoundTypeinf : Prop := TmergeUpperBound typeinfLattice
 /-- The upper-bound law on `JLTypeLattice`, where `⊑` is subtyping. -/
 def TmergeUpperBoundJLType : Prop := TmergeUpperBound .jlType
 
-/-- `tuplemerge(a, b)` is a supertype of both tuple types (`Compiler/src/typelimits.jl:942-1022`). -/
+/-- `tuplemerge(a, b)` is a supertype of both tuple types (`Compiler/src/typelimits.jl:989-1069`). -/
 def TuplemergeUpper : Prop :=
   ∀ n E (a b : Val) s r s', (tuplemerge n E a b).run s = .ok (r, s') →
     Returns (issub n E a r) (· = true) ∧ Returns (issub n E b r) (· = true)
 
-/-- `tmerge_types_slow(a, b)` is a supertype of both types (`Compiler/src/typelimits.jl:818-940`). -/
+/-- `tmerge_types_slow(a, b)` is a supertype of both types (`Compiler/src/typelimits.jl:865-987`). -/
 def TmergeTypesSlowUpper : Prop :=
   ∀ n E (a b : Val) s r s', (tmergeTypesSlow n E a b).run s = .ok (r, s') →
     Returns (issub n E a r) (· = true) ∧ Returns (issub n E b r) (· = true)
 
 /-- `_limit_type_size(t, c, ...)` returns a supertype of `t` ("a type of greater size",
-`Compiler/src/typelimits.jl:86-87`). The caller does not rely on it: `limit_type_size` re-checks
+`Compiler/src/typelimits.jl:118-119`). The caller does not rely on it: `limit_type_size` re-checks
 `t <: r` (lines 22-28, citing #36407). -/
 def LimitTypeSizeInnerUpper : Prop :=
   ∀ n E tm (t c : Val) srcs (d l : Int) s r s', t.isType = true → c.isType = true →
     (limitTypeSize_ n E tm t c srcs d l).run s = .ok (r, s') → Returns (issub n E t r) (· = true)
 
 /-- `tmerge_partial_struct(𝕃, a, b)`, when it returns a `PartialStruct`, returns an upper bound of
-both arguments on `PartialsLattice(ConstsLattice())` (`Compiler/src/typelimits.jl:609-700`). -/
+both arguments on `PartialsLattice(ConstsLattice())` (`Compiler/src/typelimits.jl:656-747`). -/
 def TmergePartialStructUpper : Prop :=
   ∀ n₁ n₂ E a b s r s', (tmergePartialStruct n₁ E (.partials .consts) a b).run s = .ok (some r, s') →
     Returns (sqsub n₂ E (.partials .consts) a r) (· = true) ∧
     Returns (sqsub n₂ E (.partials .consts) b r) (· = true)
 
 /-- The upper-bound law on `typeinf_lattice`, for two `LimitedAccuracy` arguments (the
-`tmerge_limited` path, `Compiler/src/typelimits.jl:450-499`). -/
+`tmerge_limited` path, `Compiler/src/typelimits.jl:492-541`). -/
 def TmergeUpperBoundLimited : Prop :=
   ∀ n₁ n₂ E a b s r s', a.isLimited = true → b.isLimited = true →
     (tmerge n₁ E typeinfLattice a b).run s = .ok (r, s') →
@@ -100,7 +100,7 @@ def limB : LElt := .limitedAccuracy (.ty longType) [2] 11
 /-- Counterexample: for `a = LimitedAccuracy(Int, {s₁})` and `b = LimitedAccuracy(Int, {s₂})`
 the types are lattice-equal, so `tmerge_limited` returns `LimitedAccuracy(Int,
 merge_causes(...))`; the cause sets have the same length, so `merge_causes` returns their union
-`{s₁, s₂}` (`Compiler/src/typelimits.jl:437-448`). But `⊑(::InferenceLattice)` puts
+`{s₁, s₂}` (`Compiler/src/typelimits.jl:479-490`). But `⊑(::InferenceLattice)` puts
 `a ⊑ LimitedAccuracy(T, c)` only when `c ⊆ a.causes` (`Compiler/src/typelattice.jl:401-418`), so the
 result is below both arguments rather than above them. -/
 theorem tmergeUpperBoundLimited_refuted : ¬ TmergeUpperBoundLimited := by
@@ -120,7 +120,7 @@ def TmergeIdempotent (L : Lattice) : Prop :=
 def TmergeIdempotentTypeinf : Prop := TmergeIdempotent typeinfLattice
 
 /-- `Conditional(1, 0, Int, Int; isdefined=true)`, the element `@isdefined x` gives for a slot
-`x::Int` (`Compiler/src/abstractinterpretation.jl:3715`). -/
+`x::Int` (`Compiler/src/abstractinterpretation.jl:3767`). -/
 def condIsdefined : LElt := .conditional 1 0 (.ty longType) (.ty longType) true
 
 theorem tmerge_condIsdefined :
@@ -132,7 +132,7 @@ theorem sqsub_bool_condIsdefined :
   eval_with []
 
 /-- Counterexample: `tmerge(typeinf_lattice, c, c)` for the `@isdefined` conditional `c` returns
-`Bool`. `tmerge(::ConditionalsLattice)` (`Compiler/src/typelimits.jl:509-547`) merges the then and
+`Bool`. `tmerge(::ConditionalsLattice)` (`Compiler/src/typelimits.jl:551-594`) merges the then and
 else types, finds them equal and falls through to `Bool`, and even when they differ it rebuilds
 the `Conditional` without `isdefined`. `Bool ⋢ c`. -/
 theorem tmergeIdempotentTypeinf_refuted : ¬ TmergeIdempotentTypeinf := by

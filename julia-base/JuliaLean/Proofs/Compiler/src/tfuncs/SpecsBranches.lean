@@ -36,7 +36,7 @@ theorem widenmustalias_id (y : LElt) (h1 : y.isAnyMustAlias = false) (h2 : y.isL
 
 /-! ## `ifelse` -/
 
-/-- `ifelse_tfunc` (`Compiler/src/tfuncs.jl:344-358`) on slot wrappers, which `widenslotwrapper`
+/-- `ifelse_tfunc` (`Compiler/src/tfuncs.jl:348-362`) on slot wrappers, which `widenslotwrapper`
 unwraps first (line 345): a `Conditional` that cannot be true is the `y` branch, one that cannot
 be false the `x` branch, and one that can be either is `tmerge(x, y)` (`Bool` intersects `Bool`);
 a `MustAlias` (or `InterMustAlias`) condition is treated as its field type. -/
@@ -82,7 +82,7 @@ theorem ifelseTfuncSpec_proven : IfelseTfuncSpec := ⟨ifelseTfuncBase_proven, i
 
 /-! ## `===` -/
 
-/-- The rest of `egal_tfunc` (`Compiler/src/tfuncs.jl:366-400`). The `MustAliases` layer passes
+/-- The rest of `egal_tfunc` (`Compiler/src/tfuncs.jl:370-404`). The `MustAliases` layer passes
 the field types of `MustAlias` arguments on either side to the next layer. On the conditionals
 layer a constant on the left of a `Conditional` is handled as on the right; a `Conditional`
 against a native type goes to the next layer unchanged, and against another `Conditional` that
@@ -189,7 +189,7 @@ def isLongTy : LElt → Bool
   | .ty t => t == longType
   | _ => false
 
-/-- The branches of `nfields_tfunc` (`Compiler/src/tfuncs.jl:620-645`) on a native-type argument,
+/-- The branches of `nfields_tfunc` (`Compiler/src/tfuncs.jl:624-646`) on a native-type argument,
 by its unwrapped `widenconst`: `Type{T}` with a unique `T` folds to `nfields(T)`; an abstract
 `DataType` is `Int`; a concrete struct type other than a tuple is `Const` of its field count; a
 tuple type is `Const` of its length without a `Vararg` and `Int` with one; a `Union` is `Int` when
@@ -270,7 +270,7 @@ theorem nfieldsTfuncSpec_proven : NfieldsTfuncSpec := ⟨nfieldsTfuncBase_proven
 
 /-! ## `typeof` -/
 
-/-- The branches of `typeof_tfunc` (`Compiler/src/tfuncs.jl:882-920`) on a native-type argument,
+/-- The branches of `typeof_tfunc` (`Compiler/src/tfuncs.jl:885-923`) on a native-type argument,
 by its `widenconst` `tt` (not a `Type{T}` with unique `T`, which `TypeofTfuncBase` covers):
 `TypeEq{T}` is `DataType` (its value is only `== T`, #61323); a concrete `DataType` is `Const`
 of itself; `Any` is `DataType`; a tuple type abstract only in its length gives the
@@ -365,7 +365,7 @@ theorem typeofTfuncSpec_proven : TypeofTfuncSpec := ⟨typeofTfuncBase_proven, t
 
 /-! ## `has_free_typevars` -/
 
-/-- The last branches of `has_free_typevars_tfunc` (`Compiler/src/tfuncs.jl:930-944`): when the
+/-- The last branches of `has_free_typevars_tfunc` (`Compiler/src/tfuncs.jl:933-947`): when the
 widened argument is neither `Type{p}` nor `TypeVar`, the result is `Const(false)` exactly when it
 intersects none of `Type`, `TypeVar` and `TypeofVararg` (whose values can have free variables),
 and `Bool` otherwise. -/
@@ -398,7 +398,7 @@ theorem hasFreeTypevarsTfuncSpec_proven : HasFreeTypevarsTfuncSpec :=
 
 /-! ## `typeassert_nothrow` -/
 
-/-- `typeassert_nothrow` (`Compiler/src/tfuncs.jl:957`) is false for `Type{P}` or `TypeEgal{P}`
+/-- `typeassert_nothrow` (`Compiler/src/tfuncs.jl:960`) is false for `Type{P}` or `TypeEgal{P}`
 with a free type variable in `P` (from a static parameter, for example), whatever `v` is. -/
 def TypeassertNothrowFree : Prop :=
   ∀ n E L v s P,
@@ -419,7 +419,7 @@ theorem typeassertNothrowSpec_proven : TypeassertNothrowSpec :=
 
 /-! ## `getfield_boundscheck` -/
 
-/-- The flag cases of `getfield_boundscheck` (`Compiler/src/tfuncs.jl:1045-1069`). With three
+/-- The flag cases of `getfield_boundscheck` (`Compiler/src/tfuncs.jl:1047-1071`). With three
 arguments a third of type `Symbol` (an order) is `:on`, and any other non-`Vararg` third goes to
 the flag check, as does a non-`Vararg` fourth argument. The flag check widens a `Conditional`
 first: one that can be either is `:unknown`, one that cannot be true is `:off`; a native type is
@@ -476,7 +476,7 @@ theorem getfieldBoundscheckSpec_proven : GetfieldBoundscheckSpec :=
 
 /-! ## `getfield_tfunc` argument checks -/
 
-/-- The passing cases of the `getfield_tfunc` argument checks (`Compiler/src/tfuncs.jl:1169-1182`):
+/-- The passing cases of the `getfield_tfunc` argument checks (`Compiler/src/tfuncs.jl:1171-1184`):
 a three-argument call whose third argument intersects `Symbol`, or `Bool`, or is a `Vararg`, is
 `_getfield_tfunc(s00, name, false)`; a four-argument call whose order intersects `Symbol` and whose
 non-`Vararg` flag does not intersect `Bool` is `Union{}`, and one whose flag does is
@@ -545,7 +545,7 @@ theorem getfieldTfuncArgsSpec_proven : GetfieldTfuncArgsSpec :=
 
 /-! ## `tuple` -/
 
-/-- The paths of `tuple_tfunc` (`Compiler/src/tfuncs.jl:2305-2366`) after the empty case. The
+/-- The paths of `tuple_tfunc` (`Compiler/src/tfuncs.jl:2318-2388`) after the empty case. The
 arguments are unwrapped by `widenslotwrapper` and a trailing `Vararg{Union{}}` is dropped (it
 must be empty). All-constant arguments fold to `Const(tuple(args...))`; otherwise a `Union{}`
 parameter makes the result `Union{}`; a singleton tuple type is the `Const` of its instance; with

@@ -1,8 +1,8 @@
 import JuliaLean.Proofs.Compiler.src.typelimits.Bottom
 
 /-!
-`tmerge_fast_path` (`Compiler/src/typelimits.jl:413-425`) and the `LimitedAccuracy` cause sets
-(`union_causes`, `Compiler/src/typelimits.jl:427-435`).
+`tmerge_fast_path` (`Compiler/src/typelimits.jl:455-467`) and the `LimitedAccuracy` cause sets
+(`union_causes`, `Compiler/src/typelimits.jl:469-477`).
 -/
 
 namespace JuliaLean.Proofs.Compiler.src.typelimits

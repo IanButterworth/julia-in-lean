@@ -1,8 +1,8 @@
 import JuliaLean.Proofs.Compiler.src.typelimits.Limits
 
 /-!
-`issimplertype` (`Compiler/src/typelimits.jl:340-411`) and `tmerge(::ConstsLattice)`
-(`Compiler/src/typelimits.jl:763-773`).
+`issimplertype` (`Compiler/src/typelimits.jl:382-453`) and `tmerge(::ConstsLattice)`
+(`Compiler/src/typelimits.jl:810-820`).
 -/
 
 namespace JuliaLean.Proofs.Compiler.src.typelimits
@@ -70,7 +70,7 @@ theorem eltEgal_refl (hr : EgalReflexive) :
 * every element that is not `LimitedAccuracy` is simpler than itself;
 * a native type `T` is simpler than `b` exactly when `T === b` or `issimpleenoughtype(T)`;
 * a `PartialStruct` is simpler than `b` only when `b` is egal to it, a `Const`, or a
-  `PartialStruct` (`Compiler/src/typelimits.jl:342-411`, the branch at lines 345-355).
+  `PartialStruct` (`Compiler/src/typelimits.jl:384-453`, the branch at lines 345-355).
 Assumes `===` is reflexive on Julia objects. -/
 def IssimplertypeSpec : Prop :=
   EgalReflexive →
@@ -129,7 +129,7 @@ theorem issimplertypeSpec_proven : IssimplertypeSpec := by
 
 /-- `tmerge(::ConstsLattice, a, b)`: a `Const` or `PartialTypeVar` merged with itself is returned
 unchanged, and two elements that are neither are handed to `JLTypeLattice` unchanged
-(`Compiler/src/typelimits.jl:763-773`). Assumes `===` is reflexive on Julia objects. -/
+(`Compiler/src/typelimits.jl:810-820`). Assumes `===` is reflexive on Julia objects. -/
 def TmergeConstsSpec : Prop :=
   EgalReflexive →
   (∀ n E (a : LElt) s r s', (a.isConst || a.isPartialTypeVar) = true →

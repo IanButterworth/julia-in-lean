@@ -11,7 +11,7 @@ open JuliaLean.Compiler JuliaLean.C JuliaLean.Proofs.Compiler.Lattice
 
 /-! ## `tmerge(::InferenceLattice)` -/
 
-/-- `tmerge(::InferenceLattice, a, b)` (`Compiler/src/typelimits.jl:501-507`) hands two elements
+/-- `tmerge(::InferenceLattice, a, b)` (`Compiler/src/typelimits.jl:543-549`) hands two elements
 that are not `LimitedAccuracy` to the layer below unchanged, and sends a `LimitedAccuracy` to
 `tmerge_limited`: for `LimitedAccuracy(T, causes)` and an element `b` that is not `Union{}`, with
 neither of `T` and `b` `⊑` the other, the answer is `LimitedAccuracy(tmerge(T, b), causes)`
@@ -46,7 +46,7 @@ theorem tmergeInferenceDispatch_proven : TmergeInferenceDispatch := by
 
 /-! ## `tmerge(::ConstsLattice)` -/
 
-/-- `tmerge(::ConstsLattice, a, b)` (`Compiler/src/typelimits.jl:763-773`): unless both are
+/-- `tmerge(::ConstsLattice, a, b)` (`Compiler/src/typelimits.jl:810-820`): unless both are
 `Const`/`PartialTypeVar` and `a === b`, each `Const` or `PartialTypeVar` argument is widened to
 its type and the pair is handed to `JLTypeLattice`; other arguments are handed on unchanged. So
 two different `Const`s are merged as their types. -/
@@ -98,7 +98,7 @@ theorem tmergeConstsDispatch_proven : TmergeConstsDispatch := by
 
 /-! ## `tmerge(::JLTypeLattice)` -/
 
-/-- `tmerge(::JLTypeLattice, a, b)` (`Compiler/src/typelimits.jl:775-789`), given what
+/-- `tmerge(::JLTypeLattice, a, b)` (`Compiler/src/typelimits.jl:822-836`), given what
 `isconcretetype` answers for each type:
 * two equal concrete types: `a` itself;
 * otherwise, when each is concrete or a `Type{T}`: `Union{a, b}`;
@@ -170,7 +170,7 @@ theorem tmergeJLTypeExact_proven : TmergeJLTypeExact := by
 
 /-! ## `tmerge(::InterConditionalsLattice)` -/
 
-/-- `tmerge(::InterConditionalsLattice, a, b)` (`Compiler/src/typelimits.jl:549-587`):
+/-- `tmerge(::InterConditionalsLattice, a, b)` (`Compiler/src/typelimits.jl:596-634`):
 * two `InterConditional`s on the same slot merge their then and else types in the layer below,
   and give `InterConditional(slot, then, else)` when those differ;
 * on different slots the answer is `Const(v)` when both are known to be the same `Bool` `v`,
@@ -233,7 +233,7 @@ theorem tmergeInterConditionalsSpec_proven : TmergeInterConditionalsSpec := by
 
 /-! ## `tmerge(::AnyMustAliasesLattice)` -/
 
-/-- `tmerge(::AnyMustAliasesLattice, a, b)` (`Compiler/src/typelimits.jl:589-607`), on
+/-- `tmerge(::AnyMustAliasesLattice, a, b)` (`Compiler/src/typelimits.jl:636-654`), on
 `MustAliasesLattice`:
 * two `MustAlias`es of the same slot and field whose `vartyp`s widen to the same type keep the
   alias, with `vartyp` and `fldtyp` merged in the layer below (`update_mustalias`);
@@ -301,7 +301,7 @@ theorem tmergeMustAliasesSpec_proven : TmergeMustAliasesSpec := by
 
 /-! ## `tmerge(::PartialsLattice)` -/
 
-/-- `tmerge(::PartialsLattice, a, b)` (`Compiler/src/typelimits.jl:702-761`) when
+/-- `tmerge(::PartialsLattice, a, b)` (`Compiler/src/typelimits.jl:749-808`) when
 `tmerge_fast_path` has no answer:
 * two `PartialStruct`s or `Const`s that are not `===`: the `tmerge_partial_struct` answer, when it
   has one;

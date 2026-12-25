@@ -39,7 +39,7 @@ def ConstLayout.facts (C : ConstLayout) (dt : Val) : CM DTFacts :=
   | some (_, f) => pure f
   | none => unmodelled s!"layout of {repr dt}"
 
-/-- `MAX_INLINE_CONST_SIZE` (`Compiler/src/utilities.jl:35`). -/
+/-- `MAX_INLINE_CONST_SIZE` (`Compiler/src/utilities.jl:30`). -/
 def MAX_INLINE_CONST_SIZE : Nat := 256
 
 /-- The type name of `typeof(x)`, for the `isa` tests on builtin types. -/
@@ -140,7 +140,7 @@ def countConstSize (n : Nat) (E : CEnv) (C : ConstLayout) (x : Val) (countSelf :
 
 /-- `is_inlineable_constant(x)`
 
-Julia source: Compiler/src/utilities.jl:77-79 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/utilities.jl:74-76 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function is_inlineable_constant(@nospecialize(x))
     return count_const_size(x) <= MAX_INLINE_CONST_SIZE

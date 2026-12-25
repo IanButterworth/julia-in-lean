@@ -1,7 +1,7 @@
 import JuliaLean.Proofs.Compiler.src.typeutils.Cost
 
 /-!
-`_switchtupleunion` and both `switchtupleunion` methods (`Compiler/src/typeutils.jl:318-392`)
+`_switchtupleunion` and both `switchtupleunion` methods (`Compiler/src/typeutils.jl:338-412`)
 without alias groups: the result is the cartesian product `cart` of the members of the `Union`
 arguments, in the order the recursion visits them.
 -/
@@ -395,7 +395,7 @@ theorem plainBelow_of_plainArgs (L : Lattice) (argtypes : List LElt) (h : PlainA
 and for arguments it reads unwidened returns the argument lists of `cart`: each list replaces
 every `Union` argument by one of its members, every such choice appears once per member, in order,
 no `Union` argument is left, and there are as many lists as the product of the members counts
-(`Compiler/src/typeutils.jl:318-331`: "return an array such that those Unions are removed and
+(`Compiler/src/typeutils.jl:338-351`: "return an array such that those Unions are removed and
 `Union{return...} == ty`"). -/
 def SwitchtupleunionLSpec : Prop :=
   (∀ n E L argtypes, NoMustAlias argtypes → PlainArgs L argtypes →

@@ -31,7 +31,7 @@ theorem gives_bind {α β : Type} {m : CM α} {f : α → CM β} {v : α} {s s' 
 /-! ## `union_count_abstract` -/
 
 /-- `union_count_abstract(t)` is the number of members of the union `t` that are not dispatch
-elements (`Compiler/src/typelimits.jl:315-316`), where `d x` is what `isdispatchelem(x)` answers;
+elements (`Compiler/src/typelimits.jl:357-358`), where `d x` is what `isdispatchelem(x)` answers;
 for a non-`Union` `x` it is `0` when `x` is a dispatch element and `1` otherwise. -/
 def UnionCountAbstractExact : Prop :=
   (∀ E (t : Val) (d : Val → Bool), (∀ x ∈ uniontypes t, Gives (isdispatchelem E x) (d x)) →
@@ -83,7 +83,7 @@ theorem mem_idsetUnion_inv {s t : List ObjId} {x : ObjId} (h : x ∈ idsetUnion 
         · exact .inr (List.mem_cons.mpr (.inl (List.mem_singleton.mp h)))
     · exact .inr (List.mem_cons_of_mem _ h)
 
-/-- `union_causes(a, b)` (`Compiler/src/typelimits.jl:427-435`) returns the set `b` itself when
+/-- `union_causes(a, b)` (`Compiler/src/typelimits.jl:469-477`) returns the set `b` itself when
 `a ⊆ b`, else the set `a` itself when `b ⊆ a`, else a new set (a fresh object) whose members are
 exactly those of `a` and `b`. In every case the members of the result are exactly the members of
 `a` and `b`. -/
@@ -126,7 +126,7 @@ theorem unionCausesExact_proven : UnionCausesExact := by
 
 /-! ## `issimpleenoughtype` -/
 
-/-- `issimpleenoughtype(t)` (`Compiler/src/typelimits.jl:318-323`), both branches:
+/-- `issimpleenoughtype(t)` (`Compiler/src/typelimits.jl:360-365`), both branches:
 * when `unwrap_unionall(t)` is a `DataType` whose type name's wrapper is `== t`, the answer is
   `true` (line 320), whatever the union counts are;
 * otherwise the answer is `max(unionlen(t), union_count_abstract(t) + 1) ≤ 3 &&
@@ -180,7 +180,7 @@ theorem issimpleenoughtypeExact_proven : IssimpleenoughtypeExact := by
 
 /-! ## `tmerge_fast_path` -/
 
-/-- `tmerge_fast_path(𝕃, a, b)` (`Compiler/src/typelimits.jl:413-425`) on two elements that are
+/-- `tmerge_fast_path(𝕃, a, b)` (`Compiler/src/typelimits.jl:455-467`) on two elements that are
 not `Union{}`, given what `===`, the two `⊑` queries and the two `issimplertype` queries answer:
 `a` when `a === b`; else `b` when `a ⊑ b` and `issimplertype(b, a)`; else `a` when `a ⊑ b` and
 `b ⊑ a`; else `a` when `b ⊑ a` and `issimplertype(a, b)`; else `nothing`. -/

@@ -1,7 +1,7 @@
 import JuliaLean.Proofs.Compiler.src.typeutils.Split
 
 /-!
-`argtypes_to_type(argtypes)` (`Compiler/src/typeutils.jl:40-45`) on arguments that are native
+`argtypes_to_type(argtypes)` (`Compiler/src/typeutils.jl:40-62`) on arguments that are native
 types.
 -/
 

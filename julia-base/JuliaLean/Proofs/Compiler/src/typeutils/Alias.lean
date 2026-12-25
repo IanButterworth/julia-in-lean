@@ -1,7 +1,7 @@
 import JuliaLean.Proofs.Compiler.src.typeutils.Loops
 
 /-!
-`any_alias_candidate` and `compute_alias_groups` (`Compiler/src/typeutils.jl:187-241`) on every
+`any_alias_candidate` and `compute_alias_groups` (`Compiler/src/typeutils.jl:207-261`) on every
 input: when aliasing is possible at all.
 -/
 
@@ -98,7 +98,7 @@ theorem forIn_count (ats : List LElt) (F : Nat → Option Bool × Nat → CM (Fo
         · exact .inl ⟨h3, by omega⟩
         · exact .inr ⟨h3, by omega⟩
 
-/-- When `any_alias_candidate(na, fargs, argtypes)` holds (`Compiler/src/typeutils.jl:213-241`):
+/-- When `any_alias_candidate(na, fargs, argtypes)` holds (`Compiler/src/typeutils.jl:233-261`):
 exactly when some position among the first `na` repeats an earlier `SlotNumber`/`SSAValue` of
 `fargs`, or at least two of the first `na` arguments are `MustAlias`. -/
 def AliasCandidate (na : Nat) (fargs : Option (List FArg)) (ats : Option (List LElt)) : Prop :=
@@ -125,7 +125,7 @@ macro "mustalias_tac" : tactic => `(tactic| (
     · simp only [h3] at h; cases h; simp only [true_iff]; omega
     · simp only [h3] at h; cases h; simp only [Bool.false_eq_true, false_iff]; omega))
 
-/-- `any_alias_candidate(na, fargs, argtypes)` (`Compiler/src/typeutils.jl:213-241`) is true exactly
+/-- `any_alias_candidate(na, fargs, argtypes)` (`Compiler/src/typeutils.jl:233-261`) is true exactly
 when `AliasCandidate` holds: a repeated `SlotNumber`/`SSAValue` among the first `na` `fargs`, or
 two `MustAlias` among the first `na` arguments. -/
 def AnyAliasCandidateSpec : Prop :=
@@ -202,7 +202,7 @@ theorem anyAliasCandidateSpec_proven : AnyAliasCandidateSpec := by
       exact .inl ⟨fa, rfl, h2⟩
 
 /-- `compute_alias_groups(na, fargs, argtypes)` "returns `nothing` when no aliasing is possible"
-(`Compiler/src/typeutils.jl:187-191`): it returns `nothing` exactly when `AliasCandidate` fails,
+(`Compiler/src/typeutils.jl:207-211`): it returns `nothing` exactly when `AliasCandidate` fails,
 and a grouping otherwise. -/
 def ComputeAliasGroupsSpec : Prop :=
   ∀ na fargs ats, Returns (computeAliasGroups na fargs ats)

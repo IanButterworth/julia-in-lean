@@ -12,9 +12,9 @@ open JuliaLean.Compiler JuliaLean.C JuliaLean.Proofs.Compiler.Lattice
 
 /-! ## `ifelse` -/
 
-/-- `ifelse_tfunc` (`Compiler/src/tfuncs.jl:344-358`) on a constant condition gives the branch
+/-- `ifelse_tfunc` (`Compiler/src/tfuncs.jl:348-362`) on a constant condition gives the branch
 the runtime takes: `x` for `true`, `y` for `false`, and `Union{}` for a non-`Bool`, for which
-`jl_f_ifelse` throws a `TypeError` (`src/builtins.c:734-739`). On a non-constant condition it
+`jl_f_ifelse` throws a `TypeError` (`src/builtins.c:742-747`). On a non-constant condition it
 is `Union{}` when the condition's type does not intersect `Bool`, and `tmerge(x, y)` otherwise. -/
 def IfelseTfuncBase : Prop :=
   ∀ n E L x y s,
@@ -54,7 +54,7 @@ theorem ifelseTfuncBase_proven : IfelseTfuncBase := by
 
 /-! ## `===` -/
 
-/-- `egal_tfunc` (`Compiler/src/tfuncs.jl:366-400`) layer by layer. On `typeinf_lattice` two
+/-- `egal_tfunc` (`Compiler/src/tfuncs.jl:370-404`) layer by layer. On `typeinf_lattice` two
 constants fold to `Const(x === y)`. On the conditionals layer, a `Conditional` compared with
 `Const(false)` is the `Conditional` with its branches swapped, with `Const(true)` the
 `Conditional` itself, and with any other constant `Const(false)`. On the native-type layer,
@@ -96,8 +96,8 @@ theorem egalTfuncBase_proven : EgalTfuncBase := by
 
 /-! ## `typeof`, `has_free_typevars` -/
 
-/-- `typeof_tfunc` (`Compiler/src/tfuncs.jl:882-920`) on a constant is `Const(typeof(v))`, which
-is what `jl_f_typeof` returns (`src/builtins.c:612-616`), and on the egality type
+/-- `typeof_tfunc` (`Compiler/src/tfuncs.jl:885-923`) on a constant is `Const(typeof(v))`, which
+is what `jl_f_typeof` returns (`src/builtins.c:617-621`), and on the egality type
 `TypeEgal{T}` it is `Const(typeof(T))`. `_typeof_tfunc` (922-927) of a `TypeVar` bounded only by
 `Any` is `DataType`, and of any other `TypeVar` is `_typeof_tfunc` of its upper bound. -/
 def TypeofTfuncBase : Prop :=
@@ -120,8 +120,8 @@ theorem typeofTfuncBase_proven : TypeofTfuncBase := by
     rw [run_bind_ok hw]; rfl
   · simp [typeofTfunc_, hub]
 
-/-- `has_free_typevars_tfunc` (`Compiler/src/tfuncs.jl:930-944`): a constant folds to what
-`jl_f_has_free_typevars` returns on it (`src/builtins.c:618-622`); `Type{p}` and `TypeEgal{p}`
+/-- `has_free_typevars_tfunc` (`Compiler/src/tfuncs.jl:933-947`): a constant folds to what
+`jl_f_has_free_typevars` returns on it (`src/builtins.c:623-627`); `Type{p}` and `TypeEgal{p}`
 with a closed `p` are `Const(false)`, and with a free variable in `p` are `Bool`, because the
 variable stands for closed runtime values; `TypeVar` is `Const(true)`. -/
 def HasFreeTypevarsTfuncBase : Prop :=
@@ -152,8 +152,8 @@ theorem hasFreeTypevarsTfuncBase_proven : HasFreeTypevarsTfuncBase := by
 
 /-! ## `nfields` -/
 
-/-- `nfields_tfunc` (`Compiler/src/tfuncs.jl:620-645`): a constant folds to `nfields` of its
-value, which `jl_f_nfields` returns (`src/builtins.c:1457-1462`); a `Conditional` is `Const(0)`
+/-- `nfields_tfunc` (`Compiler/src/tfuncs.jl:624-646`): a constant folds to `nfields` of its
+value, which `jl_f_nfields` returns (`src/builtins.c:1502-1507`); a `Conditional` is `Const(0)`
 (a `Bool` has no fields); a non-abstract tuple type without a `Vararg` is `Const` of its length
 and with one is `Int`; a `Union` whose first member gives `Int` is `Int`. -/
 def NfieldsTfuncBase : Prop :=
@@ -193,8 +193,8 @@ theorem nfieldsTfuncBase_proven : NfieldsTfuncBase := by
 
 /-! ## `tuple` -/
 
-/-- `tuple_tfunc` (`Compiler/src/tfuncs.jl:2305-2366`) of no arguments is `Const(())`, the value
-`jl_f_tuple` returns (`src/builtins.c:1125-1130`). -/
+/-- `tuple_tfunc` (`Compiler/src/tfuncs.jl:2318-2388`) of no arguments is `Const(())`, the value
+`jl_f_tuple` returns (`src/builtins.c:1170-1175`). -/
 def TupleTfuncBase : Prop :=
   ∀ n E L s,
     (tupleTfunc n E L []).run s = .ok (.const (.imm emptytupleType []), s) ∧
@@ -204,7 +204,7 @@ theorem tupleTfuncBase_proven : TupleTfuncBase := fun _ _ _ _ => ⟨rfl, rfl⟩
 
 /-! ## `getfield` argument checks -/
 
-/-- `getfield_tfunc` (`Compiler/src/tfuncs.jl:1169-1185`): the two-argument form is
+/-- `getfield_tfunc` (`Compiler/src/tfuncs.jl:1171-1187`): the two-argument form is
 `_getfield_tfunc(s00, name, false)`; with three arguments the third (a boundscheck flag or a
 memory order) must intersect `Symbol` or `Bool`, and with four the third (the order) must
 intersect `Symbol` and the fourth (the flag) `Bool`, or the call is `Union{}`. -/
@@ -243,7 +243,7 @@ theorem getfieldTfuncArgsBase_proven : GetfieldTfuncArgsBase := by
     dsimp only [bind, Except.bind]
     refine (stbind_run_ok h₁).trans ?_; rfl
 
-/-- `getfield_boundscheck` (`Compiler/src/tfuncs.jl:1045-1069`): `:unsafe` for a `Vararg`
+/-- `getfield_boundscheck` (`Compiler/src/tfuncs.jl:1047-1071`): `:unsafe` for a `Vararg`
 in the name or flag position and for other argument counts; `:on` with two arguments and with a
 `Symbol` third argument (an order); a constant `Bool` flag gives `:on` or `:off`. -/
 def GetfieldBoundscheckBase : Prop :=
@@ -271,7 +271,7 @@ theorem getfieldBoundscheckBase_proven : GetfieldBoundscheckBase := by
   · cases bc <;> rfl
   · cases bc <;> rfl
 
-/-- `_getfield_fieldindex(s, name)` (`Compiler/src/tfuncs.jl:1187-1196`): a `Symbol` name is its
+/-- `_getfield_fieldindex(s, name)` (`Compiler/src/tfuncs.jl:1189-1198`): a `Symbol` name is its
 `fieldindex` (0 when absent), an `Int` is itself, and anything else is `nothing`. -/
 def GetfieldFieldindexSpec : Prop :=
   ∀ T st s,

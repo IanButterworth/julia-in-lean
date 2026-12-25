@@ -18,7 +18,7 @@ open JuliaLean.Compiler.ssair
 
 /-- The blocks of the CFG whose successor lists are `succs`. The blocks in `zeroPreds` get the
 virtual predecessor `0` first (`compute_basic_blocks` gives it to the entry block and to catch
-blocks, Compiler/src/ssair/ir.jl:109 and 139). -/
+blocks, Compiler/src/ssair/ir.jl:112 and 139). -/
 def mkBlocks (succs : List (List Int)) (zeroPreds : List Int := [1]) : Blocks :=
   let n := succs.length
   ((List.range n).map fun (i : Nat) =>

@@ -19,7 +19,7 @@ namespace JuliaLean.Compiler.ssair
 
 /-- `mutable struct IntDisjointSet{T<:Integer}`.
 
-Julia source: Compiler/src/ssair/disjoint_set.jl:36-40 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/ssair/disjoint_set.jl:36-40 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 mutable struct IntDisjointSet{T<:Integer}
     parents::Vector{T}

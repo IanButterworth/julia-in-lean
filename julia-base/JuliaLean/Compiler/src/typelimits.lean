@@ -15,7 +15,7 @@ lattice argument does.
 The helpers these functions call from `base/` and from other `Compiler/src` files come first,
 each citing its source. Two calls leave the modelled files:
 
-* `getfield_tfunc(𝕃, x, Const(i))` (`Compiler/src/tfuncs.jl:1183-1400`), which
+* `getfield_tfunc(𝕃, x, Const(i))` (`Compiler/src/tfuncs.jl:1185-1413`), which
   `tmerge_partial_struct` and `issimplertype` call on a `Const` or `PartialStruct`. The model
   covers the branches those calls reach on a `PartialStruct` with `1 ≤ i ≤ length(fields)` and on
   a `Const` of an immutable non-type value; any other input reports `unmodelled`.
@@ -118,7 +118,7 @@ def typeEqName : String := "Core.TypeEq"
 
 /-- `unwrap_unionall(a)` and `rewrap_unionall(t, u)`.
 
-Julia source: base/essentials.jl:544-571 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/essentials.jl:573-600 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function unwrap_unionall(@nospecialize(a))
     @_foldable_meta
@@ -209,7 +209,7 @@ def isabstracttype (E : CEnv) (t : Val) : CM Bool := do
 
 /-- `unionlen(x)` and `_uniontypes(x, ts)`.
 
-Julia source: base/runtime_internals.jl:1778-1789 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/runtime_internals.jl:1816-1827 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 unionlen(@nospecialize(x)) = x isa Union ? unionlen(x.a) + unionlen(x.b) : 1
 
@@ -234,7 +234,7 @@ def uniontypes : Val → List Val
 
 /-- `unioncomplexity(x)`
 
-Julia source: Compiler/src/typeutils.jl:394-414 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeutils.jl:414-434 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # unioncomplexity estimates the number of calls to `tmerge` to obtain the given type by
 # counting the Union instances, taking also into account those hidden in a Tuple or UnionAll
@@ -276,7 +276,7 @@ def unioncomplexity (n : Nat) (x : Val) : CM Nat :=
     | .vararg none _ => return 1
     | _ => return 0
 
-/-- `unwraptv_ub(t)` (`Compiler/src/typeutils.jl:425-430`): strip `TypeVar`s to their upper
+/-- `unwraptv_ub(t)` (`Compiler/src/typeutils.jl:445-450`): strip `TypeVar`s to their upper
 bound. -/
 def unwraptv (n : Nat) (t : Val) : CM Val :=
   match n with
@@ -326,7 +326,7 @@ def fieldcountNoerror (E : CEnv) (t : Val) : CM (Option Nat) := do
 
 /-- `fieldcount(t)`
 
-Julia source: base/runtime_internals.jl:1462-1487 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/runtime_internals.jl:1462-1487 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function fieldcount(@nospecialize t)
     @_foldable_meta
@@ -368,7 +368,7 @@ def fieldcount (E : CEnv) (t : Val) : CM Nat := do
 
 /-- `datatype_min_ninitialized(t0)`
 
-Julia source: base/essentials.jl:615-645 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/essentials.jl:644-674 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # Compute the minimum number of initialized fields for a particular datatype
 # (therefore also a lower bound on the number of fields)
@@ -419,7 +419,7 @@ def datatypeMinNinitialized (E : CEnv) (t0 : Val) : CM Nat := do
 
 /-- `_typename(a)`: `Union{}` (the call throws), `Core.TypeName` (unknown), or `Const(tn)`.
 
-Julia source: Compiler/src/typeutils.jl:164-176 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeutils.jl:184-196 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 _typename(@nospecialize a) = Union{}
 _typename(::TypeVar) = Core.TypeName
@@ -459,7 +459,7 @@ def typenameT : Val → TypenameT
 
 /-- `tuple_tail_elem(𝕃, init, ct)`; `tmerge` is `tmerge(𝕃, ...)`.
 
-Julia source: Compiler/src/typeutils.jl:178-185 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeutils.jl:198-205 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function tuple_tail_elem(𝕃::AbstractLattice, @nospecialize(init), ct::Vector{Any})
     t = init
@@ -491,7 +491,7 @@ def MAX_TYPEUNION_LENGTH : Nat := 3
 
 /-- `union_count_abstract(x)`
 
-Julia source: Compiler/src/typelimits.jl:315-316 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelimits.jl:357-358 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 union_count_abstract(x::Union) = union_count_abstract(x.a) + union_count_abstract(x.b)
 union_count_abstract(@nospecialize(x)) = !isdispatchelem(x)
@@ -503,7 +503,7 @@ def unionCountAbstract (E : CEnv) : Val → CM Nat
 
 /-- `issimpleenoughtype(t)`; `issimpleenoughtupleelem` is the same function.
 
-Julia source: Compiler/src/typelimits.jl:318-328 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelimits.jl:360-370 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function issimpleenoughtype(@nospecialize t)
     ut = unwrap_unionall(t)
@@ -619,7 +619,7 @@ def isDerivedType (n : Nat) (E : CEnv) (t c : Val) (mindepth : Int) : CM Bool :=
 
 /-- `is_derived_type_from_any(t, sources, mindepth)`
 
-Julia source: Compiler/src/typelimits.jl:79-84 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelimits.jl:111-116 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function is_derived_type_from_any(@nospecialize(t), sources::SimpleVector, mindepth::Int)
     for s in sources
@@ -650,7 +650,7 @@ mutual
 /-- `_limit_type_size(t, c, sources, depth, allowed_tuplelen)`; `tmerge` is
 `tmerge(fallback_lattice, ...)`, which `tuple_tail_elem` calls.
 
-Julia source: Compiler/src/typelimits.jl:86-192 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelimits.jl:118-224 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # The goal of this function is to return a type of greater "size" and less "complexity" than
 # both `t` or `c` over the lattice defined by `sources`, `depth`, and `allowed_tuplelen`.
@@ -841,7 +841,7 @@ def limitTypeSize_ (n : Nat) (E : CEnv) (tmerge : LElt → LElt → CM LElt) (t 
 
 /-- `__limit_type_size(t, c, sources, depth, allowed_tuplelen)`
 
-Julia source: Compiler/src/typelimits.jl:194-226 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelimits.jl:226-258 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # helper function of `_limit_type_size`, which has the right to take and return `TypeVar` / `Vararg`
 function __limit_type_size(@nospecialize(t), @nospecialize(c), sources::SimpleVector, depth::Int, allowed_tuplelen::Int)
@@ -1066,7 +1066,7 @@ def typeMoreComplex (n : Nat) (E : CEnv) (t c : Val) (sources : List Val)
 
 /-- `limit_type_size(t, compare, source, allowed_tupledepth, allowed_tuplelen)`
 
-Julia source: Compiler/src/typelimits.jl:14-33 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelimits.jl:14-33 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # limit the complexity of type `t` to be simpler than the comparison type `compare`
 # no new values may be introduced, so the parameter `source` encodes the set of all values already present
@@ -1239,7 +1239,7 @@ def getfieldTfuncIdx (n : Nat) (E : CEnv) (L : Lattice) (s00 : LElt) (i : Nat) :
 /-! ## Lattice element constructors -/
 
 /-- `n_initialized(t::Const)` and `n_initialized(pstruct::PartialStruct)`
-(`Compiler/src/typelimits.jl:330-338`), as defined in `typelattice.lean`. -/
+(`Compiler/src/typelimits.jl:372-380`), as defined in `typelattice.lean`. -/
 def nInitialized (E : CEnv) : LElt → CM Nat
   | .const v => nInitializedConst E v
   | .partialStruct _ us _ _ _ => pure (nInitializedPartialStruct us)
@@ -1248,7 +1248,7 @@ def nInitialized (E : CEnv) : LElt → CM Nat
 /-- `Core.PartialStruct(𝕃, typ, undefs, fields)` and the validating `Core.PartialStruct(typ,
 undefs, fields)` it calls.
 
-Julia source: Compiler/src/typelattice.jl:830-835 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelattice.jl:865-870 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function Core.PartialStruct(::AbstractLattice, @nospecialize(typ::Type), undefs::Vector{Union{Nothing,Bool}}, fields::Vector{Any})
     for i = 1:length(fields)
@@ -1258,7 +1258,7 @@ function Core.PartialStruct(::AbstractLattice, @nospecialize(typ::Type), undefs:
 end
 ```
 
-Julia source: base/coreir.jl:50-66 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/coreir.jl:50-66 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function Core.PartialStruct(typ::Type, undefs::Vector{Union{Nothing,Bool}}, fields::Vector{Any})
     fldcnt = fieldcount_noerror(typ)
@@ -1306,7 +1306,7 @@ def mkPartialStruct (n : Nat) (E : CEnv) (typ : Val) (undefs : List (Option Bool
 
 /-- `issimplertype(𝕃, typea, typeb)`
 
-Julia source: Compiler/src/typelimits.jl:340-411 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelimits.jl:382-453 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # A simplified type_more_complex query over the extended lattice
 # (assumes typeb ⊑ typea)
@@ -1451,7 +1451,7 @@ def issimplertype (n : Nat) (E : CEnv) (L : Lattice) (typea typeb : LElt) : CM B
 
 /-- `tmerge_fast_path(lattice, typea, typeb)`; `none` is `nothing`.
 
-Julia source: Compiler/src/typelimits.jl:413-425 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelimits.jl:455-467 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @inline function tmerge_fast_path(lattice::AbstractLattice, @nospecialize(typea), @nospecialize(typeb))
     # Fast paths
@@ -1486,7 +1486,7 @@ def tmergeFastPath (n : Nat) (E : CEnv) (L : Lattice) (typea typeb : LElt) : CM 
 /-- `union_causes(causesa, causesb)` and `merge_causes(causesa, causesb)`; a causes set is its
 elements and its identity.
 
-Julia source: Compiler/src/typelimits.jl:427-448 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelimits.jl:469-490 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function union_causes(causesa::IdSet{InferenceState}, causesb::IdSet{InferenceState})
     if causesa ⊆ causesb
@@ -1599,7 +1599,7 @@ def tnameIntersect (n : Nat) (E : CEnv) (aname bname : String) : CM (Option Stri
 
 /-- `tuplemerge(a, b)`
 
-Julia source: Compiler/src/typelimits.jl:942-1022 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelimits.jl:989-1069 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # the inverse of switchtupleunion, with limits on max element union size
 function tuplemerge(a::DataType, b::DataType)
@@ -1979,7 +1979,7 @@ def tmergeTypesSlow (n : Nat) (E : CEnv) (typea typeb : Val) : CM Val := do
 
 /-- `tmerge_partial_struct(𝕃, typea, typeb)`; `none` is `nothing`.
 
-Julia source: Compiler/src/typelimits.jl:609-700 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelimits.jl:656-747 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # N.B. This can also be called with both typea::Const and typeb::Const to
 # to recover PartialStruct from `Const`s with overlapping fields.
@@ -2146,7 +2146,7 @@ def tmergePartialStruct (n : Nat) (E : CEnv) (L : Lattice) (typea typeb : LElt) 
 
 /-- `tmerge(lattice, typea, typeb)` for every layer.
 
-Julia source: Compiler/src/typelimits.jl:450-507 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelimits.jl:492-549 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecializeinfer @noinline function tmerge_limited(lattice::InferenceLattice, @nospecialize(typea), @nospecialize(typeb))
     typea === Union{} && return typeb
@@ -2276,7 +2276,7 @@ end
 end
 ```
 
-Julia source: Compiler/src/typelimits.jl:702-789 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typelimits.jl:749-836 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecializeinfer function tmerge(lattice::PartialsLattice, @nospecialize(typea), @nospecialize(typeb))
     r = tmerge_fast_path(lattice, typea, typeb)

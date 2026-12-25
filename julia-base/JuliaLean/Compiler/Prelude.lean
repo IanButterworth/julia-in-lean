@@ -68,10 +68,10 @@ def hasFreeTypevars (t : Val) : Bool := t.hasFreeTypevars
 (`jl_is_type`). -/
 def isTypeObj (t : Val) : Bool := t.isType
 
-/-- `isvarargtype(t)` (`base/essentials.jl:589-591`). -/
+/-- `isvarargtype(t)` (`base/essentials.jl:618-620`). -/
 def isvarargtype (t : Val) : Bool := t.isVararg
 
-/-- `unwrapva(t)` (`base/essentials.jl:603-606`). -/
+/-- `unwrapva(t)` (`base/essentials.jl:632-635`). -/
 def unwrapva (t : Val) : Val :=
   match t with
   | .vararg (some T) _ => T
@@ -111,7 +111,7 @@ def singletonInstance (E : CEnv) (t : Val) : Val :=
     | some (_, v) => v
     | none => .imm t []
 
-/-- `ismutable(x)` (`base/runtime_internals.jl:840`): the type name of `typeof(x)` is mutable. -/
+/-- `ismutable(x)` (`base/runtime_internals.jl:837`): the type name of `typeof(x)` is mutable. -/
 def ismutable (E : CEnv) (x : Val) : CM Bool := do
   match typeOf x with
   | .datatype name _ => return (← E.types.typename name).mutable
@@ -165,7 +165,7 @@ abbrev ObjId := Nat
 
 /-- Lattice elements: the native types (`ty`) and the wrapper structs.
 
-Julia source: base/boot.jl:651-693 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/boot.jl:697-739 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 struct Const
     val
@@ -324,7 +324,7 @@ def eltEgal (n : Nat) (E : CEnv) (a b : LElt) : CM Bool :=
 
 /-- Lattice layers (`Compiler/src/abstractlattice.jl:10-96`).
 
-Julia source: Compiler/src/abstractlattice.jl:10-96 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/abstractlattice.jl:10-96 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 ...
 struct JLTypeLattice <: AbstractLattice; end
@@ -371,7 +371,7 @@ def fallbackLattice : Lattice := .inference baseInferenceLattice
 def fallbackIpoLattice : Lattice := .inference ipoResultLattice
 
 /-- `typeinf_lattice`, `ipo_lattice` and `optimizer_lattice` of a `NativeInterpreter`
-(`Compiler/src/types.jl:649-651`). -/
+(`Compiler/src/types.jl:667-669`). -/
 def typeinfLattice : Lattice := .inference baseInferenceLattice
 def ipoLattice : Lattice := .inference ipoResultLattice
 def optimizerLattice : Lattice := simpleInferenceLattice

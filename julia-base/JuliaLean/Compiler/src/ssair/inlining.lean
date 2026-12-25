@@ -72,7 +72,7 @@ inductive EarlyResult where
   | none_ | quotedVal | arg3 | arg4 | instanceof
   deriving Repr, DecidableEq, Inhabited
 
-/-- Julia source: Compiler/src/ssair/inlining.jl:1766-1815
+/-- Julia source: Compiler/src/ssair/inlining.jl:1741-1790
 ```julia
 function early_inline_special_case(ir::IRCode, stmt::Expr, flag::UInt32,
                                    @nospecialize(type), sig::Signature, state::InliningState)
@@ -162,7 +162,7 @@ inductive HandleCasesResult where
 /-- `ncases` is `length(cases)`, `atypeDataType` is `isa(atype, DataType)`, `sigsDataType` lists
 `isa(case.sig, DataType)` for the cases in order, `flag` is the statement's flag before.
 
-Julia source: Compiler/src/ssair/inlining.jl:1578-1596
+Julia source: Compiler/src/ssair/inlining.jl:1553-1571
 ```julia
 function handle_cases!(todo::Vector{Pair{Int,Any}}, ir::IRCode, idx::Int, stmt::Expr,
     @nospecialize(atype), cases::Vector{InliningCase}, handled_all_cases::Bool, fully_covered::Bool,
@@ -197,7 +197,7 @@ def handleCases (handledAllCases fullyCovered : Bool) (ncases : Nat) (atypeDataT
 /-- The result of `inline_const_if_inlineable!` and the instruction's flag after it.
 `rtConst` is `inst[:type] isa Const`, `valInlineable` is `is_inlineable_constant(rt.val)`.
 
-Julia source: Compiler/src/ssair/inlining.jl:1699-1707
+Julia source: Compiler/src/ssair/inlining.jl:1674-1682
 ```julia
 function inline_const_if_inlineable!(inst::Instruction)
     rt = inst[:type]
@@ -223,7 +223,7 @@ inductive Terminator where
 /-- `nblocks` is `length(ir.cfg.blocks)`; `term` describes
 `ir[SSAValue(last(ir.cfg.blocks[1].stmts))][:stmt]`.
 
-Julia source: Compiler/src/ssair/inlining.jl:1758-1764
+Julia source: Compiler/src/ssair/inlining.jl:1733-1739
 ```julia
 function linear_inline_eligible(ir::IRCode)
     length(ir.cfg.blocks) == 1 || return false
@@ -247,7 +247,7 @@ def linearInlineEligible (nblocks : Nat) (term : Terminator) : Bool :=
 `inline_flags` of enclosing call-site regions, outermost first: `true` for `@inline`
 (`Expr(:inline, true)` pushes 1), `false` for `@noinline` (`Expr(:noinline, true)` pushes 0).
 
-Julia source: src/method.c:480-483 and 612-615
+Julia source: src/method.c:524-527 and 612-615
 ```c
     // isempty(inline_flags): no user callsite inline annotation
     // last(inline_flags) == 1: callsite inline region
@@ -278,7 +278,7 @@ inductive Decision where
 `compileable_specialization` is `compileable` (it may return `nothing`, which is not inlining
 either).
 
-Julia source: Compiler/src/ssair/inlining.jl:860-900
+Julia source: Compiler/src/ssair/inlining.jl:833-873
 ```julia
 function resolve_todo(mi::MethodInstance, call_result::Union{Nothing,LocalInferenceResult},
     call_edge::Union{Nothing,MethodInstance,CodeInstance},
@@ -326,7 +326,7 @@ def resolveTodoDecision (hasResult someCase inlining : Bool) (flag : UInt32)
 `is_declared_noinline(mi.def::Method)` (the method's source carries `@noinline`); the source is
 the `IRCode` of the semi-concrete result.
 
-Julia source: Compiler/src/ssair/inlining.jl:1517-1538
+Julia source: Compiler/src/ssair/inlining.jl:1490-1511
 ```julia
 function semiconcrete_result_item(result::SemiConcreteResult,
         @nospecialize(info::CallInfo), flag::UInt32, state::InliningState)

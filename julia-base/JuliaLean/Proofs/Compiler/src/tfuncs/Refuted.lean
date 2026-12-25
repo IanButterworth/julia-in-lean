@@ -50,9 +50,9 @@ theorem getfield_cx_tfunc :
 
 /-- Counterexample: `getfield(x, 1, false, b...)` with `x::Tuple{Int64}` and `b::Vararg{Bool}`.
 `builtin_tfunction` pads the trailing `Vararg` up to the maximum arity 4
-(`Compiler/src/tfuncs.jl:3306-3322`), so it calls the 4-argument `getfield_tfunc`, which reads
+(`Compiler/src/tfuncs.jl:3432-3448`), so it calls the 4-argument `getfield_tfunc`, which reads
 `false` as the memory order and returns `Union{}` because a `Bool` does not intersect `Symbol`
-(`Compiler/src/tfuncs.jl:1176-1177`). With `b` empty the call is the 3-argument
+(`Compiler/src/tfuncs.jl:1178-1181`). With `b` empty the call is the 3-argument
 `getfield(x, 1, false)`, which returns `x[1]`. -/
 theorem getfieldTfuncSound_refuted : ¬ GetfieldTfuncSound := by
   intro h
@@ -65,7 +65,7 @@ theorem getfieldTfuncSound_refuted : ¬ GetfieldTfuncSound := by
 /-- The parameters `tuple_tfunc` builds are types that tuple values can have: no parameter is a
 `Type{T}` (or `TypeEgal{T}`), bare or as the element type of a trailing `Vararg`. No value's
 type is `Type{T}`, so a tuple type with such a parameter has no instances; the source comment says
-these parameters must be turned into valid ones (`Compiler/src/tfuncs.jl:2334-2337`). -/
+these parameters must be turned into valid ones (`Compiler/src/tfuncs.jl:2348-2351`). -/
 def TupleParamsHaveInstances : Prop :=
   ∀ n E L argtypes, Returns (tupleTfuncParams n E L argtypes) fun r =>
     ∀ ps anyinfo argtypes', r = some (ps, anyinfo, argtypes') →

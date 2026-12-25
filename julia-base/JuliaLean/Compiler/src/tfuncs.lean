@@ -57,7 +57,7 @@ def namedTupleName : String := "Core.NamedTuple"
 def svecType : Val := .datatype "Core.SimpleVector" []
 def unionallType' : Val := unionallType
 
-/-- `hasintersect(a, b)` (`base/runtime_internals.jl:1999`): `typeintersect(a, b) !== Bottom`. -/
+/-- `hasintersect(a, b)` (`base/runtime_internals.jl:2043`): `typeintersect(a, b) !== Bottom`. -/
 def hasintersect (n : Nat) (E : CEnv) (a b : Val) : CM Bool := do
   return (← typeintersect n E a b) != .bottom
 
@@ -73,7 +73,7 @@ def isConstTrue : LElt → Bool
   | .const v => asBool? v == some true
   | _ => false
 
-/-- `isvatuple(t)` (`base/essentials.jl:593-601`). -/
+/-- `isvatuple(t)` (`base/essentials.jl:622-630`). -/
 def isvatuple (t : Val) : Bool :=
   match t.unwrapUnionall with
   | .datatype _ ps => match ps.getLast? with
@@ -100,7 +100,7 @@ def fieldindexDT (T : TEnv) (t : Val) (sym : String) : CM Nat := do
 
 /-- `isconst(t::Type, s::Int)`
 
-Julia source: base/runtime_internals.jl:544-555 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/runtime_internals.jl:541-552 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function isconst(@nospecialize(t::Type), s::Int)
     @_foldable_meta
@@ -127,7 +127,7 @@ def isconstIdx (T : TEnv) (t : Val) (s : Int) : CM Bool := do
 
 /-- `isfieldatomic(t::Type, s::Int)`
 
-Julia source: base/runtime_internals.jl:568-578 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/runtime_internals.jl:565-575 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function isfieldatomic(@nospecialize(t::Type), s::Int)
     @_foldable_meta
@@ -166,7 +166,7 @@ def isbitstype (n : Nat) (E : CEnv) (t : Val) : CM Bool := do
   if !t.isDatatype then return false
   isBits n E.types t
 
-/-- `nfields(x)` (`jl_f_nfields`, `src/builtins.c:1457-1462`): the field count of `typeof(x)`.
+/-- `nfields(x)` (`jl_f_nfields`, `src/builtins.c:1502-1507`): the field count of `typeof(x)`.
 Values of kinds and other non-struct objects read the `CEnv.nfields` table. -/
 def nfieldsRT (E : CEnv) (x : Val) : CM Nat := do
   match x with
@@ -203,7 +203,7 @@ def isImmVal : Val → Bool
 /-- `instanceof_tfunc(t, astag, troot)`, on a type (`instanceofTfuncT`) and on a lattice element.
 The result is `(type, isexact, isconcrete, istype)`.
 
-Julia source: Compiler/src/tfuncs.jl:97-165 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:97-165 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # returns (type, isexact, isconcrete, istype)
 # if isexact is false, the actual runtime type may (will) be a subtype of t
@@ -337,7 +337,7 @@ def instanceofTfunc (n : Nat) (E : CEnv) (t : LElt) (astag : Bool := false) :
 
 /-- `ifelse_tfunc(𝕃, cnd, x, y)`
 
-Julia source: Compiler/src/tfuncs.jl:344-358 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:348-362 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecs function ifelse_tfunc(𝕃::AbstractLattice, cnd, x, y)
     cnd = widenslotwrapper(cnd)
@@ -371,7 +371,7 @@ def ifelseTfunc (n : Nat) (E : CEnv) (L : Lattice) (cnd x y : LElt) : CM LElt :=
 
 /-- `ifelse_nothrow(𝕃, cond, x, y)`
 
-Julia source: Compiler/src/tfuncs.jl:361-364 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:365-368 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecs function ifelse_nothrow(𝕃::AbstractLattice, cond, x, y)
     ⊑ = partialorder(𝕃)
@@ -469,7 +469,7 @@ def egalTfunc (n : Nat) (E : CEnv) (L : Lattice) (x y : LElt) : CM LElt :=
 
 /-- `isdefined_nothrow(𝕃, argtypes)` and `isdefined_nothrow(𝕃, x, name)`
 
-Julia source: Compiler/src/tfuncs.jl:403-419 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:407-423 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function isdefined_nothrow(𝕃::AbstractLattice, argtypes::Vector{Any})
     if length(argtypes) ≠ 2
@@ -683,7 +683,7 @@ def typeofTypevarName : String := "#s949"
 
 /-- `typeof_concrete_vararg(t)`
 
-Julia source: Compiler/src/tfuncs.jl:862-880 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:865-883 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # more accurate typeof_tfunc for vararg tuples abstract only in length
 function typeof_concrete_vararg(t::DataType)
@@ -726,7 +726,7 @@ def typeofConcreteVararg (n : Nat) (E : CEnv) (t : Val) : CM (Option Val) := do
 mutual
 /-- `typeof_tfunc(𝕃, t)`
 
-Julia source: Compiler/src/tfuncs.jl:882-920 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:885-923 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecs function typeof_tfunc(𝕃::AbstractLattice, t)
     isa(t, Const) && return Const(typeof(t.val))
@@ -806,7 +806,7 @@ def typeofTfunc (n : Nat) (E : CEnv) (t : LElt) : CM LElt :=
 
 /-- `_typeof_tfunc(𝕃, t)`
 
-Julia source: Compiler/src/tfuncs.jl:921-927 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:924-930 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # helper function of `typeof_tfunc`, which accepts `TypeVar`
 @nospecs function _typeof_tfunc(𝕃::AbstractLattice, t)
@@ -828,7 +828,7 @@ end
 
 /-- `has_free_typevars_tfunc(𝕃, t)`
 
-Julia source: Compiler/src/tfuncs.jl:930-944 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:933-947 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecs function has_free_typevars_tfunc(𝕃::AbstractLattice, t)
     isa(t, Const) && return Const(has_free_typevars(t.val))
@@ -865,7 +865,7 @@ def hasFreeTypevarsTfunc (n : Nat) (E : CEnv) (t : LElt) : CM LElt := do
 
 /-- `isa_tfunc(𝕃, v, tt)`
 
-Julia source: Compiler/src/tfuncs.jl:965-997 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:968-1000 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecs function isa_tfunc(𝕃::AbstractLattice, v, tt)
     t, isexact = instanceof_tfunc(tt, true)
@@ -928,7 +928,7 @@ def isaTfunc (n : Nat) (E : CEnv) (L : Lattice) (v tt : LElt) : CM LElt := do
 
 /-- `isa_nothrow(𝕃, obj, typ)`
 
-Julia source: Compiler/src/tfuncs.jl:1000-1003 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:1003-1006 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecs function isa_nothrow(𝕃::AbstractLattice, obj, typ)
     ⊑ = partialorder(𝕃)
@@ -974,7 +974,7 @@ def subtypeTfunc (n : Nat) (E : CEnv) (a b : LElt) : CM LElt := do
 
 /-- `subtype_nothrow(𝕃, lty, rty)`
 
-Julia source: Compiler/src/tfuncs.jl:1023-1026 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:1025-1028 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecs function subtype_nothrow(𝕃::AbstractLattice, lty, rty)
     ⊑ = partialorder(𝕃)
@@ -989,7 +989,7 @@ def subtypeNothrow (n : Nat) (E : CEnv) (L : Lattice) (lty rty : LElt) : CM Bool
 
 /-- `_getfield_fieldindex(s::DataType, name::Const)`; `nv` is `name.val`.
 
-Julia source: Compiler/src/tfuncs.jl:1187-1196 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:1189-1198 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function _getfield_fieldindex(s::DataType, name::Const)
     nv = name.val
@@ -1011,7 +1011,7 @@ def getfieldFieldindex (T : TEnv) (s : Val) (nv : Val) : CM (Option Int) := do
 
 /-- `isTypeDataType(t)`
 
-Julia source: Compiler/src/typeutils.jl:14-31 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeutils.jl:14-31 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 """
     isTypeDataType(@nospecialize t)::Bool
@@ -1041,7 +1041,7 @@ def isTypeDataTypeTf (t : Val) : Bool :=
 
 /-- `_getfield_tfunc_const(sv, name::Const)`; `none` is `nothing`.
 
-Julia source: Compiler/src/tfuncs.jl:1198-1215 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:1200-1217 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function _getfield_tfunc_const(@nospecialize(sv), name::Const)
     nv = _getfield_fieldindex(typeof(sv), name)
@@ -1062,7 +1062,7 @@ function _getfield_tfunc_const(@nospecialize(sv), name::Const)
     return nothing
 end
 ```
-`is_relocatable_ptr_field` (`Compiler/src/tfuncs.jl:2905-2924`) is `false` for a value that is
+`is_relocatable_ptr_field` (`Compiler/src/tfuncs.jl:3016-3035`) is `false` for a value that is
 not a type object, a `TypeName` or a memory object; the model reports `unmodelled` for type objects
 and memory objects (`Val` has no `TypeName`s). -/
 def getfieldTfuncConst (n : Nat) (T : TEnv) (sv nv : Val) : CM (Option LElt) := do
@@ -1453,7 +1453,7 @@ def getfieldTfunc (n : Nat) (T : TEnv) (L : Lattice) (args : List LElt) : CM LEl
 
 /-- `getfield_boundscheck(argtypes)`: `:on`, `:off`, `:unknown` or `:unsafe`.
 
-Julia source: Compiler/src/tfuncs.jl:1045-1069 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:1047-1071 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function getfield_boundscheck(argtypes::Vector{Any})
     if length(argtypes) == 2
@@ -1506,7 +1506,7 @@ def getfieldBoundscheck (n : Nat) (E : CEnv) (argtypes : List LElt) : CM String 
 
 /-- `try_compute_fieldidx(typ, field)` on a `DataType`.
 
-Julia source: Compiler/src/tfuncs.jl:1028-1043 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:1030-1045 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function try_compute_fieldidx(@nospecialize(typ), @nospecialize(field))
     typ = unwraptv(typ)
@@ -1543,7 +1543,7 @@ def tryComputeFieldidx (n : Nat) (T : TEnv) (typ field : Val) : CM (Option Int) 
 
 /-- `getfield_nothrow(𝕃, s00, name, boundscheck::Bool)`
 
-Julia source: Compiler/src/tfuncs.jl:1092-1167 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:1094-1169 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecs function getfield_nothrow(𝕃::AbstractLattice, s00, name, boundscheck::Bool)
     # If we don't have boundscheck off and don't know the field, don't even bother
@@ -1688,7 +1688,7 @@ def getfieldNothrow4 (n : Nat) (T : TEnv) (L : Lattice) (s00 name : LElt) (bound
 
 /-- `getfield_nothrow(𝕃, argtypes, boundscheck)`
 
-Julia source: Compiler/src/tfuncs.jl:1071-1091 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:1073-1093 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function getfield_nothrow(𝕃::AbstractLattice, argtypes::Vector{Any}, boundscheck::Symbol=getfield_boundscheck(argtypes))
     boundscheck === :unsafe && return false
@@ -1734,7 +1734,7 @@ def getfieldNothrow (n : Nat) (T : TEnv) (L : Lattice) (argtypes : List LElt) : 
 
 /-- `partialstruct_init_undefs(typ, fields)`
 
-Julia source: base/coreir.jl:75-93 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: base/coreir.jl:75-93 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function partialstruct_init_undefs(@nospecialize(typ), fields::Vector{Any})
     nf = length(fields)
@@ -1769,7 +1769,7 @@ def partialstructInitUndefs (E : CEnv) (typ : Val) (fields : List LElt) :
 
 /-- `is_all_const_arg(argtypes, 1)` and `collect_const_args(argtypes, 1)`.
 
-Julia source: Compiler/src/abstractinterpretation.jl:1107-1128 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/abstractinterpretation.jl:1096-1117 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function is_all_const_arg(argtypes::Vector{Any}, start::Int)
     for i = start:length(argtypes)
@@ -1813,13 +1813,13 @@ def collectConstArgs (E : CEnv) (argtypes : List LElt) : CM (List Val) :=
     | .ty t => if isconstType t then typeParameter t else pure (singletonInstance E t)
     | _ => jlThrow "TypeError" "typeassert DataType"
 
-/-- `tuple(xs...)` (`jl_f_tuple`, `src/builtins.c:1125-1130`): a tuple value of type
+/-- `tuple(xs...)` (`jl_f_tuple`, `src/builtins.c:1170-1175`): a tuple value of type
 `Tuple{typeof.(xs)...}`. -/
 def tupleRT (n : Nat) (E : CEnv) (xs : List Val) : CM Val := do
   if xs.isEmpty then return .imm emptytupleType []
   return .imm (← jlTuple n E (xs.map typeOf)) xs
 
-/-- The parameter loop of `tuple_tfunc` (`Compiler/src/tfuncs.jl:2318-2361`), on the argument
+/-- The parameter loop of `tuple_tfunc` (`Compiler/src/tfuncs.jl:2331-2383`), on the argument
 types left after the `Vararg{Union{}}` drop and the all-constant check: the tuple parameters,
 `anyinfo` and the updated argument types, or `none` for the `return Bottom` branch. -/
 def tupleTfuncParams (n : Nat) (E : CEnv) (L : Lattice) (argtypes : List LElt) :
@@ -1859,7 +1859,7 @@ def tupleTfuncParams (n : Nat) (E : CEnv) (L : Lattice) (argtypes : List LElt) :
           params := params ++ [xv]
   return some (params, anyinfo, newArgtypes)
 
-/-- The `pop!` of a trailing `Vararg{Union{}}` in `tuple_tfunc` (`Compiler/src/tfuncs.jl:2308-2314`). -/
+/-- The `pop!` of a trailing `Vararg{Union{}}` in `tuple_tfunc` (`Compiler/src/tfuncs.jl:2321-2327`). -/
 def tupleDropBottomVararg (argtypes : List LElt) : List LElt :=
   match argtypes.getLast? with
   | some (.ty (.vararg va _)) => if va.getD anyType == .bottom then argtypes.dropLast else argtypes
@@ -1960,7 +1960,7 @@ def tfuncTmeetOps (n : Nat) (T : TEnv) : TmeetOps where
 
 /-- `typeassert_tfunc(𝕃, v, t)`
 
-Julia source: Compiler/src/tfuncs.jl:947-951 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:950-954 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecs function typeassert_tfunc(𝕃::AbstractLattice, v, t)
     t = instanceof_tfunc(t, true)[1]
@@ -1976,7 +1976,7 @@ def typeassertTfunc (n : Nat) (T : TEnv) (L : Lattice) (v t : LElt) : CM LElt :=
 
 /-- `typeassert_nothrow(𝕃, v, t)`
 
-Julia source: Compiler/src/tfuncs.jl:954-963 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:957-966 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @nospecs function typeassert_nothrow(𝕃::AbstractLattice, v, t)
     ⊑ = partialorder(𝕃)
@@ -2100,49 +2100,49 @@ def dispatchOnlyBuiltins : List String := ["current_scope", "apply_type"] ++ noT
 /-- The `add_tfunc` arity bounds `(minarg, maxarg)` of the modelled builtins (`none` is
 `INT_INF`).
 
-Julia source: Compiler/src/tfuncs.jl:93-93 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:93-93 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 add_tfunc(throw, 1, 1, @nospecs((𝕃::AbstractLattice, x)->Bottom), 0)
 ```
-Julia source: Compiler/src/tfuncs.jl:359-359 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:363-363 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 add_tfunc(Core.ifelse, 3, 3, ifelse_tfunc, 1)
 ```
-Julia source: Compiler/src/tfuncs.jl:401-401 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:405-405 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 add_tfunc(===, 2, 2, egal_tfunc, 1)
 ```
-Julia source: Compiler/src/tfuncs.jl:487-487 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:491-491 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 add_tfunc(isdefined, 2, 3, isdefined_tfunc, 1)
 ```
-Julia source: Compiler/src/tfuncs.jl:646-648 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:647-649 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 add_tfunc(nfields, 1, 1, nfields_tfunc, 1)
 add_tfunc(Core._expr, 1, INT_INF, @nospecs((𝕃::AbstractLattice, args...)->Expr), 100)
 add_tfunc(svec, 0, INT_INF, @nospecs((𝕃::AbstractLattice, args...)->SimpleVector), 20)
 ```
-Julia source: Compiler/src/tfuncs.jl:928-928 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:931-931 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 add_tfunc(typeof, 1, 1, typeof_tfunc, 1)
 ```
-Julia source: Compiler/src/tfuncs.jl:945-945 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:948-948 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 add_tfunc(has_free_typevars, 1, 1, has_free_typevars_tfunc, 1)
 ```
-Julia source: Compiler/src/tfuncs.jl:952-952 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:955-955 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 add_tfunc(typeassert, 2, 2, typeassert_tfunc, 4)
 ```
-Julia source: Compiler/src/tfuncs.jl:998-998 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:1001-1001 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 add_tfunc(isa, 2, 2, isa_tfunc, 1)
 ```
-Julia source: Compiler/src/tfuncs.jl:1021-1021 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:1023-1023 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 add_tfunc(<:, 2, 2, subtype_tfunc, 10)
 ```
-Julia source: Compiler/src/tfuncs.jl:1597-1597 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:1611-1611 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 add_tfunc(getfield, 2, 4, getfield_tfunc, 1)
 ```
@@ -2162,9 +2162,9 @@ def tfuncArity : String → Option (Nat × Option Nat)
   | "getfield" => some (2, some 4)
   | _ => none
 
-/-- The field access of `jl_f_getfield` (`src/builtins.c:1217-1233`) on a tuple value: an `Int`
+/-- The field access of `jl_f_getfield` (`src/builtins.c:1262-1278`) on a tuple value: an `Int`
 index is bounds checked, a `Symbol` names no tuple field, anything else is a `TypeError`
-(`get_checked_fieldindex`, `src/builtins.c:1173-1200`). Other objects are not modelled. -/
+(`get_checked_fieldindex`, `src/builtins.c:1218-1245`). Other objects are not modelled. -/
 def getfieldTupleRT (x i : Val) : CM Val :=
   match x with
   | .imm ty fs =>
@@ -2246,7 +2246,7 @@ def callTfunc (n : Nat) (T : TEnv) (L : Lattice) (f : String) (args : List LElt)
 /-- Is `e` a Julia exception (rather than a model failure)? -/
 def isJuliaError (e : String) : Bool := e.startsWith "julia:"
 
-/-- The constant-folding prologue of `builtin_tfunction` (`Compiler/src/tfuncs.jl:3259-3277`):
+/-- The constant-folding prologue of `builtin_tfunction` (`Compiler/src/tfuncs.jl:3385-3403`):
 `some r` when it folds the call, `none` when it falls through. -/
 def builtinFold (n : Nat) (E : CEnv) (f : String) (argtypes : List LElt) : CM (Option LElt) := do
   if !foldableBuiltins.contains f then return none
@@ -2256,9 +2256,9 @@ def builtinFold (n : Nat) (E : CEnv) (f : String) (argtypes : List LElt) : CM (O
     if isJuliaError e then return some (.ty .bottom) else throw e
 
 /-- The argument check and `Vararg` padding of `builtin_tfunction`
-(`Compiler/src/tfuncs.jl:3306-3325`): the arguments the tfunc is called with, or `none` for a
+(`Compiler/src/tfuncs.jl:3432-3451`): the arguments the tfunc is called with, or `none` for a
 wrong argument count (`Bottom`). `unconstrain_vararg_length(va)` is `Vararg{unwrapva(va)}`
-(`base/essentials.jl:608-613`); the `T` of an existing `Vararg` was already checked and normalized
+(`base/essentials.jl:637-642`); the `T` of an existing `Vararg` was already checked and normalized
 by `jl_wrap_vararg`, so wrapping it again changes nothing. -/
 def builtinArgs (minarg : Nat) (maxarg : Option Nat) (argtypes : List LElt) :
     Option (List LElt) :=
@@ -2280,7 +2280,7 @@ def builtinArgs (minarg : Nat) (maxarg : Option Nat) (argtypes : List LElt) :
 The tfuncs of `current_scope` and `apply_type` are not modelled, nor are the tfuncs of builtins
 outside `modelledBuiltins`.
 
-Julia source: Compiler/src/tfuncs.jl:3255-3334 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:3381-3460 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function builtin_tfunction(interp::AbstractInterpreter, @nospecialize(f), argtypes::Vector{Any},
                            sv::Union{AbsIntState, Nothing})
@@ -2386,7 +2386,7 @@ def builtinTfunction (n : Nat) (T : TEnv) (L : Lattice) (f : String) (argtypes :
 
 /-- `builtin_nothrow(𝕃, f, argtypes, rt)` and `_builtin_nothrow` for the modelled builtins.
 
-Julia source: Compiler/src/tfuncs.jl:3236-3253 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/tfuncs.jl:3362-3379 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 hasvarargtype(argtypes::Vector{Any}) = !isempty(argtypes) && isvarargtype(argtypes[end])
 

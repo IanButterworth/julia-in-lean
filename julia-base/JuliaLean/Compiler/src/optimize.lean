@@ -95,8 +95,8 @@ const IR_FLAGS_NEEDS_EA = IR_FLAG_EFIIMO | IR_FLAG_INACCESSIBLEMEM_OR_ARGMEM
 ```
 (Comment lines between the constants are left out.) `NUM_IR_FLAGS` is
 `JuliaLean.Compiler.NUM_IR_FLAGS` of the effects model. The C side defines
-`IR_FLAG_INBOUNDS 0x01` and `IR_FLAG_RESET_SAFE (1 << 14)` (src/julia_internal.h:2314-2316)
-and `NUM_IR_FLAGS 3` (src/julia.h:380). -/
+`IR_FLAG_INBOUNDS 0x01` and `IR_FLAG_RESET_SAFE (1 << 14)` (src/julia_internal.h:2842-2844)
+and `NUM_IR_FLAGS 3` (src/julia.h:379). -/
 
 def SLOT_STATICUNDEF : UInt8 := 1
 def SLOT_ASSIGNEDONCE : UInt8 := 16
@@ -127,7 +127,7 @@ def IR_FLAGS_REMOVABLE : UInt32 := IR_FLAG_EFFECT_FREE ||| IR_FLAG_NOTHROW ||| I
 
 def IR_FLAGS_NEEDS_EA : UInt32 := IR_FLAG_EFIIMO ||| IR_FLAG_INACCESSIBLEMEM_OR_ARGMEM
 
-/-- The C definitions of the two flags the runtime reads (src/julia_internal.h:2314-2316):
+/-- The C definitions of the two flags the runtime reads (src/julia_internal.h:2842-2844):
 ```c
 #define IR_FLAG_INBOUNDS 0x01
 // This statement is proven :reset_safe (sync with Compiler/src/optimize.jl)
@@ -147,7 +147,7 @@ const MIN_INLINE_COST = InlineCostType(10)
 def MAX_INLINE_COST : UInt16 := 0xffff
 def MIN_INLINE_COST : UInt16 := 10
 
-/-- Julia source: Compiler/src/optimize.jl:139-140
+/-- Julia source: Compiler/src/optimize.jl:132-133
 ```julia
 const SRC_FLAG_DECLARED_INLINE = 0x1
 const SRC_FLAG_DECLARED_NOINLINE = 0x2
@@ -158,12 +158,12 @@ def SRC_FLAG_DECLARED_NOINLINE : UInt8 := 0x2
 
 /-- `has_flag(curr::UInt32, flag::UInt32) = (curr & flag) == flag`
 
-Julia source: Compiler/src/optimize.jl:73 -/
+Julia source: Compiler/src/optimize.jl:66 -/
 def hasFlag (curr flag : UInt32) : Bool := (curr &&& flag) == flag
 
 /-- `iscallstmt`; the statement is `none` when it is not an `Expr`, else `some head`.
 
-Julia source: Compiler/src/optimize.jl:75-79
+Julia source: Compiler/src/optimize.jl:68-72
 ```julia
 function iscallstmt(@nospecialize stmt)
     stmt isa Expr || return false
@@ -176,7 +176,7 @@ def iscallstmt : Option String → Bool
   | none => false
   | some head => head == "call" || head == "invoke" || head == "foreigncall" || head == "foreignglobal"
 
-/-- Julia source: Compiler/src/optimize.jl:81-121
+/-- Julia source: Compiler/src/optimize.jl:74-114
 ```julia
 function flags_for_effects(effects::Effects)
     flags = zero(UInt32)
@@ -231,12 +231,12 @@ def flagsForEffects (e : Effects) : UInt32 :=
 
 /-- `is_stmt_inline(stmt_flag::UInt32) = has_flag(stmt_flag, IR_FLAG_INLINE)`
 
-Julia source: Compiler/src/optimize.jl:355 -/
+Julia source: Compiler/src/optimize.jl:351 -/
 def isStmtInline (flag : UInt32) : Bool := hasFlag flag IR_FLAG_INLINE
 
 /-- `is_stmt_noinline(stmt_flag::UInt32) = has_flag(stmt_flag, IR_FLAG_NOINLINE)`
 
-Julia source: Compiler/src/optimize.jl:356 -/
+Julia source: Compiler/src/optimize.jl:352 -/
 def isStmtNoinline (flag : UInt32) : Bool := hasFlag flag IR_FLAG_NOINLINE
 
 /-! ## The compressed cost (src/ircode.c) -/
@@ -322,7 +322,7 @@ inductive Src where
 
 /-- What `jl_compress_ir` stores of a `CodeInfo`'s `inlining` and `inlining_cost`.
 
-Julia source: src/ircode.c:1034-1041 and src/julia_internal.h:804
+Julia source: src/ircode.c:1034-1041 and src/julia_internal.h:795
 ```c
     jl_code_info_flags_t flags = code_info_flags(code->propagate_inbounds, code->has_fcall, code->has_image_globalref,
                                                  code->nospecializeinfer, code->isva,
@@ -382,7 +382,7 @@ def jlIrFlagInlining : Src → Option UInt8
   | .compressed _ i => some i
   | _ => none
 
-/-- Julia source: Compiler/src/optimize.jl:125-126
+/-- Julia source: Compiler/src/optimize.jl:118-119
 ```julia
 inlining_cost(@nospecialize src) =
     src isa Union{MaybeCompressed,UInt8} ? ccall(:jl_ir_inlining_cost, InlineCostType, (Any,), src) : MAX_INLINE_COST
@@ -395,12 +395,12 @@ def inliningCost (src : Src) : UInt16 :=
 
 /-- `is_inlineable(@nospecialize src) = inlining_cost(src) != MAX_INLINE_COST`
 
-Julia source: Compiler/src/optimize.jl:127 -/
+Julia source: Compiler/src/optimize.jl:120 -/
 def isInlineable (src : Src) : Bool := inliningCost src != MAX_INLINE_COST
 
 /-- The `inlining_cost` that `set_inlineable!` stores.
 
-Julia source: Compiler/src/optimize.jl:128-129
+Julia source: Compiler/src/optimize.jl:121-122
 ```julia
 set_inlineable!(src::CodeInfo, val::Bool) =
     src.inlining_cost = (val ? MIN_INLINE_COST : MAX_INLINE_COST)
@@ -408,7 +408,7 @@ set_inlineable!(src::CodeInfo, val::Bool) =
 -/
 def setInlineable (val : Bool) : UInt16 := if val then MIN_INLINE_COST else MAX_INLINE_COST
 
-/-- Julia source: Compiler/src/optimize.jl:131-137
+/-- Julia source: Compiler/src/optimize.jl:124-130
 ```julia
 function inline_cost_clamp(x::Int)
     x > MAX_INLINE_COST && return MAX_INLINE_COST
@@ -426,7 +426,7 @@ def inlineCostClamp (x : JI) : UInt16 :=
 
 /-- `is_declared_inline`; `methodError` on a source that is not `MaybeCompressed`.
 
-Julia source: Compiler/src/optimize.jl:142-143
+Julia source: Compiler/src/optimize.jl:135-136
 ```julia
 is_declared_inline(@nospecialize src::MaybeCompressed) =
     ccall(:jl_ir_flag_inlining, UInt8, (Any,), src) == SRC_FLAG_DECLARED_INLINE
@@ -440,7 +440,7 @@ def isDeclaredInline (src : Src) : Jl Bool :=
     | none => throw (.methodError "is_declared_inline")
   | _ => throw (.methodError "is_declared_inline")
 
-/-- Julia source: Compiler/src/optimize.jl:145-146
+/-- Julia source: Compiler/src/optimize.jl:138-139
 ```julia
 is_declared_noinline(@nospecialize src::MaybeCompressed) =
     ccall(:jl_ir_flag_inlining, UInt8, (Any,), src) == SRC_FLAG_DECLARED_NOINLINE
@@ -454,7 +454,7 @@ def isDeclaredNoinline (src : Src) : Jl Bool :=
     | none => throw (.methodError "is_declared_noinline")
   | _ => throw (.methodError "is_declared_noinline")
 
-/-- Julia source: Compiler/src/optimize.jl:164-176
+/-- Julia source: Compiler/src/optimize.jl:157-169
 ```julia
 function src_inlining_policy(::AbstractInterpreter,
     @nospecialize(src), @nospecialize(info::CallInfo), stmt_flag::UInt32)
@@ -483,7 +483,7 @@ def srcInliningPolicy (src : Src) (stmtFlag : UInt32) : Bool :=
 `mayInvokeGenerator` are `isa(mi.def, Method)`, `hasgenerator(mi)` and
 `may_invoke_generator(mi)`.
 
-Julia source: Compiler/src/optimize.jl:154-162
+Julia source: Compiler/src/optimize.jl:147-155
 ```julia
 function src_inlining_policy(interp::AbstractInterpreter, mi::MethodInstance,
     @nospecialize(src), @nospecialize(info::CallInfo), stmt_flag::UInt32)
@@ -597,7 +597,7 @@ inductive Stmt where
   | other
   deriving Repr, Inhabited
 
-/-- `UNKNOWN_CALL_COST = 20` (Compiler/src/optimize.jl:1795). -/
+/-- `UNKNOWN_CALL_COST = 20` (Compiler/src/optimize.jl:1845). -/
 def UNKNOWN_CALL_COST : JI := ji 20
 
 /-- `ex.args[i]`'s facts; `BoundsError` past the end, a model failure if not supplied. -/
@@ -607,7 +607,7 @@ def argAt (c : CallFacts) (i : Nat) : Jl ArgFacts :=
     | some (some a) => pure a
     | _ => throw (.argumentError "fact")
 
-/-- The callee after the recovery step of `statement_cost` (Compiler/src/optimize.jl:1800-1810). -/
+/-- The callee after the recovery step of `statement_cost` (Compiler/src/optimize.jl:1850-1860). -/
 def resolveCallee (c : CallFacts) : Callee :=
   if c.ftypIntrinsic && c.fargSSA && c.defRecoverable then c.c1 else c.c0
 
@@ -620,7 +620,7 @@ def intrinsicConstCount (c : CallFacts) : Nat → Nat → Int → Jl (Option Int
     if !a.dispatchelem then return none
     intrinsicConstCount c k (i + 1) (nconst + (if a.constConcrete then 1 else 0))
 
-/-- Julia source: Compiler/src/optimize.jl:1793-1907
+/-- Julia source: Compiler/src/optimize.jl:1843-1963
 ```julia
 function statement_cost(ex::Expr, line::Int, src::Union{CodeInfo, IRCode}, sptypes::Vector{VarState},
                         params::OptimizationParams)
@@ -787,7 +787,7 @@ def branchDst (isIR : Bool) (blockFirst : List Int) (tgt : Int) : Jl Int :=
     | some d => pure d
     | none => throw .boundsError
 
-/-- Julia source: Compiler/src/optimize.jl:1909-1930
+/-- Julia source: Compiler/src/optimize.jl:1965-1986
 ```julia
 function statement_or_branch_cost(@nospecialize(stmt), line::Int, src::Union{CodeInfo, IRCode}, sptypes::Vector{VarState},
                                   params::OptimizationParams)
@@ -831,7 +831,7 @@ def inlineCostLoop (blockFirst : List Int) (penalty threshold : JI) :
 
 /-- `stmts` are the statements `ir[SSAValue(i)][:stmt]` for `i = 1:length(ir.stmts)`.
 
-Julia source: Compiler/src/optimize.jl:1932-1943
+Julia source: Compiler/src/optimize.jl:1988-1999
 ```julia
 function inline_cost_model(ir::IRCode, params::OptimizationParams, cost_threshold::Int)
     bodycost = 0
@@ -863,7 +863,7 @@ def statementCostsLoop (isIR : Bool) (blockFirst : List Int) (penalty : JI) :
 
 /-- The values written to `cost` and the returned `maxcost`.
 
-Julia source: Compiler/src/optimize.jl:1945-1957
+Julia source: Compiler/src/optimize.jl:2001-2013
 ```julia
 function statement_costs!(cost::Vector{Int}, body::Vector{Any}, src::Union{CodeInfo, IRCode}, sptypes::Vector{VarState}, params::OptimizationParams)
     maxcost = 0
@@ -925,7 +925,7 @@ def costThreshold (p : CostParams) (r : ResultFacts) (declaredInline : Bool) : J
 /-- `stmts` and `blockFirst` describe `ir` as for `inlineCostModel`. The assertion
 `@assert !(rt isa LimitedAccuracy)` is not modelled.
 
-Julia source: Compiler/src/typeinfer.jl:498-546
+Julia source: Compiler/src/typeinfer.jl:593-641
 ```julia
 function inline_cost_model(interp::AbstractInterpreter, result::InferenceResult,
         inline_flag::UInt8, ir::IRCode)
@@ -992,7 +992,7 @@ def inlineCostModelResult (p : CostParams) (r : ResultFacts) (inlineFlag : UInt8
 /-- `isConst` is `isa(result.result, Const)`, `valInlineable` is
 `is_inlineable_constant(result.result.val)` (read only when `isConst`).
 
-Julia source: Compiler/src/typeinfer.jl:483-486
+Julia source: Compiler/src/typeinfer.jl:578-581
 ```julia
 function is_result_constabi_eligible(result::InferenceResult)
     result_type = result.result

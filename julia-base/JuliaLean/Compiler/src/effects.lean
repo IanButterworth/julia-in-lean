@@ -29,7 +29,7 @@ namespace JuliaLean.Compiler
 
 /-- `struct Effects`
 
-Julia source: Compiler/src/effects.jl:132-166
+Julia source: Compiler/src/effects.jl:134-168
 ```julia
 struct Effects
     consistent::UInt8
@@ -67,7 +67,7 @@ structure Effects where
   nortcall : Bool
   deriving DecidableEq, Repr, Inhabited
 
-/-! Julia source: Compiler/src/effects.jl:168-195
+/-! Julia source: Compiler/src/effects.jl:170-197
 ```julia
 const ALWAYS_TRUE  = 0x00
 const ALWAYS_FALSE = 0x01
@@ -105,7 +105,7 @@ def NOUB_IF_NOINBOUNDS : UInt8 := (0x01 : UInt8) <<< 1
 def CONSISTENT_OVERLAY : UInt8 := (0x01 : UInt8) <<< 1
 def RESET_SAFE_IF_INACCESSIBLEMEMONLY : UInt8 := (0x01 : UInt8) <<< 1
 
-/-! Julia source: Compiler/src/effects.jl:197-200
+/-! Julia source: Compiler/src/effects.jl:199-202
 ```julia
 const EFFECTS_TOTAL   = Effects(ALWAYS_TRUE,  ALWAYS_TRUE,  ALWAYS_TRUE, true,  true,  true,  ALWAYS_TRUE,  ALWAYS_TRUE,  ALWAYS_TRUE, true)
 const EFFECTS_THROWS  = Effects(ALWAYS_TRUE,  ALWAYS_TRUE,  ALWAYS_TRUE, false, true,  true,  ALWAYS_TRUE,  ALWAYS_TRUE,  ALWAYS_TRUE, true)
@@ -126,7 +126,7 @@ def EFFECTS_MINIMAL : Effects :=
 
 /-- `Effects(effects=EFFECTS_MINIMAL; kwargs...)`: copy `effects` with the named fields replaced.
 
-Julia source: Compiler/src/effects.jl:202-224
+Julia source: Compiler/src/effects.jl:204-226
 ```julia
 function Effects(effects::Effects=EFFECTS_MINIMAL;
     consistent::UInt8 = effects.consistent,
@@ -164,7 +164,7 @@ def Effects.kw (effects : Effects := EFFECTS_MINIMAL)
 
 /-- `is_better_effects(new, old)`
 
-Julia source: Compiler/src/effects.jl:226-302
+Julia source: Compiler/src/effects.jl:228-300
 ```julia
 function is_better_effects(new::Effects, old::Effects)
     any_improved = false
@@ -313,7 +313,7 @@ def isBetterEffects (new old : Effects) : Bool := Id.run do
 
 /-- `merge_effectbits(old::UInt8, new::UInt8)`
 
-Julia source: Compiler/src/effects.jl:318-323
+Julia source: Compiler/src/effects.jl:316-321
 ```julia
 function merge_effectbits(old::UInt8, new::UInt8)
     if old === ALWAYS_FALSE || new === ALWAYS_FALSE
@@ -328,7 +328,7 @@ def mergeEffectbits (old new : UInt8) : UInt8 :=
 
 /-- `merge_effectbits(old::Bool, new::Bool)`
 
-Julia source: Compiler/src/effects.jl:324
+Julia source: Compiler/src/effects.jl:322
 ```julia
 merge_effectbits(old::Bool, new::Bool) = old & new
 ```
@@ -337,7 +337,7 @@ def mergeEffectbitsBool (old new : Bool) : Bool := old && new
 
 /-- `merge_effects(old, new)`
 
-Julia source: Compiler/src/effects.jl:304-316
+Julia source: Compiler/src/effects.jl:302-314
 ```julia
 function merge_effects(old::Effects, new::Effects)
     return Effects(
@@ -368,7 +368,7 @@ def mergeEffects (old new : Effects) : Effects :=
 
 /-! The single-field queries.
 
-Julia source: Compiler/src/effects.jl:326-336
+Julia source: Compiler/src/effects.jl:324-334
 ```julia
 is_consistent(effects::Effects)          = effects.consistent === ALWAYS_TRUE
 is_effect_free(effects::Effects)         = effects.effect_free === ALWAYS_TRUE
@@ -397,7 +397,7 @@ def isNortcall (e : Effects) : Bool := e.nortcall
 
 /-- `is_foldable(effects, check_rtcall=false)`
 
-Julia source: Compiler/src/effects.jl:338-344
+Julia source: Compiler/src/effects.jl:336-342
 ```julia
 # implies `is_notaskstate` & `is_inaccessiblememonly`, but not explicitly checked here
 is_foldable(effects::Effects, check_rtcall::Bool=false) =
@@ -414,7 +414,7 @@ def isFoldable (e : Effects) (checkRtcall : Bool := false) : Bool :=
 
 /-- `is_foldable_nothrow(effects, check_rtcall=false)`
 
-Julia source: Compiler/src/effects.jl:346-348
+Julia source: Compiler/src/effects.jl:344-346
 ```julia
 is_foldable_nothrow(effects::Effects, check_rtcall::Bool=false) =
     is_foldable(effects, check_rtcall) &&
@@ -426,7 +426,7 @@ def isFoldableNothrow (e : Effects) (checkRtcall : Bool := false) : Bool :=
 
 /-- `is_removable_if_unused(effects)`
 
-Julia source: Compiler/src/effects.jl:350-354
+Julia source: Compiler/src/effects.jl:348-352
 ```julia
 # TODO add `is_noub` here?
 is_removable_if_unused(effects::Effects) =
@@ -439,7 +439,7 @@ def isRemovableIfUnused (e : Effects) : Bool := isEffectFree e && isTerminates e
 
 /-- `is_finalizer_inlineable(effects)`
 
-Julia source: Compiler/src/effects.jl:356-358
+Julia source: Compiler/src/effects.jl:354-356
 ```julia
 is_finalizer_inlineable(effects::Effects) =
     is_nothrow(effects) &&
@@ -450,7 +450,7 @@ def isFinalizerInlineable (e : Effects) : Bool := isNothrow e && isNotaskstate e
 
 /-! The conditional-state queries.
 
-Julia source: Compiler/src/effects.jl:360-369
+Julia source: Compiler/src/effects.jl:358-367
 ```julia
 is_consistent_if_notreturned(effects::Effects)         = !iszero(effects.consistent & CONSISTENT_IF_NOTRETURNED)
 is_consistent_if_inaccessiblememonly(effects::Effects) = !iszero(effects.consistent & CONSISTENT_IF_INACCESSIBLEMEMONLY)
@@ -479,7 +479,7 @@ def boolU32 (b : Bool) : UInt32 := if b then 1 else 0
 
 /-- `encode_effects(e)`, the word stored in `CodeInstance.ipo_purity_bits`.
 
-Julia source: Compiler/src/effects.jl:371-383
+Julia source: Compiler/src/effects.jl:369-381
 ```julia
 # (sync this with codegen.cpp and staticdata.c effects_foldable functions)
 function encode_effects(e::Effects)
@@ -510,7 +510,7 @@ def encodeEffects (e : Effects) : UInt32 :=
 
 /-- `decode_effects(e)`
 
-Julia source: Compiler/src/effects.jl:385-397
+Julia source: Compiler/src/effects.jl:383-395
 ```julia
 function decode_effects(e::UInt32)
     return Effects(
@@ -544,23 +544,23 @@ def decodeEffects (e : UInt32) : Effects :=
 
 abbrev EffectsOverride := JuliaLean.base.expr.EffectsOverride
 
-/-- `encode_effects_override(eo)` (`base/expr.jl:1035-1049`), the Base model with its result as
+/-- `encode_effects_override(eo)` (`base/expr.jl:998-1012`), the Base model with its result as
 a `UInt16`. -/
 def encodeEffectsOverride (eo : EffectsOverride) : UInt16 :=
   (JuliaLean.base.expr.encode_effects_override eo).val.toNat.toUInt16
 
-/-- `decode_effects_override(e)` (`base/expr.jl:1051-1064`), the Base model on a `UInt16`. -/
+/-- `decode_effects_override(e)` (`base/expr.jl:1014-1027`), the Base model on a `UInt16`. -/
 def decodeEffectsOverride (e : UInt16) : EffectsOverride :=
   JuliaLean.base.expr.decode_effects_override (JuliaLean.JInt.wrap .u16 e.toNat)
 
-/-- `NUM_IR_FLAGS` (Compiler/src/optimize.jl:59, `const NUM_IR_FLAGS = 3 # sync with julia.h`)
-and `NUM_EFFECTS_OVERRIDES` (base/expr.jl:990, `const NUM_EFFECTS_OVERRIDES = 11`). -/
+/-- `NUM_IR_FLAGS` (Compiler/src/optimize.jl:52, `const NUM_IR_FLAGS = 3 # sync with julia.h`)
+and `NUM_EFFECTS_OVERRIDES` (base/expr.jl:956, `const NUM_EFFECTS_OVERRIDES = 11`). -/
 def NUM_IR_FLAGS : Nat := 3
 def NUM_EFFECTS_OVERRIDES : Nat := 11
 
 /-- `decode_statement_effects_override(ssaflag)`: the override bits of a statement flag.
 
-Julia source: Compiler/src/effects.jl:399-400
+Julia source: Compiler/src/effects.jl:397-398
 ```julia
 decode_statement_effects_override(ssaflag::UInt32) =
     decode_effects_override(UInt16((ssaflag >> NUM_IR_FLAGS) & (1 << NUM_EFFECTS_OVERRIDES - 1)))
@@ -574,7 +574,7 @@ def decodeStatementEffectsOverride (ssaflag : UInt32) : EffectsOverride :=
 /-- `override_effects(effects, override)`: the call-site (`@assume_effects` on an expression)
 and `ccall` override application.
 
-Julia source: Compiler/src/abstractinterpretation.jl:4023-4035
+Julia source: Compiler/src/abstractinterpretation.jl:4088-4100
 ```julia
 function override_effects(effects::Effects, override::EffectsOverride)
     return Effects(effects;
@@ -606,9 +606,9 @@ def overrideEffects (effects : Effects) (override : EffectsOverride) : Effects :
 
 /-- `adjust_effects(ipo_effects, def::Method)`: the method-level override application, with
 `def.purity` passed as the word it reads. `is_effect_overridden(override, effect)` is
-`getfield(override, effect)` (Compiler/src/inferencestate.jl:1325).
+`getfield(override, effect)` (Compiler/src/inferencestate.jl:1368).
 
-Julia source: Compiler/src/typeinfer.jl:633-666
+Julia source: Compiler/src/typeinfer.jl:731-764
 ```julia
 function adjust_effects(ipo_effects::Effects, def::Method)
     # override the analyzed effects using manually annotated effect settings
@@ -665,18 +665,18 @@ def adjustEffectsMethod (ipoEffects : Effects) (purity : UInt16) : Effects := Id
 
 /-! ## The C side -/
 
-/-- The bit of `_jl_purity_overrides_t` (src/julia.h:358-377) that `Expr(:purity, ...)`
+/-- The bit of `_jl_purity_overrides_t` (src/julia.h:357-376) that `Expr(:purity, ...)`
 argument `j` sets. The C bitfield members are declared in `EffectsOverride` field order, and
 the GCC/Clang ABIs Julia supports allocate bitfields from the least significant bit, so
 member `j` is bit `j` of `bits`. -/
 def purityBit (j : Nat) : UInt16 := (1 : UInt16) <<< j.toUInt16
 
 /-- What the `Expr(:purity, ...)` arguments of a function's `:meta` nodes make of
-`Method.purity` (a `CodeInfo`'s `purity.bits`, copied to the method at src/method.c:953).
+`Method.purity` (a `CodeInfo`'s `purity.bits`, copied to the method at src/method.c:1005).
 Each argument list of length `NUM_EFFECTS_OVERRIDES` sets the bits of its `true` arguments and
-never clears one; `bits` starts at `0` (src/method.c:711).
+never clears one; `bits` starts at `0` (src/method.c:756).
 
-Julia source: src/method.c:507-534
+Julia source: src/method.c:553-580
 ```c
 else if (jl_is_expr(ma) && ((jl_expr_t*)ma)->head == jl_purity_sym) {
     if (jl_expr_nargs(ma) == NUM_EFFECTS_OVERRIDES) {
@@ -716,7 +716,7 @@ if (n_purity_exprs > 0) {
     }
 }
 ```
-Only argument lists of length `NUM_EFFECTS_OVERRIDES` are pushed (src/method.c:578-588). -/
+Only argument lists of length `NUM_EFFECTS_OVERRIDES` are pushed (src/method.c:624-640). -/
 def statementPurityFlag (exprs : List (List Bool)) : UInt32 :=
   exprs.foldl (init := 0) fun flag args =>
     (List.range NUM_EFFECTS_OVERRIDES).foldl (init := flag) fun f j =>
@@ -725,7 +725,7 @@ def statementPurityFlag (exprs : List (List Bool)) : UInt32 :=
 /-- `effects_foldable(effects)`, which decides whether serialization keeps a `CodeInstance`'s
 inferred code for constant folding.
 
-Julia source: src/staticdata.c:645-652
+Julia source: src/staticdata.c:704-713
 ```c
 static int effects_foldable(uint32_t effects)
 {

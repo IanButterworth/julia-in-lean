@@ -21,7 +21,7 @@ open JuliaLean.Proofs.Compiler.src.ssair.domtree
 /-- The successor lists block `b` of `n` can have in lowered code: none (a `return`), the
 fall-through `b + 1` (no terminator), any block by a `goto`, or a `goto ... if not` to any
 block `t` with the fall-through, as `[t, b + 1]` (`compute_basic_blocks` pushes the jump target
-first, Compiler/src/ssair/ir.jl:116-146). -/
+first, Compiler/src/ssair/ir.jl:119-149). -/
 def juliaSuccChoices (n : Nat) (b : Int) : List (List Int) :=
   let blocks := irange 1 n
   [[]] ++ (if b < n then [[b + 1]] else []) ++ (blocks.filter (· != b + 1)).map (fun t => [t]) ++

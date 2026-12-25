@@ -34,7 +34,7 @@ theorem gives_run {α : Type} {m : CM α} {v : α} {s r s'} (h : Gives m v) (hr 
 
 /-! ## `elim_free_typevars` -/
 
-/-- `elim_free_typevars(t)` (`Compiler/src/inferenceresult.jl:204-215`): following its comment, a
+/-- `elim_free_typevars(t)` (`Compiler/src/inferenceresult.jl:203-214`): following its comment, a
 type with free type variables becomes `Type` when it is a `Type{...}` (the only malformed type
 that can reach here at runtime) and `Any` otherwise. -/
 def ElimFreeTypevarsChoice : Prop :=
@@ -105,7 +105,7 @@ def lookupAnswer (cache : List ConstpropEntry) (p : ConstpropEntry → Bool) : C
   | some i => .found (i + 1)
   | none => if cache.any (fun c => p c && c.tombstone) then .missing_ else .nothing_
 
-/-- `constprop_cache_lookup(𝕃, mi, given, cache, world)` (`Compiler/src/inferenceresult.jl:217-261`)
+/-- `constprop_cache_lookup(𝕃, mi, given, cache, world)` (`Compiler/src/inferenceresult.jl:216-260`)
 returns the first entry that answers the query and is not a tombstone, `missing` when only
 tombstones answer it, and `nothing` when no entry does. `m c` is what the position loop answers for
 an entry that reaches it. So a cache hit is pinned, not only its soundness: an entry of the same
@@ -435,7 +435,7 @@ def PassesMutable (E : CEnv) (x : Val) (f : DTFacts) : Prop :=
     (x.isModule || typeNameOf x == "Core.Method" || typeNameOf x == "Core.CodeInstance") = false ∧
     ∀ j < f.isconst.length, f.isconst[j]?.getD false = true)
 
-/-- Every branch of `count_const_size(x, count_self)` (`Compiler/src/utilities.jl:37-75`), given
+/-- Every branch of `count_const_size(x, count_self)` (`Compiler/src/utilities.jl:32-72`), given
 what the calls it makes answer. `Type`, `TypeName` and `Symbol` count 0. A mutable
 `GenericMemory`, `String` or `SimpleVector` is too large (`MAX_INLINE_CONST_SIZE + 1`); a
 `Module`, `Method` or `CodeInstance` counts `sizeof(Ptr{Cvoid}) = 8`; any other mutable object with
@@ -468,7 +468,7 @@ def CountConstSizeExact : Prop :=
     Gives (countConstSize (n + 1) E C x cs)
       (capSize ((if cs then f.size else 0) + sumTo (fieldAdd f fv pf k) f.isptr.length)))
 
-/-- Monotonicity of `count_const_size` in `count_self` (`Compiler/src/utilities.jl:37-75`): leaving
+/-- Monotonicity of `count_const_size` in `count_self` (`Compiler/src/utilities.jl:32-72`): leaving
 out the object's own size never gives a larger count. With the same answers from the calls the
 function makes, every result of `count_const_size(x, false)` is at most every result of
 `count_const_size(x, true)`. -/
@@ -1403,7 +1403,7 @@ theorem mg_leaf_va {n E spec params S i st x w v} (hI : MgInv n E spec params S 
   · simp only
     rw [getElem?_set!', hsz, if_neg (by omega), getElem?_set!', if_pos rfl, if_pos (by omega)]
 
-/-- `most_general_argtypes(method, specTypes)` (`Compiler/src/inferenceresult.jl:162-202`), and so
+/-- `most_general_argtypes(method, specTypes)` (`Compiler/src/inferenceresult.jl:162-201`), and so
 `matching_cache_argtypes(𝕃, mi)` (`inferenceresult.jl:3-6`), position by position. Each parameter of
 `specTypes` other than a trailing `Vararg` becomes its `MgConv` conversion. A trailing `Vararg{T}`
 gives the conversion `e` of `T` at its own position and at every position padded up to
@@ -1530,7 +1530,7 @@ def exactEntries : List Entry := [
   { id := "compiler-cacheresult-elim-free-typevars-choice", juliaFile := "Compiler/src/inferenceresult.jl",
     juliaFns := ["elim_free_typevars(@nospecialize t)"],
     statement := "elim_free_typevars(t) returns Type for a Type{...} with free type variables and Any for any other type with free type variables (and Type is not Any).",
-    source := "comment Compiler/src/inferenceresult.jl:204-208",
+    source := "comment Compiler/src/inferenceresult.jl:203-207",
     status := .proven, prop := ``ElimFreeTypevarsChoice, thm := some ``elimFreeTypevarsChoice_proven },
   { id := "compiler-cacheresult-is-argtype-match-exact", juliaFile := "Compiler/src/inferenceresult.jl",
     juliaFns := ["is_argtype_match(𝕃::AbstractLattice, @nospecialize(given_argtype), @nospecialize(cache_argtype), overridden_by_const::Bool)"],
@@ -1540,12 +1540,12 @@ def exactEntries : List Entry := [
   { id := "compiler-cacheresult-argtypes-match-exact", juliaFile := "Compiler/src/inferenceresult.jl",
     juliaFns := ["constprop_cache_lookup(𝕃::AbstractLattice, mi::MethodInstance, given_argtypes::Vector{Any}, cache::InferenceCache, world::UInt)", "is_argtype_match(𝕃::AbstractLattice, @nospecialize(given_argtype), @nospecialize(cache_argtype), overridden_by_const::Bool)"],
     statement := "The position loop of constprop_cache_lookup answers the conjunction of the is_argtype_match answers at each position: true on an empty query, and b && r for a first position answering b followed by the rest answering r.",
-    source := "Compiler/src/inferenceresult.jl:245-249",
+    source := "Compiler/src/inferenceresult.jl:244-248",
     status := .proven, prop := ``ArgtypesMatchExact, thm := some ``argtypesMatchExact_proven },
   { id := "compiler-cacheresult-lookup-exact", juliaFile := "Compiler/src/inferenceresult.jl",
     juliaFns := ["constprop_cache_lookup(𝕃::AbstractLattice, mi::MethodInstance, given_argtypes::Vector{Any}, cache::InferenceCache, world::UInt)"],
     statement := "constprop_cache_lookup returns the first entry, in cache order, that is for the same MethodInstance, made in the query's world and valid there, has a key of the query's length, has overridden_by_const set and passes the position loop, and is not a tombstone; else missing when such an entry is a tombstone; else nothing.",
-    source := "invariant: the lookup reuses a matching result (Compiler/src/inferenceresult.jl:217-261, comment at 250-252)",
+    source := "invariant: the lookup reuses a matching result (Compiler/src/inferenceresult.jl:216-260, comment at 250-252)",
     status := .proven, prop := ``ConstpropLookupExact, thm := some ``constpropLookupExact_proven,
     notes := "Together with compiler-cacheresult-argtypes-match-exact and -is-argtype-match-exact this pins a hit, not only its soundness." },
   { id := "compiler-cacheresult-pick-const-arg-prefers-given", juliaFile := "Compiler/src/inferenceresult.jl",
@@ -1583,13 +1583,13 @@ def exactUtilityEntries : List Entry := [
   { id := "compiler-cacheresult-count-const-size-exact", juliaFile := "Compiler/src/utilities.jl",
     juliaFns := ["count_const_size(@nospecialize(x), count_self::Bool = true)"],
     statement := "count_const_size(x, count_self) is 0 for a Type, TypeName or Symbol; MAX_INLINE_CONST_SIZE + 1 for a mutable GenericMemory, String or SimpleVector; 8 for a Module, Method or CodeInstance; MAX_INLINE_CONST_SIZE + 1 for any other mutable object with a non-const field; the size of an isbits value; and otherwise sizeof(typeof(x)) (when count_self) plus the counts of its pointer fields and its inline fields that are not pointer-free, capped at MAX_INLINE_CONST_SIZE + 1.",
-    source := "comments Compiler/src/utilities.jl:40-53 and the body at 37-75",
+    source := "comments Compiler/src/utilities.jl:35-48 and the body at 37-75",
     status := .proven, prop := ``CountConstSizeExact, thm := some ``countConstSizeExact_proven,
     notes := "The answers of ismutable, the layout facts, the fields and the recursive counts are hypotheses (Gives), as in the typelimits branch statements." },
   { id := "compiler-cacheresult-count-const-size-self-mono", juliaFile := "Compiler/src/utilities.jl",
     juliaFns := ["count_const_size(@nospecialize(x), count_self::Bool = true)"],
     statement := "count_const_size(x, false) <= count_const_size(x, true): with the same answers from the calls it makes, leaving out the object's own size never gives a larger count.",
-    source := "invariant: the count_self flag only drops the object's own size (Compiler/src/utilities.jl:62)",
+    source := "invariant: the count_self flag only drops the object's own size (Compiler/src/utilities.jl:57)",
     status := .proven, prop := ``CountConstSizeSelfMono, thm := some ``countConstSizeSelfMono_proven }
 ]
 
@@ -1603,7 +1603,7 @@ def exactTypeinferEntries : List Entry := [
   { id := "compiler-cacheresult-maybe-compress-exact", juliaFile := "Compiler/src/typeinfer.jl",
     juliaFns := ["maybe_compress_codeinfo(interp::AbstractInterpreter, mi::MethodInstance, ci::CodeInfo)"],
     statement := "maybe_compress_codeinfo returns toplevel code as it is; for a method it drops the source (nothing) exactly when trees may be discarded, the source is not inlineable, precompile_keep_ir is off and keep_source_for_output is false; and it compresses exactly when may_compress holds and the source is neither dropped nor kept by precompile_keep_ir.",
-    source := "comments Compiler/src/typeinfer.jl:597 and 601-603, and the body at 595-610",
+    source := "comments Compiler/src/typeinfer.jl:694 and 601-603, and the body at 595-610",
     status := .proven, prop := ``MaybeCompressExact, thm := some ``maybeCompressExact_proven }
 ]
 

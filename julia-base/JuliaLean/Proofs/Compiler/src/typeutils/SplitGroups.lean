@@ -1,7 +1,7 @@
 import JuliaLean.Proofs.Compiler.src.typeutils.Groups
 
 /-!
-`_switchtupleunion` and `switchtupleunion(𝕃, argtypes; fargs)` (`Compiler/src/typeutils.jl:326-392`)
+`_switchtupleunion` and `switchtupleunion(𝕃, argtypes; fargs)` (`Compiler/src/typeutils.jl:346-412`)
 with alias groups and with the elements it splits after widening them.
 -/
 
@@ -34,14 +34,14 @@ theorem forIn_array_pure_run {β γ : Type} (l : Array γ) (f : γ → β → β
 /-! ## Setting a leader and its followers -/
 
 /-- The followers of the leader at position `i` (1-based), in increasing order: the positions `j`
-with `groups[j] == i` (`Compiler/src/typeutils.jl:352-357`). The leader itself is one of them. -/
+with `groups[j] == i` (`Compiler/src/typeutils.jl:372-377`). The leader itself is one of them. -/
 def followersOf (g : Option (Array Nat)) (size i : Nat) : Array Nat :=
   match g with
   | some g => (List.range' 1 size).foldl (fun acc j => if g[j - 1]! == i then acc.push j else acc) #[]
   | none => #[]
 
 /-- `t` with the leader at position `i` (1-based) and its followers `fl` set to `y`
-(`Compiler/src/typeutils.jl:363-366`). -/
+(`Compiler/src/typeutils.jl:383-386`). -/
 def setGroupFl (fl : Array Nat) (t : Array LElt) (i : Nat) (y : Val) : Array LElt :=
   (i :: fl.toList).foldl (fun t j => t.set! (j - 1) (.ty y)) t
 
@@ -94,7 +94,7 @@ theorem setGroupFl_overwrite (fl : Array Nat) (t : Array LElt) (i : Nat) (y₁ y
 
 /-! ## The relation `_switchtupleunion` computes -/
 
-/-- The member types `_switchtupleunion` splits the element `a` into (`Compiler/src/typeutils.jl:360-389`):
+/-- The member types `_switchtupleunion` splits the element `a` into (`Compiler/src/typeutils.jl:380-409`):
 a `Union`'s members; on a lattice with extended union splitting, the members of `widenconst(a)`
 when that is a `Union` and `a` is neither a `Const` nor a `Vararg`; and no split (`none`)
 otherwise. -/
@@ -107,7 +107,7 @@ def PartsRel (n : Nat) (E : CEnv) (L : Lattice) (a : LElt) (o : Option (List Val
     o = none)
 
 /-- The argument lists `_switchtupleunion(𝕃, t, i, tunion, origt, groups)` emits, in order
-(`Compiler/src/typeutils.jl:333-392`): the positions are visited from `i` down to 1; a follower is
+(`Compiler/src/typeutils.jl:353-412`): the positions are visited from `i` down to 1; a follower is
 skipped (its type is set by its leader); a leader that splits into `ps` gives, for each `y` in
 `ps` in turn, the lists of `t` with the leader and all its followers set to `y`. -/
 def CartG (n : Nat) (E : CEnv) (L : Lattice) (g : Option (Array Nat)) :

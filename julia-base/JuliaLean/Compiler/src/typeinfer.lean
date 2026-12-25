@@ -24,7 +24,7 @@ def MAX_INLINE_COST : Nat := 65535
 /-- `is_result_constabi_eligible(result)`, on the fields it reads: `result.result` and
 `result.ipo_effects`.
 
-Julia source: Compiler/src/typeinfer.jl:483-486 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeinfer.jl:578-581 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function is_result_constabi_eligible(result::InferenceResult)
     result_type = result.result
@@ -40,7 +40,7 @@ def isResultConstabiEligible (n : Nat) (E : CEnv) (C : ConstLayout) (resultType 
 
 /-- `result_is_constabi(interp, result)`, with `mayDiscardTrees = may_discard_trees(interp)`.
 
-Julia source: Compiler/src/typeinfer.jl:1537-1538 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeinfer.jl:1709-1710 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 result_is_constabi(interp::AbstractInterpreter, result::InferenceResult) =
     may_discard_trees(interp) && is_result_constabi_eligible(result)

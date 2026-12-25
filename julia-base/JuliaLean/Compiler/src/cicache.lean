@@ -6,7 +6,7 @@ Worlds are `UInt` in Julia. They are `Nat`s here, and every operation keeps them
 modelled with the wrap.
 
 The pinned file has no `WorldView`: the cache view is `InternalCodeCache`, whose lookups go
-through `jl_rettype_inferred` (`src/gf.c:4272-4292`), modelled here over an explicit cache chain.
+through `jl_rettype_inferred` (`src/gf.c:4065-4085`), modelled here over an explicit cache chain.
 -/
 
 namespace JuliaLean.Compiler.CICache
@@ -16,7 +16,7 @@ def typemaxUInt : Nat := 2 ^ 64 - 1
 
 /-- `struct WorldRange`
 
-Julia source: Compiler/src/cicache.jl:3-6 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/cicache.jl:3-6 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 struct WorldRange
     min_world::UInt
@@ -48,7 +48,7 @@ def WorldRange.ofUnitRange (start stop : Nat) : WorldRange :=
 
 /-- `first`, `last`, `in`, `min_world`, `max_world`
 
-Julia source: Compiler/src/cicache.jl:10-14 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/cicache.jl:10-14 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 first(wr::WorldRange) = wr.min_world
 last(wr::WorldRange) = wr.max_world
@@ -68,7 +68,7 @@ def assertionError {α : Type} (msg : String) : Except String α :=
 
 /-- `intersect(a::WorldRange, b::WorldRange)`
 
-Julia source: Compiler/src/cicache.jl:16-20 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/cicache.jl:16-20 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @inline function intersect(a::WorldRange, b::WorldRange)
     ret = WorldRange(max(a.min_world, b.min_world), min(a.max_world, b.max_world))
@@ -88,7 +88,7 @@ def uintPred (x : Nat) : Nat := if x = 0 then typemaxUInt else x - 1
 
 /-- `union(a::WorldRange, b::WorldRange)`
 
-Julia source: Compiler/src/cicache.jl:22-28 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/cicache.jl:22-28 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 @inline function union(a::WorldRange, b::WorldRange)
     if b.min_world < a.min_world
@@ -120,7 +120,7 @@ structure CacheEntry where
 
 /-- `struct InternalCodeCache`
 
-Julia source: Compiler/src/cicache.jl:37-42 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/cicache.jl:37-42 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 struct InternalCodeCache
     owner::Any # `jl_egal` is used for comparison
@@ -160,7 +160,7 @@ def InternalCodeCache.ofArgs (owner : Nat) (args : WorldRangeArgs) : InternalCod
 
 It walks the chain and returns the first code instance whose world range contains
 `[min_world, max_world]`, whose owner is `jl_egal` to `owner` and whose `inferred` is set
-(`src/gf.c:4272-4287`).
+(`src/gf.c:4065-4080`).
 -/
 def jlRettypeInferred (owner : Nat) (chain : List CacheEntry) (minWorld maxWorld : Nat) :
     Option Nat :=
@@ -173,7 +173,7 @@ def jlRettypeInferred (owner : Nat) (chain : List CacheEntry) (minWorld maxWorld
 
 /-- `haskey(wvc::InternalCodeCache, mi)`
 
-Julia source: Compiler/src/cicache.jl:54-56 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/cicache.jl:54-56 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function haskey(wvc::InternalCodeCache, mi::MethodInstance)
     return ccall(:jl_rettype_inferred, Any, (Any, Any, UInt, UInt), wvc.owner, mi, first(wvc.worlds), last(wvc.worlds)) !== nothing
@@ -186,7 +186,7 @@ def InternalCodeCache.haskey (wvc : InternalCodeCache) (chain : List CacheEntry)
 /-- `get(wvc::InternalCodeCache, mi, default)`: the code instance found, or `none` for the
 default.
 
-Julia source: Compiler/src/cicache.jl:58-64 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/cicache.jl:58-64 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function get(wvc::InternalCodeCache, mi::MethodInstance, default)
     r = ccall(:jl_rettype_inferred, Any, (Any, Any, UInt, UInt), wvc.owner, mi, first(wvc.worlds), last(wvc.worlds))
@@ -202,7 +202,7 @@ def InternalCodeCache.get (wvc : InternalCodeCache) (chain : List CacheEntry) : 
 
 /-- `getindex(wvc::InternalCodeCache, mi)`
 
-Julia source: Compiler/src/cicache.jl:66-70 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/cicache.jl:66-70 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function getindex(wvc::InternalCodeCache, mi::MethodInstance)
     r = get(wvc, mi, nothing)
@@ -217,7 +217,7 @@ def InternalCodeCache.getindex (wvc : InternalCodeCache) (chain : List CacheEntr
   | some c => pure c
   | none => throw "julia:KeyError: mi"
 
-/-- `jl_mi_cache_insert(mi, ci)` (`src/gf.c:803-857`) on the cache chain of `mi`, for the
+/-- `jl_mi_cache_insert(mi, ci)` (`src/gf.c:831-885`) on the cache chain of `mi`, for the
 entry `e` of `ci`. The walk stops at `ci` itself (then nothing moves) or before the first entry
 that `ci` should precede: `ci` has `invoke` and it does not, `ci` has `inferred` and it does not,
 or `ci` has no `next` and the entry's `max_world` is smaller. `ci` is linked in there, and an
@@ -250,7 +250,7 @@ def jlMiCacheInsert (chain : List CacheEntry) (e : CacheEntry) : List CacheEntry
 `jl_push_newly_inferred` (when `mi.def` is a method) and `jl_mi_cache_insert` on `mi`'s cache
 chain. Returns whether the push happened, and the new chain.
 
-Julia source: Compiler/src/cicache.jl:44-52 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/cicache.jl:44-52 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function setindex!(cache::InternalCodeCache, ci::CodeInstance, mi::MethodInstance)
     @assert ci.owner === cache.owner

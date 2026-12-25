@@ -1,7 +1,7 @@
 import JuliaLean.Proofs.Compiler.src.typeutils.Full
 
 /-!
-`unionsplitcost` (`Compiler/src/typeutils.jl:285-316`) with alias groups and with the arguments it
+`unionsplitcost` (`Compiler/src/typeutils.jl:305-336`) with alias groups and with the arguments it
 widens first.
 -/
 
@@ -16,7 +16,7 @@ def isLeader (g : Option (Array Nat)) (i : Nat) : Bool :=
   | none => true
 
 /-- What the loop of `unionsplitcost` reads at position `j + 1`: nothing for a follower
-(`Compiler/src/typeutils.jl:298-301`); for a leader, the `unionlen` of the argument, after
+(`Compiler/src/typeutils.jl:318-321`); for a leader, the `unionlen` of the argument, after
 `widenconst_split` on a lattice with extended union splitting unless it is a `Vararg`
 (lines 302-307); `none` for a non-`Union`. -/
 def CostOptAt (n : Nat) (E : CEnv) (L : Lattice) (g : Option (Array Nat)) (argtypes : List LElt)

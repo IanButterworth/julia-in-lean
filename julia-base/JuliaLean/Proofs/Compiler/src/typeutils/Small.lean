@@ -67,7 +67,7 @@ def knownLengthOf (ps : List Val) : Bool :=
   | _ => true
 
 /-- `isknownlength(t)` holds exactly when every tuple of type `t` has the same length: `t` does
-not end in a `Vararg`, or its `Vararg` has an `Int` length (`Compiler/src/typeutils.jl:47-51`).
+not end in a `Vararg`, or its `Vararg` has an `Int` length (`Compiler/src/typeutils.jl:64-68`).
 Any other argument than a `DataType` is a `MethodError`. -/
 def IsknownlengthSpec : Prop :=
   (∀ name ps s, (isknownlength (.datatype name ps)).run s = .ok (knownLengthOf ps, s)) ∧
@@ -102,7 +102,7 @@ def peelN : Nat → Val → Val
   | k + 1, t => peelN k (peelUnionall t)
 
 /-- `unionall_depth(ua)` is the number of `UnionAll`s around `ua`'s body: peeling that many
-leaves no `UnionAll`, and peeling fewer always leaves one (`Compiler/src/typeutils.jl:416-423`). -/
+leaves no `UnionAll`, and peeling fewer always leaves one (`Compiler/src/typeutils.jl:436-443`). -/
 def UnionallDepthSpec : Prop :=
   ∀ t : Val, (peelN (unionallDepth t) t).isUnionall = false ∧
     ∀ k < unionallDepth t, (peelN k t).isUnionall = true
@@ -148,7 +148,7 @@ theorem unwraptvLbSpec_proven : UnwraptvLbSpec := by
   | _ => rfl
 
 /-- `unwraptv_ub(t)` follows upper bounds through `TypeVar`s to a non-`TypeVar`, and leaves any
-other object unchanged (`Compiler/src/typeutils.jl:425-430`). -/
+other object unchanged (`Compiler/src/typeutils.jl:445-450`). -/
 def UnwraptvUbSpec : Prop :=
   (∀ n t, Returns (unwraptv n t) (fun r => r.isTypevar = false)) ∧
   (∀ n t s, t.isTypevar = false → (unwraptv (n + 1) t).run s = .ok (t, s)) ∧
@@ -173,7 +173,7 @@ theorem unwraptvUbSpec_proven : UnwraptvUbSpec := by
 
 /-- `_typename` on a `Union` does not depend on the order of the members, and gives `Const(name)`
 for a `DataType`, `TypeName` for a `TypeVar` and `TypeEq{T}`, and looks through `UnionAll`
-(`Compiler/src/typeutils.jl:164-176`). -/
+(`Compiler/src/typeutils.jl:184-196`). -/
 def TypenameSpec : Prop :=
   (∀ a b : Val, typenameT (.union a b) = typenameT (.union b a)) ∧
   (∀ name ps, typenameT (.datatype name ps) = .const name) ∧
@@ -222,7 +222,7 @@ theorem typenameSpec_proven : TypenameSpec := by
 
 /-- `compatible_vatuple(a, b)` is symmetric when `===` is, and is `true` exactly when both tuples
 end in a `Vararg` with the same length or both end in something else
-(`Compiler/src/typeutils.jl:103-112`). -/
+(`Compiler/src/typeutils.jl:120-129`). -/
 def CompatibleVatupleSpec : Prop :=
   ∀ n E na nb (pa pb : List Val) (va vb : Val) s,
     let a := Val.datatype na (pa ++ [va])
@@ -257,7 +257,7 @@ theorem compatibleVatupleSpec_proven : CompatibleVatupleSpec := by
 /-! ## `unioncomplexity` -/
 
 /-- `unioncomplexity` "estimates the number of calls to `tmerge` to obtain the given type by
-counting the Union instances" (`Compiler/src/typeutils.jl:394-395`): on a union it is one more
+counting the Union instances" (`Compiler/src/typeutils.jl:414-415`): on a union it is one more
 than the sum over both members, so it counts at least the `unionlen(x) - 1` `Union` nodes; it is
 `0` on a non-`Tuple` `DataType`. -/
 def UnioncomplexitySpec : Prop :=

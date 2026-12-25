@@ -138,7 +138,7 @@ theorem bit_of_and_zero (f n : UInt32) (i : Nat) (h : f &&& n = 0) (hn : n.toBit
   simpa using this
 
 /-- `is_stmt_inline(flag)` is bit 1 of the flag and `is_stmt_noinline(flag)` is bit 2, the bits
-`jl_code_info_set_ir` sets for a call-site `@inline` and `@noinline` (src/method.c:612-615). So both
+`jl_code_info_set_ir` sets for a call-site `@inline` and `@noinline` (src/method.c:664-667). So both
 are false for a statement without flags and for every flag set `flags_for_effects` produces, and
 each is false for the other's flag. -/
 def StmtInlineExact : Prop :=
@@ -436,43 +436,43 @@ def exactEntries : List Entry := [
   { id := "compiler-inlining-inlining-cost-exact", juliaFile := optFile,
     juliaFns := ["inlining_cost(@nospecialize src)"],
     statement := "inlining_cost(src) is the inlining_cost field of a CodeInfo, the decoded cost byte of a compressed String or of a bare UInt8, and MAX_INLINE_COST for an IRCode, an OptimizationState, nothing or anything else; a byte below 32 decodes to itself, 0xff to MAX_INLINE_COST, and compressing a CodeInfo with cost below 64 keeps the cost exactly.",
-    source := "definition Compiler/src/optimize.jl:125-126 with jl_ir_inlining_cost (src/ircode.c:1266-1275); comment src/ircode.c:1233 (full accuracy over 0..63)",
+    source := "definition Compiler/src/optimize.jl:118-119 with jl_ir_inlining_cost (src/ircode.c:1266-1275); comment src/ircode.c:1233 (full accuracy over 0..63)",
     status := .proven, prop := ``InliningCostExact, thm := some ``inliningCostExact_proven,
     notes := "Checked on the pinned Julia by difftest/compiler/inlining_props.jl (all 256 UInt8 bytes, CodeInfo and compressed String at the encoding edges, nothing, an Int and an IRCode)." },
   { id := "compiler-inlining-is-inlineable-exact", juliaFile := optFile,
     juliaFns := ["is_inlineable(@nospecialize src)"],
     statement := "is_inlineable(src) holds for a CodeInfo exactly when its cost is not MAX_INLINE_COST, for a compressed String or a bare UInt8 exactly when the cost byte is not 0xff, and never for an IRCode, an OptimizationState or nothing.",
-    source := "definition Compiler/src/optimize.jl:127 (is_inlineable(src) = inlining_cost(src) != MAX_INLINE_COST); its use on CodeInstance.inferred, which may be a UInt8 or nothing (Compiler/src/typeinfer.jl:1256)",
+    source := "definition Compiler/src/optimize.jl:120 (is_inlineable(src) = inlining_cost(src) != MAX_INLINE_COST); its use on CodeInstance.inferred, which may be a UInt8 or nothing (Compiler/src/typeinfer.jl:1420)",
     status := .proven, prop := ``IsInlineableExact, thm := some ``isInlineableExact_proven,
     notes := "Checked on the pinned Julia by difftest/compiler/inlining_props.jl." },
   { id := "compiler-inlining-declared-inline-exact", juliaFile := optFile,
     juliaFns := ["is_declared_inline(@nospecialize src::MaybeCompressed)", "is_declared_noinline(@nospecialize src::MaybeCompressed)"],
     statement := "For a CodeInfo or a compressed String, is_declared_inline is true exactly when the inlining field is SRC_FLAG_DECLARED_INLINE and is_declared_noinline exactly when it is SRC_FLAG_DECLARED_NOINLINE, so the values 0, 1 and 2 give (false, false), (true, false) and (false, true); compressing a CodeInfo keeps both answers; every other source is a MethodError.",
-    source := "definitions Compiler/src/optimize.jl:139-146 with jl_ir_flag_inlining (src/ircode.c:1201-1209); @inline/@noinline set the inlining field (base/expr.jl)",
+    source := "definitions Compiler/src/optimize.jl:132-139 with jl_ir_flag_inlining (src/ircode.c:1201-1209); @inline/@noinline set the inlining field (base/expr.jl)",
     status := .proven, prop := ``DeclaredInlineExact, thm := some ``declaredInlineExact_proven,
     notes := "Checked on the pinned Julia by difftest/compiler/inlining_props.jl: code_lowered gives inlining 0, 1 and 2 for a plain, an @inline and a @noinline method, and nothing, a UInt8 and an IRCode throw MethodError." },
   { id := "compiler-inlining-stmt-inline-exact", juliaFile := optFile,
     juliaFns := ["is_stmt_inline(stmt_flag::UInt32)", "is_stmt_noinline(stmt_flag::UInt32)"],
     statement := "is_stmt_inline(flag) is bit 1 of flag and is_stmt_noinline(flag) is bit 2, so both are false for 0 and for every flag set flags_for_effects produces, is_stmt_inline(IR_FLAG_INLINE) and is_stmt_noinline(IR_FLAG_NOINLINE) are true, and each is false on the other's flag.",
-    source := "definitions Compiler/src/optimize.jl:355-356; the call-site @inline/@noinline bits of jl_code_info_set_ir (src/method.c:612-615)",
+    source := "definitions Compiler/src/optimize.jl:351-352; the call-site @inline/@noinline bits of jl_code_info_set_ir (src/method.c:664-667)",
     status := .proven, prop := ``StmtInlineExact, thm := some ``stmtInlineExact_proven,
     notes := "Checked on the pinned Julia by difftest/compiler/inlining_props.jl (20004 flags and 2000 random Effects)." },
   { id := "compiler-inlining-statement-cost-exact", juliaFile := optFile,
     juliaFns := ["statement_cost(ex::Expr, line::Int, src::Union{CodeInfo, IRCode}, sptypes::Vector{VarState}, params::OptimizationParams)"],
     statement := "statement_cost gives, branch by branch: 0 for a meta head, 20 for a foreigncall (1 for jl_string_ptr), 1 for a foreignglobal, 20 for an invoke (0 when its result is Union{}), 3 for an assignment to a global and 0 otherwise plus the cost of an Expr right side priced with line -1, 100 for copyast, 0 for any other head; for a call, after the documented callee recovery: 0 for getfield, tuple and getglobal; 1 (memoryrefget, const_memoryrefget, memoryref_isassigned) or 5 (memoryrefset!, memoryrefunset!) when the memory argument's type is known and inline_nonleaf_penalty otherwise; 1 for a typeassert of a constant type and a BoundsError for a one-argument typeassert; the T_FFUNC_COST entry (20 without one) for other builtins; inline_nonleaf_penalty (0 for a Union{} result) for other calls; for an intrinsic 20 without a T_IFUNC entry or outside its arity, its table cost k when k is 0, it has fewer than two arguments, it is llvmcall or an argument is not a dispatch element, and (k - 1) ÷ 2 when at least one argument is a constant and at most one is not.",
-    source := "definition Compiler/src/optimize.jl:1793-1907 and its comments (getfield/tuple/getglobal are free; unknown/unhandled intrinsic and builtin cost UNKNOWN_CALL_COST)",
+    source := "definition Compiler/src/optimize.jl:1843-1963 and its comments (getfield/tuple/getglobal are free; unknown/unhandled intrinsic and builtin cost UNKNOWN_CALL_COST)",
     status := .proven, prop := ``StatementCostExact, thm := some ``statementCostExact_proven,
     notes := "The intrinsic halving is stated for table costs k >= 1 (the add_tfunc costs are literals in 0:20). The arity test is stated with Julia's wrapping `minarg + 1`, which is what makes every llvmcall cost 20 (compiler-inlining-llvmcall-cost). Checked on the pinned Julia by difftest/compiler/inlining_props.jl on 23 constructed statements, besides the model difftest." },
   { id := "compiler-inlining-statement-or-branch-cost-exact", juliaFile := optFile,
     juliaFns := ["statement_or_branch_cost(@nospecialize(stmt), line::Int, src::Union{CodeInfo, IRCode}, sptypes::Vector{VarState}, params::OptimizationParams)"],
     statement := "statement_or_branch_cost prices an Expr by statement_cost; a GotoNode or GotoIfNot costs 40 when its target is before line and 0 otherwise, the target being the label in a CodeInfo and the first statement of block label in an IRCode, where a label naming no block is a BoundsError; an EnterNode costs typemax(Int) and any other statement 0.",
-    source := "definition and comments Compiler/src/optimize.jl:1909-1930 (loops are generally always expensive; forward jumps are counted by the not-taken branch; don't inline functions with try/catch)",
+    source := "definition and comments Compiler/src/optimize.jl:1965-1986 (loops are generally always expensive; forward jumps are counted by the not-taken branch; don't inline functions with try/catch)",
     status := .proven, prop := ``StatementOrBranchCostExact, thm := some ``statementOrBranchCostExact_proven,
     notes := "Checked on the pinned Julia by difftest/compiler/inlining_props.jl: every (target, line) pair 1:6 x 1:6 on a CodeInfo, every (block, line) pair of a loop's IRCode, and out-of-range blocks 0 and n+1." },
   { id := "compiler-inlining-statement-costs-exact", juliaFile := optFile,
     juliaFns := ["statement_costs!(cost::Vector{Int}, body::Vector{Any}, src::Union{CodeInfo, IRCode}, sptypes::Vector{VarState}, params::OptimizationParams)"],
     statement := "statement_costs! computes statement_or_branch_cost(body[line], line, ...) for line = 1:length(body) in order, writes it to cost[line], and returns the largest of these costs, or 0 when none is positive; the first statement whose cost throws decides the exception.",
-    source := "definition Compiler/src/optimize.jl:1945-1957",
+    source := "definition Compiler/src/optimize.jl:2001-2013",
     status := .proven, prop := ``StatementCostsExact, thm := some ``statementCostsExact_proven,
     notes := "Checked on the pinned Julia by difftest/compiler/inlining_props.jl on six functions (including a loop and a try/catch)." }
 ]

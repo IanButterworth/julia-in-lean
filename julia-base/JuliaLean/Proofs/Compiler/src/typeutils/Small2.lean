@@ -48,7 +48,7 @@ theorem isnotbrokensubtypeSpec_proven : IsnotbrokensubtypeSpec := by
     · simp only [ha, Bool.not_false, if_true]; rfl
   · simp only [isnotbrokensubtype, hb, ha, Bool.not_true, Bool.false_eq_true, if_false]
 
-/-- `has_concrete_subtype(d)` (`Compiler/src/typeutils.jl:53`) is a `MethodError` for anything but
+/-- `has_concrete_subtype(d)` (`Compiler/src/typeutils.jl:70`) is a `MethodError` for anything but
 a `DataType`, and is `true` for every non-concrete `DataType` other than a `Tuple` (the flag is
 only cleared for concrete types and tuples with uninhabited parameters). -/
 def HasConcreteSubtypeSpec : Prop :=
@@ -67,7 +67,7 @@ theorem hasConcreteSubtypeSpec_proven : HasConcreteSubtypeSpec := by
     simp only [Bool.false_eq_true, if_false, hn', if_true]
     rfl
 
-/-- `valid_typeof_tparam(t)` (`Compiler/src/typeutils.jl:83-98`) accepts only types whose values
+/-- `valid_typeof_tparam(t)` (`Compiler/src/typeutils.jl:100-115`) accepts only types whose values
 can parameterize a type: `Symbol`, `Module`, bits types, and concrete `Tuple`s and `NamedTuple`s
 (whose elements it checks in turn). `valid_tparam(x)` is `valid_typeof_tparam(typeof(x))`. -/
 def ValidTypeofTparamSpec : Prop :=
@@ -109,7 +109,7 @@ theorem validTypeofTparamSpec_proven : ValidTypeofTparamSpec := by
           cases h
       · exact .inr (.inl ⟨_, _, hb⟩)
 
-/-- `valid_as_lattice(x, astag)` (`Compiler/src/typeutils.jl:55-81`): `Union{}` is not a valid
+/-- `valid_as_lattice(x, astag)` (`Compiler/src/typeutils.jl:72-98`): `Union{}` is not a valid
 element (the no-op first line `x === Bottom && false` does not change that), every `Union` is,
 `Type{v}` is valid only for a type or `TypeVar` `v`, a `TypeVar` is judged by its upper bound, and
 without `astag` every `DataType` is valid. -/
@@ -134,7 +134,7 @@ theorem validAsLatticeSpec_proven : ValidAsLatticeSpec := by
     rw [if_pos hc]; rfl
 
 /-- `compute_alias_groups(na, fargs, argtypes)` "returns `nothing` when no aliasing is possible"
-(`Compiler/src/typeutils.jl:187-191`): with no `fargs` and no `MustAlias` argument the cheap
+(`Compiler/src/typeutils.jl:207-211`): with no `fargs` and no `MustAlias` argument the cheap
 `any_alias_candidate` test fails and the identity grouping is returned as `nothing`. -/
 def AliasGroupsNoneSpec : Prop :=
   ∀ (argtypes : List LElt) (ats : Option (List LElt)), (ats = none ∨ ats = some argtypes) →

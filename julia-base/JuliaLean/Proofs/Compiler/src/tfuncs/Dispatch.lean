@@ -1,7 +1,7 @@
 import JuliaLean.Proofs.Compiler.src.tfuncs.Nothrow
 
 /-!
-`builtin_tfunction` (`Compiler/src/tfuncs.jl:3255-3334`): constant folding, the argument count
+`builtin_tfunction` (`Compiler/src/tfuncs.jl:3381-3460`): constant folding, the argument count
 check, and what they give `builtin_nothrow` for the pure builtins.
 -/
 
@@ -49,7 +49,7 @@ theorem collectConstArgs_length (E : CEnv) (args : List LElt) (s : Nat) (vals : 
 
 /-! ## Constant folding -/
 
-/-- The constant-folding prologue of `builtin_tfunction` (`Compiler/src/tfuncs.jl:3259-3277`):
+/-- The constant-folding prologue of `builtin_tfunction` (`Compiler/src/tfuncs.jl:3385-3403`):
 it applies only to the foldable builtins (`_PURE_BUILTINS`, and the builtins that are both
 consistent and effect-free) with all-constant arguments; then it returns `Const(f(args...))`
 when the call returns, and `Union{}` when the call throws a Julia exception. -/
@@ -89,7 +89,7 @@ theorem builtinFoldSpec_proven : BuiltinFoldSpec := by
 
 /-! ## Argument count and `Vararg` padding -/
 
-/-- The argument check of `builtin_tfunction` (`Compiler/src/tfuncs.jl:3306-3325`). Without a
+/-- The argument check of `builtin_tfunction` (`Compiler/src/tfuncs.jl:3432-3451`). Without a
 trailing `Vararg` the tfunc gets the arguments unchanged when their count is within the
 `add_tfunc` bounds, and the call is `Union{}` otherwise. With a trailing `Vararg{T}` after `k`
 other arguments: more than `maxarg` fixed arguments is `Union{}`; exactly `maxarg` drops the
@@ -124,7 +124,7 @@ theorem builtinArgsSpec_proven : BuiltinArgsSpec := by
 
 /-- `builtin_tfunction` on a modelled builtin: a folded call is the folded result; `tuple`
 calls `tuple_tfunc`; any other builtin calls its tfunc with the checked argument list, and a
-wrong argument count is `Union{}` (`Compiler/src/tfuncs.jl:3255-3334`). -/
+wrong argument count is `Union{}` (`Compiler/src/tfuncs.jl:3381-3460`). -/
 def BuiltinTfunctionSpec : Prop :=
   ∀ n T L f args s s₁, modelledBuiltins.contains f = true →
     (∀ r, (builtinFold n T.E f args).run s = .ok (some r, s₁) →
@@ -166,7 +166,7 @@ theorem builtinTfunctionSpec_proven : BuiltinTfunctionSpec := by
     cases builtinArgs mn mx args <;> rfl
 
 /-- The `builtin_tfunction` branches for builtins outside the modelled tfuncs
-(`Compiler/src/tfuncs.jl:3287-3303`): a builtin without a tfunc (`find_tfunc(f) === nothing`) is
+(`Compiler/src/tfuncs.jl:3413-3429`): a builtin without a tfunc (`find_tfunc(f) === nothing`) is
 `Any`; `current_scope` with arguments other than none or a single `Vararg` is `Union{}`;
 `apply_type` that does not fold goes to `apply_type_tfunc` (not modelled here), not to the `Any`
 branch. -/
@@ -242,7 +242,7 @@ theorem builtinFold_wrong_arity (n : Nat) (E : CEnv) (f : String) (args : List L
     cases h; rfl
 
 /-- `builtin_tfunction` returns `Union{}` for a builtin called with a number of arguments outside
-its `add_tfunc` bounds and no trailing `Vararg` (`Compiler/src/tfuncs.jl:3319-3322`), and the
+its `add_tfunc` bounds and no trailing `Vararg` (`Compiler/src/tfuncs.jl:3445-3448`), and the
 call does throw: for `getfield` and the fixed-arity builtins, the runtime raises a Julia
 exception for every such argument list (`JL_NARGS` in `src/builtins.c`). -/
 def BuiltinArityBottom : Prop :=

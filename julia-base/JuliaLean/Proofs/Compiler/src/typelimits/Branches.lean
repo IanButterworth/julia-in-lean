@@ -68,7 +68,7 @@ theorem limitTypeSizeExact_proven : LimitTypeSizeExact := by
 
 /-! ## `tname_intersect` -/
 
-/-- `tname_intersect(a, b)` (`Compiler/src/typelimits.jl:791-816`) for two different names, given
+/-- `tname_intersect(a, b)` (`Compiler/src/typelimits.jl:838-863`) for two different names, given
 whether their wrappers are abstract and what the height walks of lines 797-808 return:
 * `nothing` when neither wrapper is abstract (the fast path);
 * `a` when the walk up from `b` meets `a` (`a` is a supertype name of `b`);
@@ -138,7 +138,7 @@ theorem tnameIntersectExact_proven : TnameIntersectExact := by
 
 /-! ## `issimplertype` -/
 
-/-- `issimplertype(𝕃, a, b)` (`Compiler/src/typelimits.jl:342-411`) on the wrappers other than
+/-- `issimplertype(𝕃, a, b)` (`Compiler/src/typelimits.jl:384-453`) on the wrappers other than
 `PartialStruct`, for `a` and `b` that are not `===` (and not `LimitedAccuracy`), given what the
 recursive queries answer:
 * `Conditional`: `true` against a `Const`; against a `Conditional` on the same slot and
@@ -315,7 +315,7 @@ theorem forIn_firstTrue {α : Type} (l : List α) (g : α → CM Bool) (F : α �
 
 /-! ## `is_derived_type` -/
 
-/-- `is_derived_type(t, c, mindepth)` (`Compiler/src/typelimits.jl:37-77`) on `t` and `c` without
+/-- `is_derived_type(t, c, mindepth)` (`Compiler/src/typelimits.jl:37-109`) on `t` and `c` without
 free type variables, given what `===` and the recursive searches answer; `t'` and `c'` are `t` and
 `c` with a `Vararg` unwrapped (lines 47-48):
 * `t === c`: `mindepth ≤ 1`;
@@ -425,7 +425,7 @@ theorem isDerivedTypeBranches_proven : IsDerivedTypeBranches := by
 /-! ## `type_more_complex` -/
 
 /-- `type_more_complex(t, c, sources, depth, tupledepth, allowed_tuplelen)`
-(`Compiler/src/typelimits.jl:228-313`) past its trivial cases (lines 230-237: `t !== c`, `t` not
+(`Compiler/src/typelimits.jl:260-355`) past its trivial cases (lines 230-237: `t !== c`, `t` not
 `Union{}`, not a parameterless `DataType`, and not derived from the sources), for `t` and `c` that
 are not `Vararg`s or `UnionAll`s, given what the recursive comparisons answer:
 * `c` a `TypeVar` (lines 252-259): against a `TypeVar` `t`, `true` when `t.lb` is neither
@@ -634,7 +634,7 @@ theorem forIn_firstFalse {α : Type} (l : List α)
 /-- Whether `_typename` found a single type name. -/
 def _root_.JuliaLean.Compiler.TypenameT.isConst : TypenameT → Bool | .const _ => true | _ => false
 
-/-- `issimplertype(𝕃, a::PartialStruct, b)` (`Compiler/src/typelimits.jl:345-355`) when `a` and `b`
+/-- `issimplertype(𝕃, a::PartialStruct, b)` (`Compiler/src/typelimits.jl:387-397`) when `a` and `b`
 are not `===`, the widened type of `a` is simpler than that of `b`, and `b` is a `Const` or a
 `PartialStruct` with at least as many initialized fields: `a` is simpler than `b` exactly when
 every field `aᵢ` of `a` (1-based, `Vararg` unwrapped) is lattice-equal to the declared field type,

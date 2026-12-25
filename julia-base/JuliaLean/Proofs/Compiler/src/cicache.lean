@@ -147,7 +147,7 @@ theorem unionOrdered_proven : UnionOrdered := by
     simp only [h2, if_true, hp, decide_true, Bool.not_true, Bool.false_eq_true, if_false]; rfl
 
 /-- The one call of `union` on world ranges, in `binding_access_range`
-(`Compiler/src/abstractinterpretation.jl:4258-4279`), merges the range `total` found so far with
+(`Compiler/src/abstractinterpretation.jl:4322-4343`), merges the range `total` found so far with
 the range `this` of the partition found at `lookup_world = min_world(total) - 1`, when both give
 the same access key. `this` contains that world and lies before `total` (the partitions along the
 walk at an earlier world end before the partition that starts `total`), so the two ranges touch:
@@ -361,7 +361,7 @@ def entries : List Entry := [
   { id := "compiler-cicache-intersect-meet", juliaFile := "Compiler/src/cicache.jl",
     juliaFns := ["intersect(a::WorldRange, b::WorldRange)"],
     statement := "intersect(a, b) succeeds exactly when a and b share a world, contains a world iff both arguments do, is symmetric, and otherwise throws the AssertionError of its @assert.",
-    source := "invariant: inference narrows valid_worlds with intersect (Compiler/src/inferencestate.jl:1334, abstractinterpretation.jl:415)",
+    source := "invariant: inference narrows valid_worlds with intersect (Compiler/src/inferencestate.jl:1377, abstractinterpretation.jl:415)",
     status := .proven, prop := ``IntersectMeet, thm := some ``intersectMeet_proven },
   { id := "compiler-cicache-union-hull", juliaFile := "Compiler/src/cicache.jl",
     juliaFns := ["union(a::WorldRange, b::WorldRange)"],
@@ -369,17 +369,17 @@ def entries : List Entry := [
     source := "the name, and the @assert (Compiler/src/cicache.jl:22-28), which rules out only a gap",
     status := .refuted, prop := ``UnionHull, thm := some ``unionHull_refuted,
     issue := "none found (queries: WorldRange union, cicache union, WorldRange intersect union; issues and prs)",
-    notes := "union(WorldRange(1,10), WorldRange(2,5)) == WorldRange(1,5): a range nested in the other cuts it off. union(WorldRange(0,5), WorldRange(0,5)) throws AssertionError, since b.min_world - 1 wraps (union_self_zero_throws). Latent: the one caller, binding_access_range (Compiler/src/abstractinterpretation.jl:4269), only passes touching ranges, where union is right (compiler-cicache-union-ordered). Same on nightly 290d5bb5f5." },
+    notes := "union(WorldRange(1,10), WorldRange(2,5)) == WorldRange(1,5): a range nested in the other cuts it off. union(WorldRange(0,5), WorldRange(0,5)) throws AssertionError, since b.min_world - 1 wraps (union_self_zero_throws). Latent: the one caller, binding_access_range (Compiler/src/abstractinterpretation.jl:4333), only passes touching ranges, where union is right (compiler-cicache-union-ordered). Same on nightly 290d5bb5f5." },
   { id := "compiler-cicache-union-ordered", juliaFile := "Compiler/src/cicache.jl",
     juliaFns := ["union(a::WorldRange, b::WorldRange)"],
     statement := "At its one call, in binding_access_range, union(total, this) gets a range this with this.max_world + 1 == total.min_world (the partition range at the world just before total); on every such pair it does not throw and returns exactly the worlds of both ranges, WorldRange(this.min_world, total.max_world).",
-    source := "the call at Compiler/src/abstractinterpretation.jl:4258-4279 (union(total_validity, this_partition_validity) with lookup_world = total_min - 1)",
+    source := "the call at Compiler/src/abstractinterpretation.jl:4322-4343 (union(total_validity, this_partition_validity) with lookup_world = total_min - 1)",
     status := .proven, prop := ``UnionCallSite, thm := some ``unionCallSite_proven,
     notes := "The touching shape is read from the source: this_partition_validity contains lookup_world = min_world(total_validity) - 1, and the walk at that world ends before the partition that starts total_validity. UnionOrdered (proven, no entry) is the same law for any ordered, non-nested, touching or overlapping pair." },
   { id := "compiler-cicache-view-sound", juliaFile := "Compiler/src/cicache.jl",
     juliaFns := ["haskey(wvc::InternalCodeCache, mi::MethodInstance)", "get(wvc::InternalCodeCache, mi::MethodInstance, default)", "getindex(wvc::InternalCodeCache, mi::MethodInstance)"],
     statement := "get(wvc, mi, default) returns the first code instance of mi's cache chain whose owner is wvc.owner, whose inferred field is set and whose world range contains all of wvc.worlds, and the default when there is none; haskey agrees with get; getindex returns what get finds and throws KeyError otherwise.",
-    source := "docstring Compiler/src/cicache.jl:30-36 (a cache stratified by world age ranges) and jl_rettype_inferred (src/gf.c:4272-4292)",
+    source := "docstring Compiler/src/cicache.jl:30-36 (a cache stratified by world age ranges) and jl_rettype_inferred (src/gf.c:4065-4085)",
     status := .proven, prop := ``CacheViewSound, thm := some ``cacheViewSound_proven },
   { id := "compiler-cicache-args-ctor", juliaFile := "Compiler/src/cicache.jl",
     juliaFns := ["InternalCodeCache(@nospecialize(owner), args...)"],
@@ -389,7 +389,7 @@ def entries : List Entry := [
   { id := "compiler-cicache-setindex-owner", juliaFile := "Compiler/src/cicache.jl",
     juliaFns := ["setindex!(cache::InternalCodeCache, ci::CodeInstance, mi::MethodInstance)"],
     statement := "setindex!(cache, ci, mi) throws an AssertionError exactly when ci.owner !== cache.owner; otherwise it pushes ci to the newly inferred list exactly when mi.def is a Method and inserts ci into mi's cache chain, keeping every other entry, so that afterwards every view of the cache's owner over worlds inside ci's range finds code when ci has inferred.",
-    source := "Compiler/src/cicache.jl:44-52 (@assert ci.owner === cache.owner, then jl_mi_cache_insert, src/gf.c:803-857)",
+    source := "Compiler/src/cicache.jl:44-52 (@assert ci.owner === cache.owner, then jl_mi_cache_insert, src/gf.c:831-885)",
     status := .proven, prop := ``SetindexInserts, thm := some ``setindexInserts_proven,
     notes := "The position jl_mi_cache_insert picks is modelled (jlMiCacheInsert) and difftested (r.iccSet); the statement only needs that ci ends up in the chain and nothing else drops out." }
 ]

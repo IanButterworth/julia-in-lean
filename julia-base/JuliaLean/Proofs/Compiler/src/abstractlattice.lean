@@ -276,9 +276,9 @@ type already pins its value). The generic method only passes an element to the n
 no layer of this query recognizes a slot wrapper (`Conditional`, `InterConditional`, `MustAlias`,
 `InterMustAlias`) or a `LimitedAccuracy`, so for those the answer is `false` on every lattice.
 The const-prop heuristic widens slot wrappers before asking
-(`Compiler/src/abstractinterpretation.jl:1263`); the other callers use the answer to decide
-whether to keep an element as a `PartialStruct` field (`Compiler/src/tfuncs.jl:2322`,
-`Compiler/src/typelimits.jl:693`, `Compiler/src/abstractinterpretation.jl:3507`). -/
+(`Compiler/src/abstractinterpretation.jl:1259`); the other callers use the answer to decide
+whether to keep an element as a `PartialStruct` field (`Compiler/src/tfuncs.jl:2335`,
+`Compiler/src/typelimits.jl:740`, `Compiler/src/abstractinterpretation.jl:3557`). -/
 def HasNontrivialExtendedInfoSpec : Prop :=
   (∀ n E L t, Returns (hasNontrivialExtendedInfo n E L (.ty t)) (· = false)) ∧
   (∀ n E L x s, hasKind L 2 = true →
@@ -525,7 +525,7 @@ theorem sqsubStrictNeAgrees_proven : SqsubStrictNeAgrees := by
 /-! ## The `fallback_lattice` methods -/
 
 /-- The lattice-free `⊑`, `⊏`, `⋤` and `is_lattice_equal` use `fallback_lattice`, which is the
-lattice a `NativeInterpreter` infers with (`typeinf_lattice`, `Compiler/src/types.jl:649`), so
+lattice a `NativeInterpreter` infers with (`typeinf_lattice`, `Compiler/src/types.jl:667`), so
 external code calling them gets the native interpreter's answers. -/
 def FallbackIsTypeinf : Prop :=
   fallbackLattice = typeinfLattice ∧
@@ -650,7 +650,7 @@ def entries : List Entry := [
     statement := "Native types carry no extended information on any lattice; PartialStruct/PartialOpaque/PartialTask do on lattices with a partials layer, PartialTypeVar on lattices with a constants layer, and Const(v) exactly when typeof(v) is not a singleton type; slot wrappers and LimitedAccuracy, which no layer of this query recognizes, get false on every lattice.",
     source := "docstring Compiler/src/abstractlattice.jl:183-188",
     status := .proven, prop := ``HasNontrivialExtendedInfoSpec, thm := some ``hasNontrivialExtendedInfoSpec_proven,
-    notes := "The false answer for slot wrappers is stated as what the generic method's delegation gives; the const-prop caller widens slot wrappers first (Compiler/src/abstractinterpretation.jl:1263), the others use the answer to decide whether to keep a PartialStruct field (tfuncs.jl:2322, typelimits.jl:693, abstractinterpretation.jl:3507)." },
+    notes := "The false answer for slot wrappers is stated as what the generic method's delegation gives; the const-prop caller widens slot wrappers first (Compiler/src/abstractinterpretation.jl:1259), the others use the answer to decide whether to keep a PartialStruct field (tfuncs.jl:2322, typelimits.jl:693, abstractinterpretation.jl:3507)." },
   { id := "compiler-al-const-prop-profitable", juliaFile := "Compiler/src/abstractlattice.jl",
     juliaFns := ["is_const_prop_profitable_arg(𝕃::AbstractLattice, t)", "is_const_prop_profitable_arg(𝕃::PartialsLattice, t)", "is_const_prop_profitable_arg(𝕃::ConstsLattice, t)", "is_const_prop_profitable_arg(::JLTypeLattice, t)"],
     statement := "Native types and PartialTypeVar are never profitable for constant propagation; partial wrappers are on lattices with a partials layer; a Const of a mutable value that is not a Symbol, type, Method or CodeInstance is profitable exactly when its type has const fields, and a Const of a Symbol, type, Method, CodeInstance or immutable value always is; slot wrappers and LimitedAccuracy are never.",
@@ -680,7 +680,7 @@ def entries : List Entry := [
   { id := "compiler-al-fallback-is-typeinf", juliaFile := "Compiler/src/abstractlattice.jl",
     juliaFns := ["⊑(a, b)", "⊏(a, b)", "⋤(a, b)", "is_lattice_equal(a, b)"],
     statement := "The lattice-free ⊑, ⊏, ⋤ and is_lattice_equal use fallback_lattice, which equals the NativeInterpreter typeinf_lattice.",
-    source := "comment Compiler/src/abstractlattice.jl:309 (fallbacks for external packages) and Compiler/src/types.jl:649",
+    source := "comment Compiler/src/abstractlattice.jl:309 (fallbacks for external packages) and Compiler/src/types.jl:667",
     status := .proven, prop := ``FallbackIsTypeinf, thm := some ``fallbackIsTypeinf_proven },
   { id := "compiler-al-widenlattice-elt", juliaFile := "Compiler/src/abstractlattice.jl",
     juliaFns := ["widenlattice(::JLTypeLattice, t)", "widenlattice(𝕃::AbstractLattice, t)"],

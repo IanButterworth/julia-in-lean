@@ -2,8 +2,8 @@ import JuliaLean.Proofs.Compiler.src.typeutils.CostArith
 import JuliaLean.Proofs.Compiler.src.typeutils.Loops
 
 /-!
-`unionsplitcost` (`Compiler/src/typeutils.jl:285-316`) and `is_union_split_eligible`
-(`Compiler/src/abstractinterpretation.jl:395-397`) without alias groups: the model's loop computes
+`unionsplitcost` (`Compiler/src/typeutils.jl:305-336`) and `is_union_split_eligible`
+(`Compiler/src/abstractinterpretation.jl:388-390`) without alias groups: the model's loop computes
 `costLoop` of the union lengths, which is twice the product of the lengths divided by the largest
 (or by 2), capped at `typemax(Int)`.
 -/
@@ -197,7 +197,7 @@ theorem unionsplitcost_capped (n : Nat) (E : CEnv) (L : Lattice) (argtypes : Lis
 /-- `unionsplitcost` "gives a cost function over the effort to switch a tuple-union
 representation as a cartesian product, relative to the size of the original representation",
 counting "the longest element as being roughly invariant"
-(`Compiler/src/typeutils.jl:285-290`). Without alias groups (no `fargs`, no `MustAlias`
+(`Compiler/src/typeutils.jl:305-310`). Without alias groups (no `fargs`, no `MustAlias`
 argument) and for arguments it reads unwidened, the result is exactly twice the product of the
 union lengths divided by the largest length (or by 2 when no length is larger), capped at
 `typemax(Int)`. -/
@@ -230,7 +230,7 @@ theorem unionsplitcostOrderIndependent_proven : UnionsplitcostOrderIndependent :
 /-- Shrinking unions never raises the cost: if each argument of `a'` is a `Union` with at most
 as many members as the matching argument of `a` (a non-`Union` counting as 1), the cost of `a'`
 is at most that of `a`. So `is_union_split_eligible` stays true for `a'` whenever it is true for
-`a` and `a'` still has a `Union` argument (`Compiler/src/abstractinterpretation.jl:395-397`). -/
+`a` and `a'` still has a `Union` argument (`Compiler/src/abstractinterpretation.jl:388-390`). -/
 def UnionsplitcostMonotone : Prop :=
   ∀ n E L (a a' : List LElt) isVector, NoMustAlias a → PlainArgs L a → NoMustAlias a' →
     PlainArgs L a' → PwLe (costLens a') (costLens a) →

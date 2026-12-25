@@ -11,7 +11,7 @@ export JuliaLean.src.support.hashing_c (byteAt load64 load32 int32hash int64hash
   memhash memhash_seed bitmix)
 end H
 
--- Source: src/builtins.c:103-111 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: src/builtins.c:103-111 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- static inline size_t used_bytes(jl_datatype_t *dt) JL_NOTSAFEPOINT
 -- {
 --     return (jl_datatype_nbits(dt) + 7) / 8;
@@ -27,7 +27,7 @@ def used_bytes (dt : Datatype) : Nat := (dt.bits + 7) / 8
 def last_byte_mask (dt : Datatype) : UInt8 :=
   0xff >>> UInt8.ofNat (used_bytes dt * 8 - dt.bits)
 
--- Source: src/builtins.c:58-68 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: src/builtins.c:58-68 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- static int bits_equal(const void *a, const void *b, int sz) JL_NOTSAFEPOINT
 -- {
 --     switch (sz) {
@@ -47,7 +47,7 @@ def bits_equal (a b : Word) (size : Nat) : M Bool := do
     if (← loadByte (a + UInt64.ofNat i)) != (← loadByte (b + UInt64.ofNat i)) then return false
   return true
 
--- Source: src/builtins.c:113-120 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: src/builtins.c:113-120 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- static inline int primitive_bits_equal(const void *a, const void *b, jl_datatype_t *dt) JL_NOTSAFEPOINT
 -- {
 --     size_t nb = used_bytes(dt);
@@ -66,7 +66,7 @@ def primitive_bits_equal (a b : Word) (dt : Datatype) : M Bool := do
   let y ← loadByte (b + UInt64.ofNat (nb-1))
   return ((x ^^^ y) &&& last_byte_mask dt) == 0
 
--- Source: src/builtins.c:389-407 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: src/builtins.c:394-412 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- static uintptr_t bits_hash(const void *b, size_t sz) JL_NOTSAFEPOINT
 -- {
 --     switch (sz) {
@@ -123,7 +123,7 @@ abbrev TypeEnv := List (Word × Word)
 abbrev VarIndices := List Word
 
 mutual
--- Source: src/builtins.c:89-99 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: src/builtins.c:89-99 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- static int NOINLINE compare_svec(jl_svec_t *a, jl_svec_t *b) JL_NOTSAFEPOINT
 -- {
 --     size_t i, l = jl_svec_len(a);
@@ -388,7 +388,7 @@ mutual
     else egal_parameters a b length (index+1) env tvarNames
   partial_fixpoint
 
--- Source: src/julia.h:2083-2103 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: src/julia.h:2096-2116 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- STATIC_INLINE int jl_egal__unboxed_(const jl_value_t *a JL_MAYBE_UNROOTED, const jl_value_t *b JL_MAYBE_UNROOTED, uintptr_t dtag) JL_NOTSAFEPOINT
 -- {
 --     if (dtag < jl_max_tags << 4) {
@@ -426,7 +426,7 @@ mutual
     jl_egal__bitstag a b tag
   partial_fixpoint
 
--- Source: src/builtins.c:283-385 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: src/builtins.c:288-390 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- JL_DLLEXPORT int jl_egal__bitstag(const jl_value_t *a JL_MAYBE_UNROOTED, const jl_value_t *b JL_MAYBE_UNROOTED, uintptr_t dtag) JL_NOTSAFEPOINT
 -- {
 --     if (dtag < jl_max_tags << 4) {
@@ -567,7 +567,7 @@ mutual
     else compare_fields a b dt
   partial_fixpoint
 
--- Source: src/builtins.c:409-419 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: src/builtins.c:414-424 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- static uintptr_t NOINLINE hash_svec(jl_svec_t *v) JL_NOTSAFEPOINT
 -- {
 --     uintptr_t h = 0;
@@ -882,7 +882,7 @@ mutual
     jl_object_id_ (← typetag value) value
   partial_fixpoint
 
-  /-- src/jltypes.c:442-459. The local C int is returned with the pointer. -/
+  /-- src/jltypes.c:535-552. The local C int is returned with the pointer. -/
   def nth_union_component (value : Word) (index : Int32) : M (Word × Int32) := do
     if tagKind (← typetag value) == .uniontype then
       let union ← objectAt value

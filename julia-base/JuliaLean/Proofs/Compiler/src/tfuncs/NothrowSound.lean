@@ -59,7 +59,7 @@ theorem nothrow_basic (n : Nat) (T : TEnv) (L : Lattice) (f : String) (args : Li
   · rw [spec.1 f args rt hm hb] at h; cases h
 
 /-- `builtin_nothrow` for `typeof`, `has_free_typevars` and `===` ignores the argument count
-(they are `_PURE_BUILTINS`, `Compiler/src/tfuncs.jl:3249-3250`) and relies on `rt`, the
+(they are `_PURE_BUILTINS`, `Compiler/src/tfuncs.jl:3375-3376`) and relies on `rt`, the
 `builtin_tfunction` result, being `Union{}` for a wrong count. With that `rt`, a nothrow call on
 as many values as argument types throws no Julia exception. -/
 def PureNothrowSound : Prop :=

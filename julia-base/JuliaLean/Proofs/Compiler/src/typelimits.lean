@@ -37,32 +37,32 @@ def entries : List Entry := [
   { id := "typelimits-tmerge-bottom-conditionals", juliaFile := F
     juliaFns := ["tmerge(::ConditionalsLattice, typea, typeb)"]
     statement := "On ConditionalsLattice, tmerge with Union{} on either side returns a Conditional argument itself and passes every other argument and Union{} to the parent layer unchanged."
-    source := "invariant: Union{} is the identity of the join; Compiler/src/typelimits.jl:539-546"
+    source := "invariant: Union{} is the identity of the join; Compiler/src/typelimits.jl:586-593"
     status := .proven, prop := ``TmergeBottomConditionals, thm := some ``tmergeBottomConditionals_proven },
   { id := "typelimits-tmerge-bottom-interconditionals", juliaFile := F
     juliaFns := ["tmerge(::InterConditionalsLattice, typea, typeb)"]
     statement := "On InterConditionalsLattice, tmerge with Union{} on either side returns an InterConditional argument itself and passes every other argument and Union{} to the parent layer unchanged."
-    source := "invariant: Union{} is the identity of the join; Compiler/src/typelimits.jl:579-586"
+    source := "invariant: Union{} is the identity of the join; Compiler/src/typelimits.jl:626-633"
     status := .proven, prop := ``TmergeBottomInterConditionals, thm := some ``tmergeBottomInterConditionals_proven },
   { id := "typelimits-tmerge-bottom-mustaliases", juliaFile := F
     juliaFns := ["tmerge(::AnyMustAliasesLattice, typea, typeb)"]
     statement := "On MustAliasesLattice and InterMustAliasesLattice, tmerge with Union{} on either side returns an alias argument of the layer itself and passes every other argument and Union{} to the parent layer unchanged."
-    source := "invariant: Union{} is the identity of the join; Compiler/src/typelimits.jl:589-607"
+    source := "invariant: Union{} is the identity of the join; Compiler/src/typelimits.jl:636-654"
     status := .proven, prop := ``TmergeBottomMustAliases, thm := some ``tmergeBottomMustAliases_proven },
   { id := "typelimits-tmerge-bottom-inference", juliaFile := F
     juliaFns := ["tmerge(::InferenceLattice, typea, typeb)", "tmerge_limited"]
     statement := "On InferenceLattice, tmerge with Union{} on either side returns a LimitedAccuracy argument itself (through tmerge_limited) and passes every other argument and Union{} to the parent layer unchanged."
-    source := "invariant: Union{} is the identity of the join; Compiler/src/typelimits.jl:450-452,501-507"
+    source := "invariant: Union{} is the identity of the join; Compiler/src/typelimits.jl:492-494,501-507"
     status := .proven, prop := ``TmergeBottomInference, thm := some ``tmergeBottomInference_proven },
   { id := "typelimits-tmerge-bottom-jltype", juliaFile := F
     juliaFns := ["tmerge(::JLTypeLattice, typea::AnyType, typeb::AnyType)"]
     statement := "On JLTypeLattice, tmerge(Union{}, T) and tmerge(T, Union{}) return T for every type T, failing only where isconcretetype(T) fails."
-    source := "invariant: Union{} is the identity of the join; Compiler/src/typelimits.jl:775-789"
+    source := "invariant: Union{} is the identity of the join; Compiler/src/typelimits.jl:822-836"
     status := .proven, prop := ``TmergeBottomJLType, thm := some ``tmergeBottomJLType_proven },
   { id := "typelimits-tmerge-bottom-default", juliaFile := F
     juliaFns := ["tmerge(::InferenceLattice, typea, typeb)", "tmerge(::AnyMustAliasesLattice, typea, typeb)", "tmerge(::ConditionalsLattice, typea, typeb)", "tmerge(::InterConditionalsLattice, typea, typeb)", "tmerge(::PartialsLattice, typea, typeb)"]
     statement := "On typeinf_lattice, ipo_lattice and optimizer_lattice, tmerge(Union{}, x) and tmerge(x, Union{}) return x itself for every lattice element x."
-    source := "invariant: Union{} is the identity of the join (Compiler/src/abstractlattice.jl:115-122); lattices from Compiler/src/types.jl:649-651"
+    source := "invariant: Union{} is the identity of the join (Compiler/src/abstractlattice.jl:115-122); lattices from Compiler/src/types.jl:667-669"
     status := .proven, prop := ``TmergeBottomDefault, thm := some ``tmergeBottomDefault_proven },
   { id := "typelimits-tmerge-conditional-idempotent", juliaFile := F
     juliaFns := ["tmerge(::ConditionalsLattice, typea, typeb)"]
@@ -93,23 +93,23 @@ def entries : List Entry := [
   { id := "typelimits-tmerge-fast-path-sound", juliaFile := F
     juliaFns := ["tmerge_fast_path(lattice, typea, typeb)"]
     statement := "tmerge_fast_path answers Union{}'s other argument directly, and otherwise only answers with an argument that the other argument is egal to or ⊑."
-    source := "Compiler/src/typelimits.jl:413-425 (fast paths of the join)"
+    source := "Compiler/src/typelimits.jl:455-467 (fast paths of the join)"
     status := .proven, prop := ``TmergeFastPathSound, thm := some ``tmergeFastPathSound_proven },
   { id := "typelimits-union-causes-superset", juliaFile := F
     juliaFns := ["union_causes(causesa, causesb)"]
     statement := "union_causes(a, b) contains every cause of a and of b."
-    source := "Compiler/src/typelimits.jl:427-435 (union of IdSets)"
+    source := "Compiler/src/typelimits.jl:469-477 (union of IdSets)"
     status := .proven, prop := ``UnionCausesSuperset, thm := some ``unionCausesSuperset_proven },
   { id := "typelimits-tname-intersect-arg", juliaFile := F
     juliaFns := ["tname_intersect(aname, bname)"]
     statement := "tname_intersect(a, b) answers nothing or one of its arguments, never a third (common ancestor) name; it answers a for (a, a) and Any for (Any, b)."
-    source := "Compiler/src/typelimits.jl:791-816"
+    source := "Compiler/src/typelimits.jl:838-863"
     status := .proven, prop := ``TnameIntersectArg, thm := some ``tnameIntersectArg_proven
     notes := "Shows the lead in compiler/PERF_LEADS.md: siblings such as Signed and AbstractFloat are never joined at Real." },
   { id := "typelimits-union-count-abstract", juliaFile := F
     juliaFns := ["union_count_abstract(x::Union)", "union_count_abstract(x)"]
     statement := "union_count_abstract(t) is at most unionlen(t), and equals it when no member of the union is a dispatch element."
-    source := "Compiler/src/typelimits.jl:315-316, used by issimpleenoughtype (318-323)"
+    source := "Compiler/src/typelimits.jl:357-358, used by issimpleenoughtype (318-323)"
     status := .proven, prop := ``UnionCountAbstractSpec, thm := some ``unionCountAbstractSpec_proven },
   { id := "typelimits-issimpleenoughtype-bound", juliaFile := F
     juliaFns := ["issimpleenoughtype(t)"]
@@ -124,12 +124,12 @@ def entries : List Entry := [
   { id := "typelimits-n-initialized-partialstruct", juliaFile := F
     juliaFns := ["n_initialized(pstruct::PartialStruct)"]
     statement := "n_initialized of a PartialStruct is the number of leading fields whose undefs entry is false."
-    source := "Compiler/src/typelimits.jl:334-338"
+    source := "Compiler/src/typelimits.jl:376-380"
     status := .proven, prop := ``NInitializedPartialStructSpec, thm := some ``nInitializedPartialStructSpec_proven },
   { id := "typelimits-n-initialized-const", juliaFile := F
     juliaFns := ["n_initialized(t::Const)"]
     statement := "n_initialized of a Const is the number of leading defined fields of its value, at most nfields."
-    source := "Compiler/src/typelimits.jl:330-333"
+    source := "Compiler/src/typelimits.jl:372-375"
     status := .proven, prop := ``NInitializedConstSpec, thm := some ``nInitializedConstSpec_proven },
   { id := "typelimits-limit-type-size-upper", juliaFile := F
     juliaFns := ["limit_type_size(t, compare, source, allowed_tupledepth, allowed_tuplelen)"]
@@ -144,7 +144,7 @@ def entries : List Entry := [
   { id := "typelimits-limit-type-size-inner-upper", juliaFile := F
     juliaFns := ["_limit_type_size(t, c, sources, depth, allowed_tuplelen)", "__limit_type_size(t, c, sources, depth, allowed_tuplelen)"]
     statement := "_limit_type_size(t, c, ...) is a supertype of t."
-    source := "Compiler/src/typelimits.jl:86-87 (\"a type of greater size\"); the caller re-checks it (lines 22-28, #36407)"
+    source := "Compiler/src/typelimits.jl:118-119 (\"a type of greater size\"); the caller re-checks it (lines 22-28, #36407)"
     status := .todo, prop := ``LimitTypeSizeInnerUpper, thm := none
     notes := "Held on 1800 smoke-test cases on the pinned Julia; the source comment says it can fail for a type variable in invariant and covariant positions. Unproven: needs subtyping of wrappers, Vararg and Type{<:Q}." },
   { id := "typelimits-is-derived-type-base", juliaFile := F
@@ -155,77 +155,77 @@ def entries : List Entry := [
   { id := "typelimits-is-derived-type-from-any", juliaFile := F
     juliaFns := ["is_derived_type_from_any(t, sources, mindepth)"]
     statement := "is_derived_type_from_any(t, sources, d) is true exactly when is_derived_type(t, s, d) is true for some source s."
-    source := "Compiler/src/typelimits.jl:79-84"
+    source := "Compiler/src/typelimits.jl:111-116"
     status := .proven, prop := ``IsDerivedTypeFromAnySpec, thm := some ``isDerivedTypeFromAnySpec_proven },
   { id := "typelimits-type-more-complex-trivial", juliaFile := F
     juliaFns := ["type_more_complex(t, c, sources, depth, tupledepth, allowed_tuplelen)"]
     statement := "type_more_complex(t, c, ...) is false when t === c, t === Union{}, or t is a DataType without parameters, assuming === is reflexive."
-    source := "Compiler/src/typelimits.jl:228-237"
+    source := "Compiler/src/typelimits.jl:260-269"
     status := .proven, prop := ``TypeMoreComplexTrivial, thm := some ``typeMoreComplexTrivial_proven },
   { id := "typelimits-type-more-complex-unionall", juliaFile := F
     juliaFns := ["type_more_complex(t, c, sources, depth, tupledepth, allowed_tuplelen)"]
     statement := "With no sources and tuple depth 0, a non-trivial type that is not a UnionAll is more complex than a UnionAll comparison."
-    source := "Compiler/src/typelimits.jl:242-246 (allow wrapping type with fewer UnionAlls than comparison only if in a covariant context)"
+    source := "Compiler/src/typelimits.jl:274-278 (allow wrapping type with fewer UnionAlls than comparison only if in a covariant context)"
     status := .proven, prop := ``TypeMoreComplexUnionAll, thm := some ``typeMoreComplexUnionAll_proven },
   { id := "typelimits-issimplertype", juliaFile := F
     juliaFns := ["issimplertype(𝕃, typea, typeb)"]
     statement := "Every non-limited element is simpler than itself; a native type is simpler than b exactly when it is egal to b or simple enough; a PartialStruct is simpler than b only when b is egal to it, a Const or a PartialStruct."
-    source := "Compiler/src/typelimits.jl:340-411"
+    source := "Compiler/src/typelimits.jl:382-453"
     status := .proven, prop := ``IssimplertypeSpec, thm := some ``issimplertypeSpec_proven },
   { id := "typelimits-tmerge-consts", juliaFile := F
     juliaFns := ["tmerge(::ConstsLattice, typea, typeb)"]
     statement := "On ConstsLattice, a Const or PartialTypeVar merged with itself is returned unchanged, and elements that are neither are merged by JLTypeLattice unchanged."
-    source := "Compiler/src/typelimits.jl:763-773"
+    source := "Compiler/src/typelimits.jl:810-820"
     status := .proven, prop := ``TmergeConstsSpec, thm := some ``tmergeConstsSpec_proven },
   { id := "typelimits-union-count-abstract-exact", juliaFile := F
     juliaFns := ["union_count_abstract(x::Union)", "union_count_abstract(x)"]
     statement := "union_count_abstract(t) is the number of members of t that are not dispatch elements; for a non-Union x it is 0 when isdispatchelem(x) and 1 otherwise."
-    source := "Compiler/src/typelimits.jl:315-316"
+    source := "Compiler/src/typelimits.jl:357-358"
     status := .proven, prop := ``UnionCountAbstractExact, thm := some ``unionCountAbstractExact_proven },
   { id := "typelimits-union-causes-exact", juliaFile := F
     juliaFns := ["union_causes(causesa, causesb)"]
     statement := "union_causes(a, b) returns b itself when a ⊆ b, else a itself when b ⊆ a, else a fresh set; its members are exactly those of a and b."
-    source := "Compiler/src/typelimits.jl:427-435"
+    source := "Compiler/src/typelimits.jl:469-477"
     status := .proven, prop := ``UnionCausesExact, thm := some ``unionCausesExact_proven },
   { id := "typelimits-issimpleenoughtype-exact", juliaFile := F
     juliaFns := ["issimpleenoughtype(t)"]
     statement := "issimpleenoughtype(t) is true when unwrap_unionall(t) is a DataType whose wrapper == t, and otherwise is max(unionlen(t), union_count_abstract(t) + 1) ≤ 3 && unioncomplexity(t) ≤ 3."
-    source := "Compiler/src/typelimits.jl:318-323"
+    source := "Compiler/src/typelimits.jl:360-365"
     status := .proven, prop := ``IssimpleenoughtypeExact, thm := some ``issimpleenoughtypeExact_proven },
   { id := "typelimits-tmerge-fast-path-exact", juliaFile := F
     juliaFns := ["tmerge_fast_path(lattice, typea, typeb)"]
     statement := "For a, b not Union{}, tmerge_fast_path answers a when a === b, else b when a ⊑ b and issimplertype(b, a), else a when a ⊑ b and b ⊑ a, else a when b ⊑ a and issimplertype(a, b), else nothing."
-    source := "Compiler/src/typelimits.jl:413-425"
+    source := "Compiler/src/typelimits.jl:455-467"
     status := .proven, prop := ``TmergeFastPathExact, thm := some ``tmergeFastPathExact_proven },
   { id := "typelimits-tmerge-inference-dispatch", juliaFile := F
     juliaFns := ["tmerge(::InferenceLattice, typea, typeb)", "tmerge_limited"]
     statement := "On InferenceLattice, two non-LimitedAccuracy elements are handed to the layer below unchanged; LimitedAccuracy(T, causes) merged with an incomparable non-Union{} b gives LimitedAccuracy(tmerge(T, b), causes)."
-    source := "Compiler/src/typelimits.jl:450-507"
+    source := "Compiler/src/typelimits.jl:492-549"
     status := .proven, prop := ``TmergeInferenceDispatch, thm := some ``tmergeInferenceDispatch_proven },
   { id := "typelimits-tmerge-interconditionals", juliaFile := F
     juliaFns := ["tmerge(::InterConditionalsLattice, typea, typeb)"]
     statement := "On InterConditionalsLattice, same-slot InterConditionals merge then and else types below and give InterConditional(slot, then, else) when they differ; different slots give Const(v) for a common known Bool v, else Bool; an InterConditional against a non-InterConditional, non-Const, non-Union{} element is widened and handed down; two non-InterConditionals are handed down unchanged."
-    source := "Compiler/src/typelimits.jl:549-587"
+    source := "Compiler/src/typelimits.jl:596-634"
     status := .proven, prop := ``TmergeInterConditionalsSpec, thm := some ``tmergeInterConditionalsSpec_proven },
   { id := "typelimits-tmerge-mustaliases", juliaFile := F
     juliaFns := ["tmerge(::AnyMustAliasesLattice, typea, typeb)"]
     statement := "On MustAliasesLattice, two same-alias MustAliases whose vartyps widen to === types keep the alias with vartyp and fldtyp merged below (update_mustalias); a MustAlias against a non-alias, non-Union{} element is widened to its fldtyp and handed down; non-aliases are handed down unchanged. The same for InterMustAlias."
-    source := "Compiler/src/typelimits.jl:589-607"
+    source := "Compiler/src/typelimits.jl:636-654"
     status := .proven, prop := ``TmergeMustAliasesSpec, thm := some ``tmergeMustAliasesSpec_proven },
   { id := "typelimits-tmerge-partials", juliaFile := F
     juliaFns := ["tmerge(::PartialsLattice, typea, typeb)"]
     statement := "On PartialsLattice, past the fast path: PartialStruct/Const pairs that are not === give tmerge_partial_struct's answer; same-type PartialOpaques give PartialOpaque(typ, tmerge(envs), parent, source) when source and parent are the same, else the type; PartialTasks give PartialTask(tmerge(fetch types)) or Task when that is Any; other pairs are handed down unchanged."
-    source := "Compiler/src/typelimits.jl:702-761"
+    source := "Compiler/src/typelimits.jl:749-808"
     status := .proven, prop := ``TmergePartialsSpec, thm := some ``tmergePartialsSpec_proven },
   { id := "typelimits-tmerge-consts-dispatch", juliaFile := F
     juliaFns := ["tmerge(::ConstsLattice, typea, typeb)"]
     statement := "On ConstsLattice, unless both are Const/PartialTypeVar and ===, each Const or PartialTypeVar is widened to its type and the pair is merged by JLTypeLattice; other arguments are passed on unchanged."
-    source := "Compiler/src/typelimits.jl:763-773"
+    source := "Compiler/src/typelimits.jl:810-820"
     status := .proven, prop := ``TmergeConstsDispatch, thm := some ``tmergeConstsDispatch_proven },
   { id := "typelimits-tmerge-jltype-exact", juliaFile := F
     juliaFns := ["tmerge(::JLTypeLattice, typea::AnyType, typeb::AnyType)"]
     statement := "On JLTypeLattice, two equal concrete types give a; otherwise, when each is concrete or a Type{T}, Union{a, b}; otherwise the tmerge_fast_path answer when there is one, else tmerge_types_slow(a, b)."
-    source := "Compiler/src/typelimits.jl:775-789"
+    source := "Compiler/src/typelimits.jl:822-836"
     status := .proven, prop := ``TmergeJLTypeExact, thm := some ``tmergeJLTypeExact_proven },
   { id := "typelimits-limit-type-size-exact", juliaFile := F
     juliaFns := ["limit_type_size(t, compare, source, allowed_tupledepth, allowed_tuplelen)"]
@@ -235,44 +235,44 @@ def entries : List Entry := [
   { id := "typelimits-tname-intersect-exact", juliaFile := F
     juliaFns := ["tname_intersect(aname, bname)"]
     statement := "For two different names, tname_intersect is nothing when neither wrapper is abstract; a when the walk up from b meets a; otherwise b when a's ancestor at b's height has name b, else nothing."
-    source := "Compiler/src/typelimits.jl:791-816"
+    source := "Compiler/src/typelimits.jl:838-863"
     status := .proven, prop := ``TnameIntersectExact, thm := some ``tnameIntersectExact_proven },
   { id := "typelimits-issimplertype-branches", juliaFile := F
     juliaFns := ["issimplertype(𝕃, typea, typeb)"]
     statement := "issimplertype on Conditional, InterConditional, MustAlias, InterMustAlias, PartialOpaque and PartialTask, branch by branch: same-slot (alias) pairs compare their component types recursively (and issubalias for aliases), a Conditional is simpler than a Const, PartialOpaque is never simpler, and other pairings are false."
-    source := "Compiler/src/typelimits.jl:356-404"
+    source := "Compiler/src/typelimits.jl:398-446"
     status := .proven, prop := ``IssimplertypeBranches, thm := some ``issimplertypeBranches_proven },
   { id := "typelimits-issimplertype-partialstruct", juliaFile := F
     juliaFns := ["issimplertype(𝕃, typea, typeb)"]
     statement := "A PartialStruct a (not === b, widened type simpler, b a Const or PartialStruct with at least as many initialized fields) is simpler than b exactly when every field is lattice-equal to its declared field type, to its type name's wrapper, or to getfield_tfunc(b, i)."
-    source := "Compiler/src/typelimits.jl:345-355"
+    source := "Compiler/src/typelimits.jl:387-397"
     status := .proven, prop := ``IssimplertypePartialStruct, thm := some ``issimplertypePartialStruct_proven },
   { id := "typelimits-is-derived-type-branches", juliaFile := F
     juliaFns := ["is_derived_type(t, c, mindepth)"]
     statement := "is_derived_type(t, c, d) without free typevars: d ≤ 1 when t === c; otherwise, with Varargs unwrapped, found in either Union member, in a UnionAll's bound or body, in a Type{T}'s T, for another DataType as a strict supertype (t a DataType) or in a parameter at d - 1, and false for anything else."
-    source := "Compiler/src/typelimits.jl:37-77"
+    source := "Compiler/src/typelimits.jl:37-109"
     status := .proven, prop := ``IsDerivedTypeBranches, thm := some ``isDerivedTypeBranches_proven },
   { id := "typelimits-type-more-complex-branches", juliaFile := F
     juliaFns := ["type_more_complex(t, c, sources, depth, tupledepth, allowed_tuplelen)"]
     statement := "type_more_complex past its trivial cases, branch by branch: the TypeVar, Union, Int, Type{T} and DataType rules, including the parameter-by-parameter loop (true exactly when some tP[i] is more complex than cP[i + ntail]) and true for a DataType against a non-DataType."
-    source := "Compiler/src/typelimits.jl:228-313"
+    source := "Compiler/src/typelimits.jl:260-355"
     status := .proven, prop := ``TypeMoreComplexBranches, thm := some ``typeMoreComplexBranches_proven },
   { id := "typelimits-tuplemerge-upper", juliaFile := F
     juliaFns := ["tuplemerge(a::DataType, b::DataType)"]
     statement := "tuplemerge(a, b) is a supertype of both tuple types."
-    source := "Compiler/src/typelimits.jl:942-1022 (the inverse of switchtupleunion, used as a join)"
+    source := "Compiler/src/typelimits.jl:989-1069 (the inverse of switchtupleunion, used as a join)"
     status := .todo, prop := ``TuplemergeUpper, thm := none
     notes := "Held on 576 smoke-test cases on the pinned Julia. Unproven, and a concrete Lean check is blocked: the model's for-loops over Std.Range and jl_egal do not reduce." },
   { id := "typelimits-tmerge-types-slow-upper", juliaFile := F
     juliaFns := ["tmerge_types_slow(typea::AnyType, typeb::AnyType)"]
     statement := "tmerge_types_slow(a, b) is a supertype of both types."
-    source := "Compiler/src/typelimits.jl:818-940"
+    source := "Compiler/src/typelimits.jl:865-987"
     status := .todo, prop := ``TmergeTypesSlowUpper, thm := none
     notes := "Held on 1800 smoke-test cases on the pinned Julia. Unproven; the same reduction limits as tuplemerge." },
   { id := "typelimits-tmerge-partial-struct-upper", juliaFile := F
     juliaFns := ["tmerge_partial_struct(𝕃::PartialsLattice, typea, typeb)"]
     statement := "tmerge_partial_struct, when it returns a PartialStruct, returns an upper bound of both arguments."
-    source := "Compiler/src/typelimits.jl:609-700"
+    source := "Compiler/src/typelimits.jl:656-747"
     status := .todo, prop := ``TmergePartialStructUpper, thm := none
     notes := "Held on 184 smoke-test cases with valid PartialStruct inputs (fields ⊑ declared field types) on the pinned Julia; invalid inputs the generator builds break it. Unproven." }
 ]

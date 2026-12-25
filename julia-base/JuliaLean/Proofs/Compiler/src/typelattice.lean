@@ -168,7 +168,7 @@ def entries : List Entry := [
   { id := "compiler-tl-widenconst-split", juliaFile := "Compiler/src/typelattice.jl",
     juliaFns := ["widenconst_split(x)"],
     statement := "widenconst_split(x) returns the same result as widenconst(x) for every element.",
-    source := "invariant (union-split version of widenconst, Compiler/src/typelattice.jl:751-764)",
+    source := "invariant (union-split version of widenconst, Compiler/src/typelattice.jl:749-763)",
     status := .proven, prop := ``WidenconstSplitAgrees, thm := some ``widenconstSplitAgrees_proven },
   { id := "compiler-tl-isalreadyconst", juliaFile := "Compiler/src/typelattice.jl",
     juliaFns := ["isalreadyconst(t)"],

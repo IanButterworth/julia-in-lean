@@ -1,7 +1,7 @@
 import JuliaLean.Proofs.Compiler.src.typelimits.Small
 
 /-!
-The type-size limits of `Compiler/src/typelimits.jl:14-313`: `limit_type_size`,
+The type-size limits of `Compiler/src/typelimits.jl:14-355`: `limit_type_size`,
 `is_derived_type`, `is_derived_type_from_any` and `type_more_complex`.
 -/
 
@@ -102,7 +102,7 @@ theorem isDerivedTypeFromAny_cons (n : Nat) (E : CEnv) (t x : Val) (xs : List Va
   cases b <;> simp
 
 /-- `is_derived_type_from_any(t, sources, mindepth)` is `true` exactly when `is_derived_type`
-answers `true` for one of the sources (`Compiler/src/typelimits.jl:79-84`). -/
+answers `true` for one of the sources (`Compiler/src/typelimits.jl:111-116`). -/
 def IsDerivedTypeFromAnySpec : Prop :=
   ∀ n E (t : Val) (srcs : List Val) d s r s', (isDerivedTypeFromAny n E t srcs d).run s = .ok (r, s') →
     (r = true → ∃ x ∈ srcs, ∃ s₁ s₂, (isDerivedType n E t x d).run s₁ = .ok (true, s₂)) ∧
@@ -138,7 +138,7 @@ theorem isDerivedTypeFromAnySpec_proven : IsDerivedTypeFromAnySpec := by
 /-! ## `type_more_complex` -/
 
 /-- `type_more_complex(t, c, ...)` is `false` in the trivial cases it checks first
-(`Compiler/src/typelimits.jl:230-237`): `t === c`, `t === Union{}`, and `t` a `DataType` without
+(`Compiler/src/typelimits.jl:262-269`): `t === c`, `t === Union{}`, and `t` a `DataType` without
 parameters. In particular no type is more complex than itself, so `limit_type_size(t, t, ...)`
 returns `t`. Assumes `===` is reflexive. -/
 def TypeMoreComplexTrivial : Prop :=
@@ -187,7 +187,7 @@ theorem limitTypeSizeSelf_proven : LimitTypeSizeSelf := by
 
 /-- With no sources, `type_more_complex(t, c)` is `true` when `c` is a `UnionAll` and `t` is a
 non-trivial type that is not, at tuple depth 0 ("allow wrapping type with fewer UnionAlls than
-comparison only if in a covariant context", `Compiler/src/typelimits.jl:242-246`). -/
+comparison only if in a covariant context", `Compiler/src/typelimits.jl:274-278`). -/
 def TypeMoreComplexUnionAll : Prop :=
   ∀ n E (t c : Val) (d l : Int) s r s', Returns (JuliaLean.Compiler.egal n E t c) (· = false) →
     (t == .bottom) = false → (t.isDatatype && t.params.isEmpty) = false →

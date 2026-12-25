@@ -1,7 +1,7 @@
 import JuliaLean.Compiler.src.typeutils.lattice
 
 /-!
-The arithmetic of the `unionsplitcost` loop (`Compiler/src/typeutils.jl:285-316`), as pure
+The arithmetic of the `unionsplitcost` loop (`Compiler/src/typeutils.jl:305-336`), as pure
 functions of the union lengths. `costLoop` is the loop itself, with its overflow check; `costF`
 is a closed form: `costF l * costM l = 2 * costP l`, that is, twice the product of the lengths
 divided by the largest one (or by 2 when no length is larger).

@@ -65,7 +65,7 @@ theorem filterM_rel {α : Type} (p : α → CM Bool) (l : List α) {s r s'}
   cases h
   simpa using hk
 
-/-- `argtypes_to_type(argtypes)` (`Compiler/src/typeutils.jl:40-45`) on every list of lattice
+/-- `argtypes_to_type(argtypes)` (`Compiler/src/typeutils.jl:40-62`) on every list of lattice
 elements. Each argument is widened (`widenconst_split`) unless it is a `Vararg`; a `Vararg` whose
 element type is not a valid type tag is dropped (the `filter!`); the result is
 `Tuple{remaining...}` when every remaining non-`Vararg` is a valid type tag, and `Union{}` when one
@@ -166,7 +166,7 @@ theorem unionLenOf_some_pos (e : LElt) (x : Nat) (h : unionLenOf e = some x) : 1
     | _ => simp [unionLenOf] at h
   | _ => simp [unionLenOf] at h
 
-/-- `unionsplitcost(𝕃, argtypes; fargs)` (`Compiler/src/typeutils.jl:285-316`) on every input. With
+/-- `unionsplitcost(𝕃, argtypes; fargs)` (`Compiler/src/typeutils.jl:305-336`) on every input. With
 the alias groups `g` that `compute_alias_groups` returns, the loop reads a value at each position
 (`CostOptAt`): nothing at a follower, and at a leader the `unionlen` of the argument, widened with
 `widenconst_split` first on a lattice with extended union splitting unless it is a `Vararg`. The
@@ -201,7 +201,7 @@ theorem unionsplitcostFull_proven : UnionsplitcostFull := by
 
 /-! ## `switchtupleunion(𝕃, argtypes; fargs)` and `_switchtupleunion` -/
 
-/-- `_switchtupleunion(𝕃, t, i, tunion, origt, groups)` (`Compiler/src/typeutils.jl:333-392`) on
+/-- `_switchtupleunion(𝕃, t, i, tunion, origt, groups)` (`Compiler/src/typeutils.jl:353-412`) on
 every input, for any alias groups and any lattice: it appends to `tunion` one emitted value per
 argument list of `CartG`, in that order. `CartG` visits the positions from `i` down to 1, skips a
 follower, and at a leader either recurses (no split) or, for each member type of the leader's
@@ -216,7 +216,7 @@ def SwitchtupleunionGroupsSpec : Prop :=
 theorem switchtupleunionGroupsSpec_proven : SwitchtupleunionGroupsSpec :=
   fun n E L _ emit R hemit groups => switchtupleunion_groups n E L emit R hemit groups
 
-/-- `switchtupleunion(𝕃, argtypes; fargs)` (`Compiler/src/typeutils.jl:326-331`) on every input:
+/-- `switchtupleunion(𝕃, argtypes; fargs)` (`Compiler/src/typeutils.jl:346-351`) on every input:
 with the alias groups `compute_alias_groups` returns, the result is exactly the argument lists of
 `CartG` over all positions. -/
 def SwitchtupleunionLFull : Prop :=

@@ -6,7 +6,7 @@ Properties of `Compiler/src/effects.jl` (`Effects`, `merge_effects`, the `is_*` 
 `ipo_purity_bits` encoding) and of the override application in `abstractinterpretation.jl` and
 `typeinfer.jl`, and of the C readers of the encoding.
 
-The order on one `UInt8` effect field is the documented one (Compiler/src/effects.jl:74-127):
+The order on one `UInt8` effect field is the documented one (Compiler/src/effects.jl:74-129):
 `ALWAYS_TRUE` is the strongest state, `ALWAYS_FALSE` the weakest, and a conditional state is
 weaker the more condition bits it has. `FieldLe x y` says `x` is at least as strong as `y`. On a
 `Bool` field `true` is the stronger state. `EffLe a b` is the order taken field by field.
@@ -60,7 +60,7 @@ instance (e : Effects) : Decidable (Valid e) := by unfold Valid; infer_instance
 `CONSISTENT_IF_NOTRETURNED`, `CONSISTENT_IF_INACCESSIBLEMEMONLY` or their union, and every other
 `UInt8` field is `ALWAYS_TRUE`, `ALWAYS_FALSE` or its one conditional state.
 `EFFECT_FREE_GLOBALLY` is left out: only single statements have it, and `merge_effects!`
-(Compiler/src/inferencestate.jl:1408-1414) turns it into `ALWAYS_TRUE` before a caller sees it. -/
+(Compiler/src/inferencestate.jl:1448-1454) turns it into `ALWAYS_TRUE` before a caller sees it. -/
 def CallLevel (e : Effects) : Prop :=
   (e.consistent = 0 ∨ e.consistent = 1 ∨ e.consistent = 2 ∨ e.consistent = 4 ∨ e.consistent = 6) ∧
   e.effect_free.toNat < 3 ∧ e.reset_safe.toNat < 3 ∧ e.inaccessiblememonly.toNat < 3 ∧
@@ -365,7 +365,7 @@ theorem mergeEffectsLaws_proven : MergeEffectsLaws :=
 
 /-! ## The queries and `merge_effects` -/
 
-/-- Each query reads exactly the field test of its source line (Compiler/src/effects.jl:326-369). -/
+/-- Each query reads exactly the field test of its source line (Compiler/src/effects.jl:324-367). -/
 def QueriesFields : Prop := ∀ (e : Effects) (cr : Bool),
   isConsistent e = (e.consistent == ALWAYS_TRUE) ∧ isEffectFree e = (e.effect_free == ALWAYS_TRUE) ∧
   isResetSafe e = (e.reset_safe == ALWAYS_TRUE) ∧ isNothrow e = e.nothrow ∧
@@ -436,7 +436,7 @@ def withIM (v : UInt8) : Effects := Effects.kw EFFECTS_TOTAL (inaccessiblememonl
 def withNU (v : UInt8) : Effects := Effects.kw EFFECTS_TOTAL (noub := v)
 def withNO (v : UInt8) : Effects := Effects.kw EFFECTS_TOTAL (nonoverlayed := v)
 
-/-- On the named states of each field (the constants of Compiler/src/effects.jl:168-195), each
+/-- On the named states of each field (the constants of Compiler/src/effects.jl:170-197), each
 query is true exactly at the state it names: the full-strength queries at `ALWAYS_TRUE` only,
 `is_consistent_if_notreturned` at `CONSISTENT_IF_NOTRETURNED` and its union with
 `CONSISTENT_IF_INACCESSIBLEMEMONLY`, `is_consistent_if_inaccessiblememonly` at
@@ -673,7 +673,7 @@ theorem encodeDecodeEffects_proven : EncodeDecodeEffects := by
   show _ < 131072
   omega
 
-/-- Every constant of Compiler/src/effects.jl:168-200 is a valid, call-level state. -/
+/-- Every constant of Compiler/src/effects.jl:170-202 is a valid, call-level state. -/
 def ConstantsValid : Prop :=
   Valid EFFECTS_TOTAL ∧ Valid EFFECTS_THROWS ∧ Valid EFFECTS_UNKNOWN ∧ Valid EFFECTS_MINIMAL ∧
   CallLevel EFFECTS_TOTAL ∧ CallLevel EFFECTS_THROWS ∧ CallLevel EFFECTS_UNKNOWN ∧ CallLevel EFFECTS_MINIMAL ∧
@@ -687,7 +687,7 @@ theorem constantsValid_proven : ConstantsValid := by unfold ConstantsValid; deci
 /-! ## Overrides and their storage -/
 
 /-- The arguments of `Expr(:purity, ...)` that `form_purity_expr(eo)` builds
-(base/expr.jl:1066-1072): the fields of `eo` in declaration order. -/
+(base/expr.jl:1029-1035): the fields of `eo` in declaration order. -/
 def overrideArgs (eo : EffectsOverride) : List Bool :=
   [eo.consistent, eo.effect_free, eo.nothrow, eo.terminates_globally, eo.terminates_locally,
     eo.notaskstate, eo.inaccessiblememonly, eo.noub, eo.noub_if_noinbounds, eo.consistent_overlay,
@@ -802,7 +802,7 @@ def AdjustEffectsStrengthens : Prop :=
   ∀ (e : Effects) (purity : UInt16), Valid e → EffLe (adjustEffectsMethod e purity) e
 
 /-- A method whose purity has the `consistent_overlay` bit gets `nonoverlayed =
-CONSISTENT_OVERLAY` even when inference found `ALWAYS_TRUE` (Compiler/src/typeinfer.jl:659-661). -/
+CONSISTENT_OVERLAY` even when inference found `ALWAYS_TRUE` (Compiler/src/typeinfer.jl:757-759). -/
 theorem adjustEffectsStrengthens_refuted : ¬ AdjustEffectsStrengthens := by
   intro h
   have := h EFFECTS_TOTAL 0x0200 (by decide)
@@ -888,7 +888,7 @@ theorem and_lt (w _k : UInt32) (m : UInt32) (hm : m.toNat < 256) : ((w >>> _k) &
   rw [UInt32.toNat_and]; exact Nat.lt_of_le_of_lt Nat.and_le_right hm
 
 /-- What the two C readers of `ipo_purity_bits` read, for every word: `effects_foldable`
-(src/staticdata.c:645-652) is `is_consistent && is_noub && is_effect_free && is_terminates` of
+(src/staticdata.c:704-713) is `is_consistent && is_noub && is_effect_free && is_terminates` of
 `decode_effects(w)`, and `effects_ipo_reset_safe` (src/codegen.cpp:2516-2525) is `w != 0 &&
 is_effect_free && is_reset_safe` of it. With the encoding's round trip, on a valid `Effects` `e`
 with a nonzero word the reset-safe reader agrees with Julia's `is_effect_free(e) &&
@@ -923,7 +923,7 @@ theorem cReadersDecode_proven : CReadersDecode := by
   rw [h0, Bool.true_and]
 
 /-- `effects_foldable` is "kept in sync with `Core.Compiler.is_foldable(effects, true)`"
-(its comment, src/staticdata.c:647): for every valid `Effects` `e`,
+(its comment, src/staticdata.c:706): for every valid `Effects` `e`,
 `effects_foldable(encode_effects(e)) == is_foldable(e, true)`. -/
 def CFoldableSync : Prop :=
   ∀ e : Effects, Valid e → effectsFoldableC (encodeEffects e) = isFoldable e true
@@ -964,33 +964,33 @@ def entries : List Entry := [
   { id := "compiler-effects-encode-roundtrip", juliaFile := "Compiler/src/effects.jl",
     juliaFns := ["encode_effects(e::Effects)", "decode_effects(e::UInt32)"],
     statement := "decode_effects(encode_effects(e)) == e for every Effects whose fields fit their slots (3 bits for consistent, 2 for the other UInt8 fields), the encoding uses only the low 17 bits, decode_effects always returns such an Effects, and encode_effects(decode_effects(w)) == w & 0x1ffff. No two fields share a bit and none is cut when ipo_purity_bits is cached and reloaded.",
-    source := "comment Compiler/src/effects.jl:371 (sync with codegen.cpp and staticdata.c); invariant: CodeInstance.ipo_purity_bits stores the effects (Compiler/src/typeinfer.jl:1187)",
+    source := "comment Compiler/src/effects.jl:369 (sync with codegen.cpp and staticdata.c); invariant: CodeInstance.ipo_purity_bits stores the effects (Compiler/src/typeinfer.jl:1276)",
     status := .proven, prop := ``EncodeDecodeEffects, thm := some ``encodeDecodeEffects_proven,
     notes := "Every Effects inference builds fits: see compiler-effects-constants-valid and the validity parts of the merge, override and adjust entries." },
   { id := "compiler-effects-constants-valid", juliaFile := "Compiler/src/effects.jl",
     juliaFns := ["EFFECTS_TOTAL", "EFFECTS_THROWS", "EFFECTS_UNKNOWN", "EFFECTS_MINIMAL", "ALWAYS_TRUE", "ALWAYS_FALSE", "CONSISTENT_IF_NOTRETURNED", "CONSISTENT_IF_INACCESSIBLEMEMONLY", "EFFECT_FREE_IF_INACCESSIBLEMEMONLY", "EFFECT_FREE_GLOBALLY", "INACCESSIBLEMEM_OR_ARGMEMONLY", "NOUB_IF_NOINBOUNDS", "CONSISTENT_OVERLAY", "RESET_SAFE_IF_INACCESSIBLEMEMONLY"],
     statement := "Every state constant fits the slot encode_effects gives its field, and the four EFFECTS_* constants are valid call-level Effects.",
-    source := "invariant (Compiler/src/effects.jl:168-200 with the slot widths of encode_effects, effects.jl:371-383)",
+    source := "invariant (Compiler/src/effects.jl:170-202 with the slot widths of encode_effects, effects.jl:371-383)",
     status := .proven, prop := ``ConstantsValid, thm := some ``constantsValid_proven },
   { id := "compiler-effects-merge-effectbits", juliaFile := "Compiler/src/effects.jl",
     juliaFns := ["merge_effectbits(old::UInt8, new::UInt8)", "merge_effectbits(old::Bool, new::Bool)"],
     statement := "On every byte merge_effectbits is commutative, associative and idempotent; merge_effectbits(x, y) == y exactly when x is at least as strong as y in the documented order (y is ALWAYS_FALSE, or x is not and x's bits are bits of y); in that order it is the least upper bound and monotone in both arguments. The Bool method is commutative, associative and idempotent, and merge_effectbits(a, b) is true exactly when both a and b are true (a property such as nothrow survives the merge only if both sides have it).",
-    source := "docstring Compiler/src/effects.jl:121-127 (statement effects are merged into one global Effects, each property moving from ALWAYS_TRUE towards ALWAYS_FALSE)",
+    source := "docstring Compiler/src/effects.jl:123-129 (statement effects are merged into one global Effects, each property moving from ALWAYS_TRUE towards ALWAYS_FALSE)",
     status := .proven, prop := ``MergeEffectbitsLaws, thm := some ``mergeEffectbitsLaws_proven },
   { id := "compiler-effects-merge-effects", juliaFile := "Compiler/src/effects.jl",
     juliaFns := ["merge_effects(old::Effects, new::Effects)"],
     statement := "merge_effects is commutative, associative and idempotent (so a method's merged effects do not depend on the order statements are visited), is the least upper bound in the fieldwise order and monotone in both arguments, and keeps every field within its encoded width.",
-    source := "docstring Compiler/src/effects.jl:121-127",
+    source := "docstring Compiler/src/effects.jl:123-129",
     status := .proven, prop := ``MergeEffectsLaws, thm := some ``mergeEffectsLaws_proven },
   { id := "compiler-effects-queries-merge", juliaFile := "Compiler/src/effects.jl",
     juliaFns := ["is_consistent(effects::Effects)", "is_effect_free(effects::Effects)", "is_reset_safe(effects::Effects)", "is_nothrow(effects::Effects)", "is_terminates(effects::Effects)", "is_notaskstate(effects::Effects)", "is_inaccessiblememonly(effects::Effects)", "is_noub(effects::Effects)", "is_nonoverlayed(effects::Effects)", "is_nortcall(effects::Effects)", "is_foldable(effects::Effects, check_rtcall::Bool=false)", "is_foldable_nothrow(effects::Effects, check_rtcall::Bool=false)", "is_removable_if_unused(effects::Effects)", "is_finalizer_inlineable(effects::Effects)"],
     statement := "Each full-strength query, and is_foldable (either check_rtcall), is_foldable_nothrow, is_removable_if_unused and is_finalizer_inlineable, holds of merge_effects(a, b) exactly when it holds of both a and b, for all Effects including out-of-range bytes; and each query reads exactly the field test of its source line.",
-    source := "invariant: the queries summarise the fields that merge_effects combines (Compiler/src/effects.jl:326-358)",
+    source := "invariant: the queries summarise the fields that merge_effects combines (Compiler/src/effects.jl:324-356)",
     status := .proven, prop := ``QueriesMerge, thm := some ``queriesMerge_proven },
   { id := "compiler-effects-queries-named-states", juliaFile := "Compiler/src/effects.jl",
     juliaFns := ["is_consistent(effects::Effects)", "is_effect_free(effects::Effects)", "is_reset_safe(effects::Effects)", "is_inaccessiblememonly(effects::Effects)", "is_noub(effects::Effects)", "is_noub_if_noinbounds(effects::Effects)", "is_nonoverlayed(effects::Effects)", "is_consistent_if_notreturned(effects::Effects)", "is_consistent_if_inaccessiblememonly(effects::Effects)", "is_reset_safe_if_inaccessiblememonly(effects::Effects)", "is_inaccessiblemem_or_argmemonly(effects::Effects)", "is_consistent_overlay(effects::Effects)"],
     statement := "On the named states of each field, each query is true exactly at the state it names: full-strength queries at ALWAYS_TRUE only, each conditional query at its conditional state (for consistent, at that condition alone or with the other one); and each query reads exactly the field test of its source line.",
-    source := "docstring Compiler/src/effects.jl:44-127 and the show key effects.jl:1-42",
+    source := "docstring Compiler/src/effects.jl:44-129 and the show key effects.jl:1-42",
     status := .proven, prop := ``QueriesNamedStates, thm := some ``queriesNamedStates_proven },
   { id := "compiler-effects-effect-free-globally-collision", juliaFile := "Compiler/src/effects.jl",
     juliaFns := ["is_effect_free_if_inaccessiblememonly(effects::Effects)", "merge_effectbits(old::UInt8, new::UInt8)"],
@@ -1002,14 +1002,14 @@ def entries : List Entry := [
   { id := "compiler-effects-is-better-order", juliaFile := "Compiler/src/effects.jl",
     juliaFns := ["is_better_effects(new::Effects, old::Effects)"],
     statement := "On call-level states, is_better_effects(new, old) holds exactly when new differs from old and is at least as strong in every field (merge_effects(new, old) == old).",
-    source := "invariant: the name, and its use at Compiler/src/abstractinterpretation.jl:233 to keep const-prop effects that are better than the regular ones",
+    source := "invariant: the name, and its use at Compiler/src/abstractinterpretation.jl:226 to keep const-prop effects that are better than the regular ones",
     status := .refuted, prop := ``IsBetterEffectsOrder, thm := some ``isBetterEffectsOrder_refuted,
     issue := "none found (queries: is_better_effects; is_better_effects consistent; is_better_effects CONSISTENT_IF_NOTRETURNED; constprop effects better; issues and prs)",
     notes := "consistent = CONSISTENT_IF_NOTRETURNED and CONSISTENT_IF_INACCESSIBLEMEMONLY are each called better than the other; the union of both is called better than CONSISTENT_IF_INACCESSIBLEMEMONLY although it is weaker; CONSISTENT_IF_NOTRETURNED is not called better than the union although it is stronger (isBetterEffects_more_counterexamples). Every other field follows the order on these states (smoke test, 2M random pairs). Same on nightly 290d5bb5f5 and 1.13.3." },
   { id := "compiler-effects-override-storage", juliaFile := "Compiler/src/effects.jl",
     juliaFns := ["decode_statement_effects_override(ssaflag::UInt32)", "encode_effects_override(eo::EffectsOverride)", "decode_effects_override(e::UInt16)"],
     statement := "An EffectsOverride survives every place it is stored: decode_effects_override(encode_effects_override(eo)) == eo; the Method.purity bits that src/method.c builds from form_purity_expr(eo) decode to eo; and the statement flag it builds inside an @assume_effects region decodes to eo with decode_statement_effects_override, whatever the three IR flag bits below it.",
-    source := "invariant: the override is written by base/expr.jl and src/method.c and read back by the compiler (Compiler/src/typeinfer.jl:635, effects.jl:399-400)",
+    source := "invariant: the override is written by base/expr.jl and src/method.c and read back by the compiler (Compiler/src/typeinfer.jl:733, effects.jl:399-400)",
     status := .proven, prop := ``OverrideStorage, thm := some ``overrideStorage_proven,
     notes := "The C side assumes bitfields are allocated from the least significant bit (GCC/Clang ABIs), as the model of _jl_purity_overrides_t does. Proven by kernel evaluation over all 2^11 overrides and 2^3 low flag values." },
   { id := "compiler-effects-override-effects", juliaFile := "Compiler/src/abstractinterpretation.jl",
@@ -1020,32 +1020,32 @@ def entries : List Entry := [
   { id := "compiler-effects-adjust-spec", juliaFile := "Compiler/src/typeinfer.jl",
     juliaFns := ["adjust_effects(ipo_effects::Effects, def::Method)"],
     statement := "adjust_effects(ipo_effects, def) sets each field def.purity names to its strongest state (consistent_overlay sets nonoverlayed to CONSISTENT_OVERLAY), keeps a valid Effects valid, and never weakens it when nonoverlayed is not ALWAYS_TRUE.",
-    source := "comment Compiler/src/typeinfer.jl:634 (override the analyzed effects using manually annotated effect settings)",
+    source := "comment Compiler/src/typeinfer.jl:732 (override the analyzed effects using manually annotated effect settings)",
     status := .proven, prop := ``AdjustEffectsSpec, thm := some ``adjustEffectsSpec_proven },
   { id := "compiler-effects-adjust-consistent-overlay", juliaFile := "Compiler/src/typeinfer.jl",
     juliaFns := ["adjust_effects(ipo_effects::Effects, def::Method)"],
     statement := "adjust_effects(ipo_effects, def) never weakens a valid Effects.",
-    source := "comment Compiler/src/typeinfer.jl:634 and the @assume_effects docstring (annotations only assert properties)",
+    source := "comment Compiler/src/typeinfer.jl:732 and the @assume_effects docstring (annotations only assert properties)",
     status := .refuted, prop := ``AdjustEffectsStrengthens, thm := some ``adjustEffectsStrengthens_refuted,
     issue := "none found; related #64715 (overrides lost across inference cycles) (queries: consistent_overlay; consistent_overlay adjust_effects; consistent_overlay nonoverlayed weaken; issues and prs)",
     notes := "A method with the consistent_overlay purity bit gets nonoverlayed = CONSISTENT_OVERLAY even when inference found ALWAYS_TRUE. Reachable only through a hand-written Expr(:purity) on a method that is not an overlay: @consistent_overlay always defines an overlay, whose inference already starts at CONSISTENT_OVERLAY (inferencestate.jl:420-423), and @assume_effects has no consistent_overlay setting. Same on nightly 290d5bb5f5." },
   { id := "compiler-effects-c-readers", juliaFile := "Compiler/src/effects.jl",
     juliaFns := ["encode_effects(e::Effects)", "decode_effects(e::UInt32)"],
     statement := "For every word, effects_foldable (src/staticdata.c) reads is_consistent && is_noub && is_effect_free && is_terminates of decode_effects(w), and effects_ipo_reset_safe (src/codegen.cpp) reads w != 0 && is_effect_free && is_reset_safe of it; so on a valid Effects with a nonzero word the reset-safe reader agrees with Julia.",
-    source := "comments Compiler/src/effects.jl:371, src/staticdata.c:647, src/codegen.cpp:2516-2520 (kept in sync with encode_effects)",
+    source := "comments Compiler/src/effects.jl:369, src/staticdata.c:706, src/codegen.cpp:2516-2520 (kept in sync with encode_effects)",
     status := .proven, prop := ``CReadersDecode, thm := some ``cReadersDecode_proven,
     notes := "The C functions are static, so this is checked against the model only. The word 0 is also the encoding of a real Effects that is effect-free and reset-safe (cResetSafe_zero_word); codegen treats it as unknown, which is conservative." },
   { id := "compiler-effects-c-foldable-sync", juliaFile := "Compiler/src/effects.jl",
     juliaFns := ["encode_effects(e::Effects)", "is_foldable(effects::Effects, check_rtcall::Bool=false)"],
     statement := "effects_foldable(encode_effects(e)) == is_foldable(e, true) for every valid Effects e.",
-    source := "comment src/staticdata.c:647 (N.B.: This needs to be kept in sync with Core.Compiler.is_foldable(effects, true))",
+    source := "comment src/staticdata.c:706 (N.B.: This needs to be kept in sync with Core.Compiler.is_foldable(effects, true))",
     status := .refuted, prop := ``CFoldableSync, thm := some ``cFoldableSync_refuted,
     issue := "none found (queries: effects_foldable; effects_foldable staticdata noub; effects_foldable is_foldable sync; staticdata discard inferred foldable; noub irinterp discard; noub_if_noinbounds pkgimage inferred; issues and prs)",
     notes := "effects_foldable requires noub == ALWAYS_TRUE where is_foldable also accepts NOUB_IF_NOINBOUNDS, and it ignores nortcall (cFoldable_nortcall_counterexample). The repro shows a package image dropping the non-inlineable inferred code of a foldable NOUB_IF_NOINBOUNDS method. Same on nightly 290d5bb5f5; on 1.13.3 the repro does not reproduce because both methods lose their code there." },
   { id := "compiler-effects-kw-ctor", juliaFile := "Compiler/src/effects.jl",
     juliaFns := ["Effects(effects::Effects=EFFECTS_MINIMAL; kwargs...)"],
     statement := "Effects(effects; kwargs...) copies effects and replaces exactly the named fields; with no keywords it returns effects unchanged.",
-    source := "invariant (keyword defaults are the fields of effects, Compiler/src/effects.jl:202-224)",
+    source := "invariant (keyword defaults are the fields of effects, Compiler/src/effects.jl:204-226)",
     status := .proven, prop := ``EffectsKwSpec, thm := some ``effectsKwSpec_proven }
 ]
 

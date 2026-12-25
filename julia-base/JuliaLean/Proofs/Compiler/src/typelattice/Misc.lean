@@ -55,7 +55,7 @@ theorem widenconstSpec_proven : WidenconstSpec := by
     exact ⟨"unhandled Vararg", rfl⟩
 
 /-- `widenconst_split(x)` is a version of `widenconst` written for union splitting
-(`Compiler/src/typelattice.jl:751-764`); it returns the same result as `widenconst` on every
+(`Compiler/src/typelattice.jl:749-763`); it returns the same result as `widenconst` on every
 element (given the one step of fuel `widenconst` needs). -/
 def WidenconstSplitAgrees : Prop :=
   ∀ n E x s, 1 ≤ n → (widenconstSplit n E x).run s = (widenconst n E x).run s

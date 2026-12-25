@@ -25,12 +25,12 @@ on it:
 - a lookup in world `w` returns only methods active in `w`;
 - a method `u` that a lookup of `sig` returns, other than a method `m` that covers `sig` and is
   active in that world, is recorded in `m`'s interference set (the set holds the intersecting
-  methods `m` is not more specific than, `Compiler/src/reinfer.jl:527-529`), and the set's
+  methods `m` is not more specific than, `Compiler/src/reinfer.jl:578-580`), and the set's
   allocated length is at least its assigned prefix;
 - a method with an empty interference set, active in `w` and covering `sig`, is the whole result
-  of the lookup of `sig` in `w` (`Compiler/src/reinfer.jl:492-496`);
+  of the lookup of `sig` in `w` (`Compiler/src/reinfer.jl:548-552`);
 - a method instance with `METHOD_SIG_LATEST_ONLY` is the only match of its `specTypes` in the
-  current world (`Compiler/src/reinfer.jl:461-463`). -/
+  current world (`Compiler/src/reinfer.jl:517-519`). -/
 structure RuntimeConsistent (O : Oracle) (H : Heap) : Prop where
   worlds : H.requireWorld ≤ H.worldCounter
   ciWorlds : ∀ c ∈ H.cis.toList, H.requireWorld ≤ c.minWorld ∧ c.minWorld ≤ H.worldCounter
@@ -57,7 +57,7 @@ def runVerify (O : Oracle) (H : Heap) (fuel ci vw : Nat) :
 
 /-- Soundness of `verify_method` (property 1): when it accepts a code instance in the validation
 world `vw` (the current world), then for every call edge `mi` of that code instance (a call whose
-only match was `mi.def` when the image was built, `Compiler/src/reinfer.jl:296-299`), the
+only match was `mi.def` when the image was built, `Compiler/src/reinfer.jl:309-312`), the
 lookup of `mi.specTypes` in `vw` still gives exactly `mi.def`. -/
 def VerifyMethodSound : Prop :=
   ∀ (O : Oracle) (H : Heap), RuntimeConsistent O H →
@@ -167,7 +167,7 @@ end StaleMinWorld
 
 /-- Counterexample: a code instance activated in world 2 calls `h(::Int)`, whose only match was
 `h(::Integer)`; `h(::Int)` is added in world 3, before the edges are verified in world 3. The
-lookups of `verify_call` run in `codeinst.min_world` = 2 (`Compiler/src/reinfer.jl:235`), and the
+lookups of `verify_call` run in `codeinst.min_world` = 2 (`Compiler/src/reinfer.jl:249`), and the
 interference scan stops at `h(::Int)` because its `primary_world` is past that world
 (`reinfer.jl:814`), so the edge is accepted and the code instance gets `[1, 3]`, although in
 world 3 the call dispatches to `h(::Int)`. Reproduced on the pinned Julia, with stale code running
@@ -190,7 +190,7 @@ theorem verifyMethodSound_refuted : ¬ VerifyMethodSound := by
 
 
 /-- Soundness of what the loader keeps (property 1, end to end): after `insert_backedges`
-(`Compiler/src/reinfer.jl:117-126`) runs over the loaded code instances (through
+(`Compiler/src/reinfer.jl:121-140`) runs over the loaded code instances (through
 `scan_new_methods!`, `scan_new_code!`, `verify_method_graph`, `verify_method` and
 `jl_promote_ci_to_current`), every one of them that is valid in the current world has call edges
 whose lookup in the current world still gives exactly the method recorded when the image was
@@ -774,7 +774,7 @@ name methods of the heap). -/
 def SetResolves (H : Heap) (m : MethodR) : Prop :=
   ∀ k ∈ m.interferences, ∃ x, H.method k = .ok x ∧ x.primaryWorld ≤ typemaxUInt
 
-/-- `method_morespecific_recorded(m1, m2)` (`Compiler/src/reinfer.jl:538-543`) holds exactly when
+/-- `method_morespecific_recorded(m1, m2)` (`Compiler/src/reinfer.jl:589-594`) holds exactly when
 `m1` and `m2` differ, `m1` is in `m2`'s interference set (`m2` is not more specific than `m1`) and
 `m2` is not in `m1`'s (`m1` is more specific than `m2`). -/
 def MorespecificRecordedExact : Prop :=
@@ -800,7 +800,7 @@ theorem interferenceSetsExact_proven : InterferenceSetsExact :=
 
 /-- `expected_is_minmax(meth, m, sig, expected)` answers, and answers true exactly when `sig <:
 meth.sig`, not `sig <: m.sig`, and `meth` recorded-beats every other expected method that fully
-covers `sig` (`Compiler/src/reinfer.jl:612-637`). -/
+covers `sig` (`Compiler/src/reinfer.jl:663-688`). -/
 def ExpectedIsMinmaxExact : Prop :=
   ∀ (O : Oracle) (H : Heap) (meth im : MethodR) (sig : Val) (expected : List MethodR)
     (sub : Val → Val → Bool) (mr : MethodR → MethodR → Bool),
@@ -845,7 +845,7 @@ theorem minmax_exact : ExpectedIsMinmaxExact := by
 
 /-- `has_empty_set_cover(m, ti, expected)` answers, and answers true exactly when some expected
 method has an empty interference set, recorded-beats `m` and covers `ti`
-(`Compiler/src/reinfer.jl:651-663`). -/
+(`Compiler/src/reinfer.jl:702-714`). -/
 def HasEmptySetCoverExact : Prop :=
   ∀ (O : Oracle) (H : Heap) (im : MethodR) (ti : Val) (expected : List MethodR)
     (sub : Val → Val → Bool) (mr : MethodR → MethodR → Bool),
@@ -878,7 +878,7 @@ theorem cover_exact : HasEmptySetCoverExact := by
 
 /-- `morespecific_cannot_cycle(m, world)` answers, and answers true exactly when every method of
 `m`'s interference set visible in `world` has an empty interference set or has `m` in its own
-set (`Compiler/src/reinfer.jl:678-700`). -/
+set (`Compiler/src/reinfer.jl:729-751`). -/
 def MorespecificCannotCycleExact : Prop :=
   ∀ (H : Heap) (im : MethodR) (world : Nat) (ms : List MethodR) (mii : MethodR → MethodR → Bool),
     eachinterference H im world = .ok ms → (∀ a b, methodInInterferences H a b = .ok (mii a b)) →
@@ -920,7 +920,7 @@ theorem cannotCycle_exact : MorespecificCannotCycleExact := by
 
 /-- `newmethod_removed_silently(meth, m, ti, sig, expected, world)` is exactly the conjunction of
 its three conditions: `expected_is_minmax` when `meth` is in `m`'s set (the mutually ambiguous
-case), `has_empty_set_cover` and `morespecific_cannot_cycle` (`Compiler/src/reinfer.jl:578-610`).
+case), `has_empty_set_cover` and `morespecific_cannot_cycle` (`Compiler/src/reinfer.jl:629-661`).
 With the exact answers above, this pins the whole decision. -/
 def NewmethodRemovedSilentlyExact : Prop :=
   ∀ (O : Oracle) (H : Heap) (meth im : MethodR) (ti sig : Val) (expected : List MethodR) (world : Nat)
@@ -948,8 +948,8 @@ theorem silent_both : NewmethodRemovedSilentlyBoth := ⟨silent_true, silent_exa
 
 /-! ## `promote_mi_to_current`, both outcomes -/
 
-/-- `promote_mi_to_current(mi, minworld, world)` (`Compiler/src/reinfer.jl:566-571` with
-`jl_promote_mi_to_current`, `src/gf.c:2283-2302`) does nothing for `nothing`, and for a method
+/-- `promote_mi_to_current(mi, minworld, world)` (`Compiler/src/reinfer.jl:617-622` with
+`jl_promote_mi_to_current`, `src/gf.c:2076-2095`) does nothing for `nothing`, and for a method
 instance sets its `dispatch_status` to exactly `METHOD_SIG_LATEST_ONLY` if and only if the world
 counter is still `world`, its method's interference set is nonempty, `minworld` is that method's
 `primary_world` and the instance lacks the bit; otherwise it leaves the heap as it was. -/
@@ -1046,7 +1046,7 @@ def bindingChangedSlow (O : Oracle) (b world : Nat) : RM Workspace Bool := do
   let H ← getHeap
   return (← bindingAccessRangeAt O b world).minWorld > H.requireWorld
 
-/-- What `binding_access_range` (`Compiler/src/abstractinterpretation.jl:4241-4284`) promises
+/-- What `binding_access_range` (`Compiler/src/abstractinterpretation.jl:4305-4348`) promises
 for a binding whose newest partition is a leaf containing the query world: the partition found
 is that one, `walk_binding_partition` returns its own range for a leaf (`:4127-4140`), and the
 backward scan only lowers the start (`union` with earlier ranges, or an earlier range), so the
@@ -1056,7 +1056,7 @@ def LeafRangePromise (O : Oracle) (H : Heap) : Prop :=
     p.minWorld ≤ world → world ≤ p.maxWorld → H.requireWorld ≤ world →
     ∃ wr, O.bindingAccessRange b world = .ok wr ∧ wr.minWorld ≤ p.minWorld
 
-/-- The comment's promise (`Compiler/src/reinfer.jl:104-109`): for a world at or after the require
+/-- The comment's promise (`Compiler/src/reinfer.jl:108-113`): for a world at or after the require
 world in which the newest partition is current, the fast path gives the same answer as the walk
 (`min_world(binding_access_range_at(b, world)) > require_world`), so it never hides a change. -/
 def BindingFastPathAgrees : Prop :=
@@ -1151,100 +1151,100 @@ def entries : List Entry := [
   { id := "compiler-reinfer-stale-min-world", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["verify_method(codeinst::CodeInstance, validation_world::UInt, workspace::VerifyMethodWorkspace)", "verify_method_graph(codeinst::CodeInstance, validation_world::UInt, workspace::VerifyMethodWorkspace)", "verify_call(@nospecialize(sig), expecteds::Core.SimpleVector, i::Int, n::Int, world::UInt, fully_covers::Bool, possibly_ambiguous::Bool, workspace::VerifyMethodWorkspace, image::UInt)", "scan_new_code!(internal_methods::Vector{Any}, workspace::VerifyMethodWorkspace)", "insert_backedges(internal_methods::Vector{Any})"],
     statement := "After insert_backedges runs over the loaded code instances (scan_new_methods!, then scan_new_code! with verify_method_graph, verify_method and jl_promote_ci_to_current), every one of them that is valid in the current world has call edges whose lookup in that world gives the methods recorded when the image was built (soundness: no stale code is kept).",
-    source := "invariant: insert_backedges must not keep code whose edges changed (Compiler/src/reinfer.jl:117-147, 727-729)",
+    source := "invariant: insert_backedges must not keep code whose edges changed (Compiler/src/reinfer.jl:121-161, 727-729)",
     status := .refuted, prop := ``InsertBackedgesSound, thm := some ``insertBackedgesSound_refuted,
     issue := "none found (queries listed in bugs/compiler-reinfer-stale-min-world.yaml)",
-    notes := "verify_call looks up in codeinst.min_world, the activation world, and the interference fast path skips entries with primary_world past that world. A method defined by another thread between jl_restore_package_image's unlock of world_counter_lock (src/staticdata.c:4986) and insert_backedges (base/loading.jl:1516) is hidden, and the code instance is accepted and promoted. Reproduced with a real package on the pinned Julia and nightly 290d5bb5f5: RISPkg.g(1) returns 1 while RISDep.h(1) returns 2. The Lean counterexample runs the whole insert_backedges on the heap (decide +kernel), and its verify_method_graph assertions pass there; verifyMethodSound_refuted is the same counterexample one level down, at verify_method." },
+    notes := "verify_call looks up in codeinst.min_world, the activation world, and the interference fast path skips entries with primary_world past that world. A method defined by another thread between jl_restore_package_image's unlock of world_counter_lock (src/staticdata.c:4986) and insert_backedges (base/loading.jl:1621) is hidden, and the code instance is accepted and promoted. Reproduced with a real package on the pinned Julia and nightly 290d5bb5f5: RISPkg.g(1) returns 1 while RISDep.h(1) returns 2. The Lean counterexample runs the whole insert_backedges on the heap (decide +kernel), and its verify_method_graph assertions pass there; verifyMethodSound_refuted is the same counterexample one level down, at verify_method." },
   { id := "compiler-reinfer-state-ctors", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["VerifyMethodInitialState(codeinst::CodeInstance)", "VerifyMethodWorkState(dummy_cause::CodeInstance)", "VerifyMethodResultState()"],
     statement := "VerifyMethodInitialState(codeinst) reads codeinst's method instance, method, edges and image without changing anything; VerifyMethodWorkState(cause) is (0, cause, 1, :init_and_process_callees); VerifyMethodResultState() is (0, 0, 0).",
-    source := "Compiler/src/reinfer.jl:80-94 (what the helpers build)",
+    source := "Compiler/src/reinfer.jl:84-98 (what the helpers build)",
     status := .proven, prop := ``StateCtors, thm := some ``stateCtors_proven },
   { id := "compiler-reinfer-binding-queries", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["binding_access_range_at(b::Core.Binding, world::UInt)", "binding_changed_since_require_world(b::Core.Binding, world::UInt)"],
     statement := "binding_access_range_at(b, world) is binding_access_range over [require_world, world] and throws when world < require_world; binding_changed_since_require_world changes nothing, returns false only through its fast path (latest partition from the require world on, and a leaf) or when the access range reaches back to the require world, and true only when it does not; and its fast path agrees with the walk: for a world at or after the require world in which the newest partition is current, it answers min_world(binding_access_range_at(b, world)) > require_world.",
-    source := "comment Compiler/src/reinfer.jl:102-108 (whether an access can resolve differently now than in any process that serialized code against it)",
+    source := "comment Compiler/src/reinfer.jl:106-112 (whether an access can resolve differently now than in any process that serialized code against it)",
     status := .proven, prop := ``BindingQueriesBoth, thm := some ``binding_both,
-    notes := "Second half (BindingFastPathAgrees): given the promise of binding_access_range for a newest leaf partition containing the world (its range starts no later than the partition, read from Compiler/src/abstractinterpretation.jl:4127-4140, 4241-4284), for a world at or after the require world in which the newest partition is current, the function answers exactly as the walk alone (min_world(binding_access_range_at(b, world)) > require_world). The difftest checks the promise and the agreement on every r.bindingChanged case (leafpromise:*, fastpath:* tallies)." },
+    notes := "Second half (BindingFastPathAgrees): given the promise of binding_access_range for a newest leaf partition containing the world (its range starts no later than the partition, read from Compiler/src/abstractinterpretation.jl:4192-4205, 4241-4284), for a world at or after the require world in which the newest partition is current, the function answers exactly as the walk alone (min_world(binding_access_range_at(b, world)) > require_world). The difftest checks the promise and the agreement on every r.bindingChanged case (leafpromise:*, fastpath:* tallies)." },
   { id := "compiler-reinfer-needs-instrumentation-off", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["needs_instrumentation(codeinst::CodeInstance, mi::MethodInstance, def::Method, validation_world::UInt)"],
     statement := "Without code coverage or allocation logging, or for a code instance of a foreign owner, needs_instrumentation returns false and changes nothing.",
-    source := "Compiler/src/reinfer.jl:180-215 (the two early returns)",
+    source := "Compiler/src/reinfer.jl:194-229 (the two early returns)",
     status := .proven, prop := ``NeedsInstrumentationOff, thm := some ``instr_spec,
     notes := "The branch under coverage or malloc logging is not modelled (an unmodelled failure)." },
   { id := "compiler-reinfer-edge-accessors", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["get_method_from_edge(@nospecialize t)", "get_mi_from_edge(@nospecialize t)"],
     statement := "get_method_from_edge and get_mi_from_edge return the method and method instance behind a Method, MethodInstance or CodeInstance edge (nothing for a bare Method), change no state, and throw a TypeError for any other edge item.",
-    source := "comments Compiler/src/reinfer.jl:468-486",
+    source := "comments Compiler/src/reinfer.jl:524-542",
     status := .proven, prop := ``EdgeAccessors, thm := some ``edge_spec },
   { id := "compiler-reinfer-dispatch-bits", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["expected_dominates_sig(meth::Method, mi::Union{Nothing,MethodInstance})", "method_in_expecteds(m::Method, expected::Vector{Method})", "method_is_latest_which(m::Method)"],
     statement := "expected_dominates_sig(meth, mi) holds exactly when mi carries METHOD_SIG_LATEST_ONLY or meth's interference set is empty; method_in_expecteds is membership by identity; method_is_latest_which tests bit 0x1 of dispatch_status.",
-    source := "comments Compiler/src/reinfer.jl:458-466, 488-497, 545-548",
+    source := "comments Compiler/src/reinfer.jl:514-522, 488-497, 545-548",
     status := .proven, prop := ``DispatchBits, thm := some ``bits_spec },
   { id := "compiler-reinfer-interference-sets", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["eachinterference(m::Method, cutoff::UInt=typemax(UInt))", "Base.iterate(ei::EachInterference, k::Int=1)", "method_in_interferences(method2::Method, method1::Method)", "method_morespecific_recorded(method1::Method, method2::Method)"],
     statement := "eachinterference(m, cutoff) yields the assigned entries of m.interferences in definition order up to the first one whose primary_world is past cutoff; method_in_interferences(m2, m1) is membership of m2 in m1's set; method_morespecific_recorded(m1, m2) is exactly: m1 and m2 differ, m1 is in m2's set and m2 is not in m1's (so it is irreflexive and asymmetric).",
-    source := "comments Compiler/src/reinfer.jl:509-543",
+    source := "comments Compiler/src/reinfer.jl:565-594",
     status := .proven, prop := ``InterferenceSetsExact, thm := some ``interferenceSetsExact_proven },
   { id := "compiler-reinfer-image-queries", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["method_in_image_deps(m::Method, image::UInt)", "sig_contributors_world(@nospecialize(sig), mt::Core.MethodTable, image::UInt)"],
     statement := "method_in_image_deps(m, image) is false for code of no image and for a method of no image, and otherwise jl_linkage_blob_dep_world(image, blob) != 0; sig_contributors_world(sig, mt, image) is 0 for code of no image and otherwise the C answer.",
-    source := "comments Compiler/src/reinfer.jl:550-564",
+    source := "comments Compiler/src/reinfer.jl:601-615",
     status := .proven, prop := ``ImageQueries, thm := some ``image_spec },
   { id := "compiler-reinfer-promote-mi", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["promote_mi_to_current(mi::Union{Nothing,MethodInstance}, minworld::UInt, world::UInt)"],
     statement := "promote_mi_to_current does nothing for nothing; for a method instance it sets dispatch_status to exactly METHOD_SIG_LATEST_ONLY if and only if the world counter is still world, its method's interference set is nonempty, minworld is the method's primary_world and the instance lacks the bit, and otherwise leaves the heap as it was.",
-    source := "jl_promote_mi_to_current (src/gf.c:2283-2302) and Compiler/src/reinfer.jl:566-571",
+    source := "jl_promote_mi_to_current (src/gf.c:2076-2095) and Compiler/src/reinfer.jl:617-622",
     status := .proven, prop := ``PromoteMiBoth, thm := some ``promote_both },
   { id := "compiler-reinfer-removed-silently", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["newmethod_removed_silently(meth::Method, interference_method::Method, @nospecialize(ti), @nospecialize(sig), expected::Vector{Method}, world::UInt)"],
     statement := "newmethod_removed_silently answers exactly (meth not in the new method's set, or expected_is_minmax) and has_empty_set_cover and morespecific_cannot_cycle: true only when all three conditions hold and true whenever they do.",
-    source := "comment Compiler/src/reinfer.jl:578-610 (the three conditions)",
+    source := "comment Compiler/src/reinfer.jl:629-661 (the three conditions)",
     status := .proven, prop := ``NewmethodRemovedSilentlyBoth, thm := some ``silent_both,
     notes := "Open, no entry: the comment's promise that acceptance implies the full ml_matches lookup returns exactly the expected methods. The oracle's _methods_by_ftype is uninterpreted, so stating it needs a model of the ml_matches sort over the interference graph; not attempted." },
   { id := "compiler-reinfer-expected-is-minmax", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["expected_is_minmax(meth::Method, interference_method::Method, @nospecialize(sig), expected::Vector{Method})"],
     statement := "expected_is_minmax(meth, m, sig, expected) returns true exactly when sig <: meth.sig, not sig <: m.sig, and meth recorded-beats every other expected method that fully covers sig (both directions, with <: and method_morespecific_recorded answering).",
-    source := "comment Compiler/src/reinfer.jl:612-637",
+    source := "comment Compiler/src/reinfer.jl:663-688",
     status := .proven, prop := ``ExpectedIsMinmaxBoth, thm := some ``minmax_both },
   { id := "compiler-reinfer-empty-set-cover", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["has_empty_set_cover(interference_method::Method, @nospecialize(ti), expected::Vector{Method})"],
     statement := "has_empty_set_cover(m, ti, expected) returns true exactly when some expected method has an empty interference set, recorded-beats m, and covers ti (both directions, with <: and method_morespecific_recorded answering).",
-    source := "comment Compiler/src/reinfer.jl:651-663",
+    source := "comment Compiler/src/reinfer.jl:702-714",
     status := .proven, prop := ``HasEmptySetCoverBoth, thm := some ``cover_both },
   { id := "compiler-reinfer-cannot-cycle", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["morespecific_cannot_cycle(interference_method::Method, world::UInt)"],
     statement := "morespecific_cannot_cycle(m, world) returns true exactly when every method of m's interference set visible in world has an empty interference set or has m in its own set (both directions).",
-    source := "comment Compiler/src/reinfer.jl:678-687",
+    source := "comment Compiler/src/reinfer.jl:729-738",
     status := .proven, prop := ``MorespecificCannotCycleBoth, thm := some ``cannotCycle_both },
   { id := "compiler-reinfer-lookup-memo", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["verify_call_lookup(@nospecialize(sig), lim::Int, world::UInt, workspace::VerifyMethodWorkspace, memoize::Bool)"],
     statement := "verify_call_lookup returns either a memoized answer for the same signature object and lim whose validity range contains world (a nothing answer: made in world itself) without changing the workspace, or the answer of _methods_by_ftype(sig, lim, world), stored under the signature when memoizing.",
-    source := "comment Compiler/src/reinfer.jl:702-704",
+    source := "comment Compiler/src/reinfer.jl:753-755",
     status := .proven, prop := ``VerifyCallLookupMemo, thm := some ``lookup_spec,
     notes := "Whether reusing an answer across its validity range is exact rests on the C promise that _methods_by_ftype gives the same matches in every world of the range it reports." },
   { id := "compiler-reinfer-invokesig-sound", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["verify_invokesig(@nospecialize(invokesig), expected::Method, world::UInt, matches::Vector{Any}, image::UInt)"],
     statement := "verify_invokesig accepts exactly when the signature is expected.sig and expected is still the latest which, or expected is still the latest which with a method table and every contributor to the signature was present in the image, or _findsup(invokesig, mt, world) returns expected itself with a nonempty range (that lookup's range); when it accepts, the signature is a type.",
-    source := "comments Compiler/src/reinfer.jl:899, 909 (verify_invokesig, 894-928)",
+    source := "comments Compiler/src/reinfer.jl:944, 909 (verify_invokesig, 894-928)",
     status := .proven, prop := ``VerifyInvokesigBoth, thm := some ``invoke_both,
     notes := "Second half (VerifyInvokesigExact): when its lookups answer and expected is present in the verification world, it changes no state and accepts exactly in those three cases, so an invoke edge whose _findsup answer is still expected (with a nonempty range) is accepted (precision). The first two cases return [primary_world, typemax]; they rest on the METHOD_SIG_LATEST_WHICH and jl_sig_contributors_world promises." },
   { id := "compiler-reinfer-promote-ci-noop", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["scan_new_code!(internal_methods::Vector{Any}, workspace::VerifyMethodWorkspace)"],
     statement := "jl_promote_ci_to_current(ci, validated_world), called by scan_new_code! after each graph, changes nothing when the world counter is no longer validated_world.",
-    source := "comment Compiler/src/reinfer.jl:142-144 and src/gf.c:2247-2276",
+    source := "comment Compiler/src/reinfer.jl:156-158 and src/gf.c:2040-2069",
     status := .proven, prop := ``PromoteCiNoop, thm := some ``promoteCi_noop },
   { id := "compiler-reinfer-cycle-group", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["verify_method(codeinst::CodeInstance, validation_world::UInt, workspace::VerifyMethodWorkspace)"],
     statement := "Two code instances on a common cycle of code instances awaiting verification are never left by verify_method one valid in the validation world and the other not.",
-    source := "comment Compiler/src/reinfer.jl:383-386 (mark all other parts of the cycle with what we found)",
+    source := "comment Compiler/src/reinfer.jl:439-442 (mark all other parts of the cycle with what we found)",
     status := .todo, prop := ``CycleGroupConsistent,
     notes := "Needs an invariant of the Tarjan stack over the whole state machine (stack members above a depth are exactly the open members of that SCC). Reading the source: a failure propagates to every ancestor up to the SCC root, and the root writes its result to every member, so no counterexample is known. The order of edges can change the written max_world of an empty range (min > max) but not whether a world is valid. The difftest checks it on every r.verifyMethod case (cycle:* tallies). An earlier version of the check that also followed edges through already-validated code instances reported splits; those cycles are not ones the verifier walks (it stops at a validated instance), and such a heap (a validated instance calling one still awaiting verification) is not one the runtime builds, so CIEdge only follows instances awaiting verification." },
   { id := "compiler-reinfer-range-bounded", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["verify_method(codeinst::CodeInstance, validation_world::UInt, workspace::VerifyMethodWorkspace)"],
     statement := "For a code instance awaiting verification, verify_method returns max_world <= validation_world, and min_world >= require_world unless it rejects.",
-    source := "comment Compiler/src/reinfer.jl:260-261 (unable to backdate before require_world)",
+    source := "comment Compiler/src/reinfer.jl:274-275 (unable to backdate before require_world)",
     status := .todo, prop := ``VerifyRangeBounded,
     notes := "Needs the same whole-loop invariant (every initialized result state lies in [require_world, validation_world]). Each merge step only raises min and lowers max (returnToParent), which is what the invariant would rest on. The difftest checks it on every r.verifyMethod case of a root awaiting verification (range:* tallies)." }
 ]

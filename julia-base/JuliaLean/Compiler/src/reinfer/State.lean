@@ -31,7 +31,7 @@ an image whose edges still have to be verified carries this `max_world`. -/
 def worldAgeRevalidationSentinel : Nat := 1
 
 /-- `METHOD_SIG_LATEST_WHICH`, `METHOD_SIG_LATEST_ONLY`, `METHOD_SIG_NO_LOSERS`
-(`Compiler/src/reinfer.jl:460-466`; the same bits as `src/julia_internal.h`). -/
+(`Compiler/src/reinfer.jl:516-522`; the same bits as `src/julia_internal.h`). -/
 def methodSigLatestWhich : Nat := JuliaLean.C.methodSigLatestWhich
 def methodSigLatestOnly : Nat := JuliaLean.C.methodSigLatestOnly
 def methodSigNoLosers : Nat := JuliaLean.C.methodSigNoLosers
@@ -65,9 +65,9 @@ structure MethodR where
   /-- `get_methodtable(m) !== nothing`. -/
   hasMethodTable : Bool
   /-- The statements of `_uncompressed_ir(m).code`, or `none` when `m.source` is not defined or
-  not a `MaybeCompressed` (`Compiler/src/bindinginvalidations.jl:176-177`). -/
+  not a `MaybeCompressed` (`Compiler/src/bindinginvalidations.jl:191-192`). -/
   source : Option (List Stmt)
-  /-- `has_image_globalref(m)` (`base/runtime_internals.jl:2093`). -/
+  /-- `has_image_globalref(m)` (`base/runtime_internals.jl:2148`). -/
   hasImageGlobalref : Bool
   /-- `specializations(m)`: method instance ids. -/
   specializations : List Nat := []
@@ -159,7 +159,7 @@ def partitionMaskFlag : Nat := 0x1f0
 /-- `BINDING_FLAG_ANY_IMPLICIT_EDGES` (`base/runtime_internals.jl:271`). -/
 def bindingFlagAnyImplicitEdges : Nat := 0x8
 
-/-- `binding_kind(bpart)` (`base/runtime_internals.jl:319`). -/
+/-- `binding_kind(bpart)` (`base/runtime_internals.jl:313`). -/
 def bindingKind (kind : Nat) : Nat := kind &&& partitionMaskKind
 
 /-- `is_some_imported` (`base/runtime_internals.jl:277`). -/
@@ -191,7 +191,7 @@ structure Partition where
   restriction : Option Nat := none
   deriving Inhabited, BEq, Repr
 
-/-- `is_leaf_partition(partition)` (`Compiler/src/abstractinterpretation.jl:4058-4059`). -/
+/-- `is_leaf_partition(partition)` (`Compiler/src/abstractinterpretation.jl:4123-4124`). -/
 def isLeafPartition (p : Partition) : Bool := !isSomeBindingImported (bindingKind p.kind)
 
 /-- A binding: its partitions, newest first (`b.partitions` and the `next` chain), and

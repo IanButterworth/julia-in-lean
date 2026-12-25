@@ -19,7 +19,7 @@ variable {W : Type}
 
 /-- `foreachgr(visit, src)`: the `GlobalRef`s visited, in order.
 
-Julia source: Compiler/src/bindinginvalidations.jl:10-20 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/bindinginvalidations.jl:10-20 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function foreachgr(visit, src::CodeInfo)
     stmts = src.code
@@ -50,7 +50,7 @@ where
 
 /-- `anygr(visit, src)`
 
-Julia source: Compiler/src/bindinginvalidations.jl:22-36 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/bindinginvalidations.jl:22-36 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function anygr(visit, src::CodeInfo)
     stmts = src.code
@@ -85,7 +85,7 @@ where
 
 /-- `should_invalidate_code_for_globalref(gr, src)`
 
-Julia source: Compiler/src/bindinginvalidations.jl:38-42 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/bindinginvalidations.jl:38-42 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function should_invalidate_code_for_globalref(gr::GlobalRef, src::CodeInfo)
     isgr(g::GlobalRef) = gr.mod == g.mod && gr.name === g.name
@@ -99,7 +99,7 @@ def shouldInvalidateCodeForGlobalref (gr : Nat) (src : List Stmt) : Bool :=
 
 /-- `scan_edge_list(ci, binding)`
 
-Julia source: Compiler/src/bindinginvalidations.jl:44-55 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/bindinginvalidations.jl:44-55 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function scan_edge_list(ci::Core.CodeInstance, binding::Core.Binding)
     isdefined(ci, :edges) || return false
@@ -120,7 +120,7 @@ def scanEdgeList (ci : CIR) (binding : Nat) : Bool :=
   | none => false
   | some es => es.any fun | .binding b => b == binding | _ => false
 
-/-- `jl_invalidate_code_instance(ci, max_world)` (`src/gf.c:2494-2527`): when `ci.max_world`
+/-- `jl_invalidate_code_instance(ci, max_world)` (`src/gf.c:2305-2340`): when `ci.max_world`
 is `typemax(UInt)`, it becomes `max_world` and the backedges of `ci`'s method instance are
 invalidated too (recorded as the event, not followed); otherwise nothing changes. -/
 def jlInvalidateCodeInstance (ci : Nat) (maxWorld : Nat) : RM W Unit := do
@@ -131,7 +131,7 @@ def jlInvalidateCodeInstance (ci : Nat) (maxWorld : Nat) : RM W Unit := do
 
 /-- `invalidate_method_for_globalref!(gr, method, invalidated_bpart, new_max_world)`
 
-Julia source: Compiler/src/bindinginvalidations.jl:57-84 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/bindinginvalidations.jl:57-84 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function invalidate_method_for_globalref!(gr::GlobalRef, method::Method, invalidated_bpart::Core.BindingPartition, new_max_world::UInt)
     invalidate_all = false
@@ -210,7 +210,7 @@ inductive BindingBackedge where
 
 /-- The runtime queries `invalidate_code_for_globalref!` makes besides the heap: the leaf
 access keys (`walk_binding_partition` and `binding_access_key`,
-`Compiler/src/abstractinterpretation.jl:4127-4234`), the binding and module backedge lists,
+`Compiler/src/abstractinterpretation.jl:4192-4298`), the binding and module backedge lists,
 and implicit re-resolution. -/
 structure BindingInvalidationOracle where
   /-- `binding_access_key(ileaf) !== binding_access_key(nleaf)` for
@@ -386,7 +386,7 @@ def convertBinding (H : Heap) (gr : GlobalRefR) : Except String Nat :=
 
 /-- `invalidate_code_for_globalref!(gr::GlobalRef, invalidated_bpart, new_bpart, new_max_world)`
 
-Julia source: Compiler/src/bindinginvalidations.jl:167-168 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/bindinginvalidations.jl:182-183 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 invalidate_code_for_globalref!(gr::GlobalRef, invalidated_bpart::Core.BindingPartition, new_bpart::Core.BindingPartition, new_max_world::UInt) =
     invalidate_code_for_globalref!(convert(Core.Binding, gr), invalidated_bpart, new_bpart, new_max_world)
@@ -397,8 +397,8 @@ def invalidateCodeForGlobalrefGR (BO : BindingInvalidationOracle) (fuel : Nat) (
   let b ← liftE (convertBinding (← getHeap) gr)
   invalidateCodeForGlobalref BO fuel b invalidatedBpart newBpart newMaxWorld
 
-/-- `maybe_add_binding_backedge!(b, edge)` (`Compiler/src/typeinfer.jl:887-891`) with
-`jl_maybe_add_binding_backedge(b, edge, meth)` (`src/module.c:1900-1915`), where `meth` is the
+/-- `maybe_add_binding_backedge!(b, edge)` (`Compiler/src/typeinfer.jl:985-989`) with
+`jl_maybe_add_binding_backedge(b, edge, meth)` (`src/module.c:1987-2002`), where `meth` is the
 method of `edge`: when `b` belongs to `meth`'s module, no backedge is stored; `b` gets
 `BINDING_FLAG_ANY_IMPLICIT_EDGES` and `meth` gets `did_scan_source` bit `0x2` (and is added to
 the module's scanned-methods list, an event here). Otherwise the backedge is stored on `b`
@@ -468,7 +468,7 @@ inductive InternalItem where
 
 /-- `scan_new_methods!(internal_methods, world, image_backedges_only)`
 
-Julia source: Compiler/src/bindinginvalidations.jl:196-206 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/bindinginvalidations.jl:326-336 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function scan_new_methods!(internal_methods::Vector{Any}, world::UInt, image_backedges_only::Bool)
     if image_backedges_only && generating_output(true)

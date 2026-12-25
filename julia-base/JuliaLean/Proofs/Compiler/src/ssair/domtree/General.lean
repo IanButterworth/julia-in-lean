@@ -236,7 +236,7 @@ theorem aget_nodes (dt : GenericDomTree) (b : Int) (hb : inB dt b) :
   refine ⟨_, aget_ok _ _ this, ?_⟩
   simp only [lvl]; rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem this.2]; rfl
 
-/-- `_dominates(dt, a, b)` (Compiler/src/ssair/domtree.jl:659-668), which `dominates` and
+/-- `_dominates(dt, a, b)` (Compiler/src/ssair/domtree.jl:632-641), which `dominates` and
 `postdominates` (lines 645-657) call, on any tree with consistent levels and any nodes `a`, `b`:
 it returns, and the result is true exactly when `a` is `b` or an ancestor of `b`. -/
 def DominatesWalkSpec : Prop := ∀ dt, LevelOK dt → ∀ a b, inB dt a → inB dt b →
@@ -391,7 +391,7 @@ theorem ncd_core (dt : GenericDomTree) (h : LevelOK dt)
     refine ⟨k2 - j, ?_⟩
     rw [he, ← up_add, show j + (k2 - j) = k2 by omega, hk2]
 
-/-- `nearest_common_dominator(dt, a, b)` (Compiler/src/ssair/domtree.jl:699-719) on any tree
+/-- `nearest_common_dominator(dt, a, b)` (Compiler/src/ssair/domtree.jl:672-692) on any tree
 with consistent levels no deeper than its number of nodes, for nodes or the virtual exit `0`:
 it returns (the `@assert` holds), it returns 0 when `a` or `b` is 0, and the result is the
 nearest common ancestor: either 0 or an ancestor of both, and every common ancestor of `a` and
@@ -430,7 +430,7 @@ theorem ncdSpec_proven : NCDSpec := by
     simp only [nearestCommonDominator, e1, e2, hna, hnb, bind, Except.bind, hla, hlb, hlt, ite_false]
     exact hr
 
-/-- `bb_unreachable(dt, bb)` (Compiler/src/ssair/domtree.jl:670) is false for block 1 and
+/-- `bb_unreachable(dt, bb)` (Compiler/src/ssair/domtree.jl:643) is false for block 1 and
 otherwise whether `to_pre[bb]` is 0, with a `BoundsError` outside `to_pre`. -/
 def BBUnreachableSpec : Prop := ∀ (dt : GenericDomTree) (bb : Int),
   bbUnreachable dt bb =

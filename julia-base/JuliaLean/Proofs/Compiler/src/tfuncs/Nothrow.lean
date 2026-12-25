@@ -2,18 +2,18 @@ import JuliaLean.Proofs.Compiler.src.tfuncs.Common
 
 /-!
 `builtin_nothrow` and the `nothrow` predicates of the core builtins
-(`Compiler/src/tfuncs.jl:361-364, 403-419, 954-963, 1000-1003, 1023-1026, 2626-2711, 3236-3253`).
+(`Compiler/src/tfuncs.jl:365-368, 403-419, 954-963, 1000-1003, 1023-1026, 2626-2711, 3236-3253`).
 -/
 
 namespace JuliaLean.Proofs.Compiler.Tfuncs
 
 open JuliaLean.Compiler JuliaLean.C JuliaLean.Proofs.Compiler.Lattice
 
-/-- The last argument type is a `Vararg` (`hasvarargtype`, `Compiler/src/tfuncs.jl:3236`). -/
+/-- The last argument type is a `Vararg` (`hasvarargtype`, `Compiler/src/tfuncs.jl:3362`). -/
 def hasVararg (args : List LElt) : Bool := (args.getLast?.map LElt.isVarargElt).getD false
 
 /-- `builtin_nothrow(𝕃, f, argtypes, rt)` on the modelled builtins
-(`Compiler/src/tfuncs.jl:3243-3253` and `_builtin_nothrow`, 2626-2711):
+(`Compiler/src/tfuncs.jl:3369-3379` and `_builtin_nothrow`, 2626-2711):
 * a `Union{}` result is never nothrow;
 * `tuple` and `svec` are nothrow whenever the result is not `Union{}`, Vararg or not;
 * every other builtin with a trailing `Vararg` argument is not nothrow;
@@ -100,7 +100,7 @@ theorem builtinNothrowSpec_proven : BuiltinNothrowSpec := by
     simp [builtinNothrow, modelledBuiltins, pureBuiltins]
     first | rfl | (split <;> (try split) <;> rfl)
 
-/-- `isdefined_nothrow` (`Compiler/src/tfuncs.jl:403-419`): only the two-argument form without
+/-- `isdefined_nothrow` (`Compiler/src/tfuncs.jl:407-423`): only the two-argument form without
 `Vararg`s can be nothrow; on an object that may be a `Module` the name must be `⊑ Symbol`, and on
 any other object `⊑ Symbol` or `⊑ Int`. -/
 def IsdefinedNothrowSpec : Prop :=
@@ -132,7 +132,7 @@ theorem isdefinedNothrowSpec_proven : IsdefinedNothrowSpec := by
     dsimp only [bind, Except.bind]
     refine (stbind_run_ok hi).trans ?_; rfl
 
-/-- `typeassert_nothrow` (`Compiler/src/tfuncs.jl:954-963`): `typeassert(v, t)` is nothrow
+/-- `typeassert_nothrow` (`Compiler/src/tfuncs.jl:957-966`): `typeassert(v, t)` is nothrow
 exactly when `t` is a closed `Type{P}` (or `TypeEgal{P}`) with `v ⊑ P`, or a constant type `T`
 with `v ⊑ T`; any other `t` is not nothrow. -/
 def TypeassertNothrowBase : Prop :=

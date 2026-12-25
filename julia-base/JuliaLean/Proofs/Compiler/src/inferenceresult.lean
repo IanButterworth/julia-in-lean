@@ -24,7 +24,7 @@ set_option maxRecDepth 100000
 /-! ## `elim_free_typevars` -/
 
 /-- `elim_free_typevars(t)` never returns a type with free type variables, and returns a closed
-type unchanged (`Compiler/src/inferenceresult.jl:204-215`). A free variable left in a cache
+type unchanged (`Compiler/src/inferenceresult.jl:203-214`). A free variable left in a cache
 argument type would make the key depend on a variable no caller can name. -/
 def ElimFreeTypevarsClosed : Prop :=
   ∀ t : Val, JuliaLean.Compiler.hasFreeTypevars (elimFreeTypevars t) = false ∧
@@ -66,7 +66,7 @@ def EntryHit (n : Nat) (E : CEnv) (L : Lattice) (mi : ObjId) (given : List LElt)
     c.argtypes.length = given.length ∧
     ∃ ov, c.overriddenByConst = some ov ∧ KeyHit n E L given c.argtypes ov
 
-/-- Soundness of `constprop_cache_lookup` (`Compiler/src/inferenceresult.jl:217-261`): a returned
+/-- Soundness of `constprop_cache_lookup` (`Compiler/src/inferenceresult.jl:216-260`): a returned
 entry answers the query and is not a tombstone, and `missing` is returned only when some entry
 that answers the query is a tombstone. -/
 def ConstpropLookupSound : Prop :=
@@ -369,7 +369,7 @@ theorem resizeOpt_size (a : Array (Option LElt)) (k : Nat) : (resizeOpt a k).siz
 
 /-! ## `count_const_size` -/
 
-/-- What `count_const_size(x)` can return (`Compiler/src/utilities.jl:37-75`): at most
+/-- What `count_const_size(x)` can return (`Compiler/src/utilities.jl:32-72`): at most
 `MAX_INLINE_CONST_SIZE + 1`, the value that stands for "too large", except for an `isbits` value,
 whose exact size it returns. -/
 def SizeBound (C : ConstLayout) (x : Val) (r : Nat) : Prop :=
@@ -421,11 +421,11 @@ theorem countConstSize_bound (n : Nat) (E : CEnv) (C : ConstLayout) (x : Val) (c
     · countConstSize_jp
 
 
-/-- `count_const_size(x, count_self)` (`Compiler/src/utilities.jl:37-75`) returns at most
+/-- `count_const_size(x, count_self)` (`Compiler/src/utilities.jl:32-72`) returns at most
 `MAX_INLINE_CONST_SIZE + 1`, the value that stands for "too large", or the exact size of an
 `isbits` value. Every walk over fields stops at the first partial sum over the limit, so the count
 of a constant that is not `isbits` never grows past the limit plus one, however many fields it has.
-`is_inlineable_constant(x)` (`Compiler/src/utilities.jl:77-79`) is the test of that result against
+`is_inlineable_constant(x)` (`Compiler/src/utilities.jl:74-76`) is the test of that result against
 the limit. -/
 def CountConstSizeBound : Prop :=
   (∀ n E C x cs, Returns (countConstSize n E C x cs) (SizeBound C x)) ∧
@@ -614,7 +614,7 @@ returns a key of length `keyLength given ca`, and when neither side ends in `Var
 only if the two have the same length (its `@assert`). So for a method instance whose cache
 argument types do not end in `Vararg`, `matching_cache_argtypes` gives every nonempty argument
 list a key of the cache's length: the lookup's `@assert` for a length mismatch, which allows one
-only for a `specTypes` ending in `Vararg` (`Compiler/src/inferenceresult.jl:231-239`), cannot
+only for a `specTypes` ending in `Vararg` (`Compiler/src/inferenceresult.jl:230-238`), cannot
 fail for such keys. -/
 def ConstpropKeyLength : Prop :=
   (∀ ops n E L given ca, Returns (pickConstArgs ops n E L given ca) fun r =>
@@ -740,7 +740,7 @@ theorem mostGeneral_length (n : Nat) (E : CEnv) (nargs? : Option Nat) (spec : Va
   · exact returns_jlThrow _ _ _
 
 
-/-- `most_general_argtypes(method, specTypes)` (`Compiler/src/inferenceresult.jl:162-202`), and so
+/-- `most_general_argtypes(method, specTypes)` (`Compiler/src/inferenceresult.jl:162-201`), and so
 `matching_cache_argtypes(𝕃, mi)` (`inferenceresult.jl:3-6`), gives the cache argument types of a
 method instance one entry per parameter of `specTypes`, padded to `method.nargs` when a `Vararg`
 tail stands for the missing arguments: the length `mgLength`. -/
@@ -771,12 +771,12 @@ theorem pickConstArgKeepsCache_proven : PickConstArgKeepsCache := by
 
 /-! ## Constant-return ABI -/
 
-/-- `is_result_constabi_eligible(result)` (`Compiler/src/typeinfer.jl:483-486`) holds exactly when
+/-- `is_result_constabi_eligible(result)` (`Compiler/src/typeinfer.jl:578-581`) holds exactly when
 the result is a `Const`, the effects say a call can be replaced by its value (consistent,
 effect-free, terminating, no undefined behaviour except under `@inbounds`, and nothrow:
-`is_foldable_nothrow`, `Compiler/src/effects.jl:338-348`), and `count_const_size` of the value
+`is_foldable_nothrow`, `Compiler/src/effects.jl:336-346`), and `count_const_size` of the value
 is within `MAX_INLINE_CONST_SIZE`. `result_is_constabi` adds `may_discard_trees`
-(`Compiler/src/typeinfer.jl:1537-1538`). A `CodeInstance` that gets the constant-return ABI loses
+(`Compiler/src/typeinfer.jl:1709-1710`). A `CodeInstance` that gets the constant-return ABI loses
 its inferred source, so a call to it is only ever its constant. -/
 def ConstabiEligibleIff : Prop :=
   ∀ n E C rt eff s b s',
@@ -838,7 +838,7 @@ theorem constabiEligibleIff_proven : ConstabiEligibleIff := by
 /-! ## Dropping and compressing inferred source -/
 
 /-- The two places that drop inferred source for the global cache agree. `discard_optimized_result`
-(`Compiler/src/typeinfer.jl:582-588`) drops an optimized result whose inlining cost is
+(`Compiler/src/typeinfer.jl:677-682`) drops an optimized result whose inlining cost is
 `MAX_INLINE_COST`; `maybe_compress_codeinfo` (`Compiler/src/typeinfer.jl:595-610`) drops a
 `CodeInfo` of a method that is not inlineable (`is_inlineable(ci)` is
 `ci.inlining_cost != MAX_INLINE_COST`). For the same method instance and inlining cost, one drops
@@ -871,18 +871,18 @@ def entries : List Entry := [
   { id := "compiler-cacheresult-elim-free-typevars", juliaFile := "Compiler/src/inferenceresult.jl",
     juliaFns := ["elim_free_typevars(@nospecialize t)"],
     statement := "elim_free_typevars(t) never has free type variables, and a type without free type variables comes back unchanged.",
-    source := "comment Compiler/src/inferenceresult.jl:204-208",
+    source := "comment Compiler/src/inferenceresult.jl:203-207",
     status := .proven, prop := ``ElimFreeTypevarsClosed, thm := some ``elimFreeTypevarsClosed_proven },
   { id := "compiler-cacheresult-lookup-sound", juliaFile := "Compiler/src/inferenceresult.jl",
     juliaFns := ["constprop_cache_lookup(𝕃::AbstractLattice, mi::MethodInstance, given_argtypes::Vector{Any}, cache::InferenceCache, world::UInt)", "is_argtype_match(𝕃::AbstractLattice, @nospecialize(given_argtype), @nospecialize(cache_argtype), overridden_by_const::Bool)"],
     statement := "A result constprop_cache_lookup returns is an entry for the same MethodInstance, made in the query's world and valid there, not a tombstone, whose key has the query's length and, at every position, is lattice-equal to a forwardable query argument or was not overridden by a constant. It returns missing only when such an entry is a tombstone.",
-    source := "invariant: a const-prop cache hit stands for inference with the query's argument types (Compiler/src/inferenceresult.jl:217-261, comment at 250-252)",
+    source := "invariant: a const-prop cache hit stands for inference with the query's argument types (Compiler/src/inferenceresult.jl:216-260, comment at 250-252)",
     status := .proven, prop := ``ConstpropLookupSound, thm := some ``constpropLookupSound_proven,
     notes := "The model's lookup loops are written as recursion over the entries and positions (constpropLookupLoop, argtypesMatch); the difftest (op cr.lookup) agrees with the pinned Julia on 7500 cases over three seeds." },
   { id := "compiler-cacheresult-va-tail-miss", juliaFile := "Compiler/src/inferenceresult.jl",
     juliaFns := ["constprop_cache_lookup(𝕃::AbstractLattice, mi::MethodInstance, given_argtypes::Vector{Any}, cache::InferenceCache, world::UInt)", "is_argtype_match(𝕃::AbstractLattice, @nospecialize(given_argtype), @nospecialize(cache_argtype), overridden_by_const::Bool)", "pick_const_args!(𝕃::AbstractLattice, given_argtypes::Vector{Any}, cache_argtypes::Vector{Any})"],
     statement := "A const-prop result that const_prop_call caches under the key matching_cache_argtypes builds, with the overridden_by_const flags it computes (abstractinterpretation.jl:1517-1522), is found again by constprop_cache_lookup for the same key.",
-    source := "invariant: constprop_cache_lookup exists to reuse a result under its key (Compiler/src/inferenceresult.jl:217-261; Compiler/src/abstractinterpretation.jl:1499-1543)",
+    source := "invariant: constprop_cache_lookup exists to reuse a result under its key (Compiler/src/inferenceresult.jl:216-260; Compiler/src/abstractinterpretation.jl:1499-1543)",
     status := .refuted, prop := ``ConstpropKeyRehits, thm := some ``constpropKeyRehits_refuted,
     issue := "none found (queries: constprop_cache_lookup Vararg; overridden_by_const; const prop cache vararg splat; argtype_by_index overridden; issues and PRs)",
     notes := "Counterexample: cache argument types [Int64, Vararg{Int64}]; the key is the same, its flags are [false, true] because argtype_by_index unwraps the Vararg, and the lookup rejects the non-forwardable Vararg tail. A missed cache entry, so a perf issue, not an unsound one. Reproduced on 1.13.3, the pinned f755f49a9e and nightly 290d5bb5f5; master eb844b8ebd has the same lines. The difftest op cr.rehit runs this chain against Julia: 51000/51000 agree over three seeds, with 676 of the 1464 keys that have a flag set missed." },
@@ -909,21 +909,21 @@ def entries : List Entry := [
   { id := "compiler-cacheresult-most-general-length", juliaFile := "Compiler/src/inferenceresult.jl",
     juliaFns := ["most_general_argtypes(method::Union{Method,Nothing}, @nospecialize(specTypes))", "matching_cache_argtypes(::AbstractLattice, mi::MethodInstance)"],
     statement := "most_general_argtypes(method, specTypes), and so matching_cache_argtypes(𝕃, mi), returns method.nargs argument types when specTypes has fewer parameters and ends in a Vararg, and one per parameter of specTypes otherwise.",
-    source := "invariant: the cache argument types have one entry per argument slot (Compiler/src/inferenceresult.jl:162-202, the resize at 167-169 and the fill loop at 198-200)",
+    source := "invariant: the cache argument types have one entry per argument slot (Compiler/src/inferenceresult.jl:162-201, the resize at 167-169 and the fill loop at 198-200)",
     status := .proven, prop := ``MostGeneralLength, thm := some ``mostGeneralLength_proven,
     notes := "Only the length is stated. That the last element is Vararg{widenconst(T)} and the padded positions hold the unwrapped element type is not stated." },
   { id := "compiler-cacheresult-count-const-size-bound", juliaFile := "Compiler/src/utilities.jl",
     juliaFns := ["count_const_size(@nospecialize(x), count_self::Bool = true)", "is_inlineable_constant(@nospecialize(x))"],
     statement := "count_const_size(x, count_self) returns at most MAX_INLINE_CONST_SIZE + 1, or the exact size of an isbits value: every walk over fields stops at the first partial sum over the limit. is_inlineable_constant(x) is true exactly when count_const_size(x) is at most MAX_INLINE_CONST_SIZE.",
-    source := "comment Compiler/src/utilities.jl:40-50 (prevent rooting large amounts of data) and MAX_INLINE_CONST_SIZE at utilities.jl:35",
+    source := "comment Compiler/src/utilities.jl:35-45 (prevent rooting large amounts of data) and MAX_INLINE_CONST_SIZE at utilities.jl:35",
     status := .proven, prop := ``CountConstSizeBound, thm := some ``countConstSizeBound_proven,
     notes := "Layout facts and the fields of mutable objects come from tables the difftest fills from the pinned Julia. Monotonicity in count_self (count_const_size(x, false) <= count_const_size(x, true)) is not stated: it needs a simulation of two runs of the field loop." },
   { id := "compiler-cacheresult-constabi-eligible", juliaFile := "Compiler/src/typeinfer.jl",
     juliaFns := ["is_result_constabi_eligible(result::InferenceResult)", "result_is_constabi(interp::AbstractInterpreter, result::InferenceResult)"],
     statement := "is_result_constabi_eligible(result) is true exactly when the result is a Const, the effects are consistent, effect-free, terminating and nothrow with noub or noub-if-noinbounds (is_foldable_nothrow without the rtcall check), and count_const_size of the value is at most MAX_INLINE_CONST_SIZE; result_is_constabi is that and may_discard_trees.",
-    source := "Compiler/src/typeinfer.jl:483-486 and 1537-1538 with Compiler/src/effects.jl:338-348",
+    source := "Compiler/src/typeinfer.jl:578-581 and 1537-1538 with Compiler/src/effects.jl:336-346",
     status := .proven, prop := ``ConstabiEligibleIff, thm := some ``constabiEligibleIff_proven,
-    notes := "is_inlineable_constant (Compiler/src/utilities.jl:77-79) is unfolded in this proof. The C side (gf.c jl_fill_codeinst, staticdata.c) reads only invoke == jl_fptr_const_return and does not re-derive effects for this decision." },
+    notes := "is_inlineable_constant (Compiler/src/utilities.jl:74-76) is unfolded in this proof. The C side (gf.c jl_fill_codeinst, staticdata.c) reads only invoke == jl_fptr_const_return and does not re-derive effects for this decision." },
   { id := "compiler-cacheresult-discard-compress-agree", juliaFile := "Compiler/src/typeinfer.jl",
     juliaFns := ["discard_optimized_result(interp::AbstractInterpreter, mi::MethodInstance, inlining_cost::InlineCostType)", "maybe_compress_codeinfo(interp::AbstractInterpreter, mi::MethodInstance, ci::CodeInfo)", "keep_source_for_output(mi::MethodInstance)"],
     statement := "For a method instance and an inlining cost, discard_optimized_result drops the optimized result exactly when maybe_compress_codeinfo returns nothing for a CodeInfo with that cost (is_inlineable is cost != MAX_INLINE_COST); and when keep_source_for_output holds neither drops the source.",

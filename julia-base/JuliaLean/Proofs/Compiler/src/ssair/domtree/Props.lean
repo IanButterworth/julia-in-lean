@@ -11,7 +11,7 @@ namespace JuliaLean.Proofs.Compiler.src.ssair.domtree
 
 open JuliaLean.Compiler.ssair
 
-/-- A CFG in the form `compute_basic_blocks` gives (Compiler/src/ssair/ir.jl:106-147), as
+/-- A CFG in the form `compute_basic_blocks` gives (Compiler/src/ssair/ir.jl:109-150), as
 successor lists: at least one block, every successor a block, the virtual predecessor on block
 1 and possibly on other blocks (catch blocks). Successor lists may repeat a block (an `:enter`
 whose catch block is the next block). Predecessor lists are derived in the order of

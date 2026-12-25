@@ -27,7 +27,7 @@ theorem isconstTypeFull_proven : IsconstTypeFull := by
 
 /-! ## `_typename` -/
 
-/-- `_typename` (`Compiler/src/typeutils.jl:164-176`) on every input. On top of `TypenameSpec`:
+/-- `_typename` (`Compiler/src/typeutils.jl:184-196`) on every input. On top of `TypenameSpec`:
 the fallback gives `Union{}` for everything that is not a `TypeVar`, `Union`, `UnionAll`,
 `DataType` or `Type{T}` (so for `Union{}`, a `TypeEgal{T}`, a `Vararg` and a non-type value); and a
 `Union` whose members disagree gives `Union{}` when one member gives `Union{}` (line 170), `Union{}`
@@ -85,7 +85,7 @@ theorem forIn_max_run (n : Nat) (ps : List Val) (f : Val → Nat → CM (ForInSt
     obtain ⟨ks, hrel, hr⟩ := ih (max c k) s₁ r s' h2
     exact ⟨k :: ks, .cons ⟨_, _, hk⟩ hrel, hr⟩
 
-/-- `unioncomplexity(x)` (`Compiler/src/typeutils.jl:394-414`) on every input. On top of
+/-- `unioncomplexity(x)` (`Compiler/src/typeutils.jl:414-434`) on every input. On top of
 `UnioncomplexitySpec`: on a `Tuple` it is the largest of the parameters' complexities (0 for no
 parameters), on a `UnionAll` it is `max(body, var.ub)`, on `Vararg{T}` it is `T`'s plus one, on a
 `Vararg` without `T` it is 1, and on every other object it is 0. -/
@@ -132,7 +132,7 @@ theorem unwrapUnionall_of_not_unionall (v : Val) (h : v.isUnionall = false) :
     v.unwrapUnionall = v := by
   cases v <;> simp_all [Val.isUnionall, Val.unwrapUnionall]
 
-/-- `valid_as_lattice(x, astag)` (`Compiler/src/typeutils.jl:55-81`) on every input. On top of
+/-- `valid_as_lattice(x, astag)` (`Compiler/src/typeutils.jl:72-98`) on every input. On top of
 `ValidAsLatticeSpec`: `Type{v}` and `TypeEgal{v}` are valid when `v` is a type or a `TypeVar`; a
 `UnionAll` is judged by its unwrapped body (unless that is a `TypeVar`); with `astag`, a struct
 `DataType` is valid exactly when `has_concrete_subtype` holds and any other `DataType` is valid;
@@ -209,7 +209,7 @@ theorem forIn_all_run {α γ : Type} (l : List α) (P : α → Bool) (v : γ)
     · simp only [hx, List.all_cons, Bool.true_and, if_true]
       exact ih (fun y hy => hF y (List.mem_cons_of_mem _ hy)) s
 
-/-- `has_concrete_subtype(d)` (`Compiler/src/typeutils.jl:53`) on every `DataType`. On top of
+/-- `has_concrete_subtype(d)` (`Compiler/src/typeutils.jl:70`) on every `DataType`. On top of
 `HasConcreteSubtypeSpec`: for a concrete `DataType` it is the layout's flag; for a non-concrete
 `Tuple` it holds exactly when every parameter allows instances. -/
 def HasConcreteSubtypeFull : Prop :=
@@ -245,7 +245,7 @@ theorem hasConcreteSubtypeFull_proven : HasConcreteSubtypeFull := by
 /-- `Core.Module`. -/
 def moduleType : Val := .datatype "Core.Module" []
 
-/-- `valid_typeof_tparam(t)` (`Compiler/src/typeutils.jl:83-98`) on every input. On top of
+/-- `valid_typeof_tparam(t)` (`Compiler/src/typeutils.jl:100-115`) on every input. On top of
 `ValidTypeofTparamSpec`: `Symbol` and `Module` are valid; a bits type is valid; a type that is not
 concrete is invalid; a concrete type that is neither a `Tuple` nor a `NamedTuple` (nor `Symbol`,
 `Module` or bits) is invalid; and a concrete non-bits `Tuple` is valid exactly when each of its
@@ -326,7 +326,7 @@ theorem validTypeofTparamFull_proven : ValidTypeofTparamFull := by
 
 /-! ## `is_immutable_argtype` -/
 
-/-- `is_immutable_argtype(argtype)` (`Compiler/src/typeutils.jl:461`) is `is_immutable_type` of
+/-- `is_immutable_argtype(argtype)` (`Compiler/src/typeutils.jl:475`) is `is_immutable_type` of
 `widenconst_split(ignorelimited(argtype))`: a native type is used as it is, a `LimitedAccuracy` is
 looked through, a non-type `Const(v)` gives `typeof(v)`, a `PartialStruct` gives its `typ`, and a
 `Conditional` gives `Bool`. -/
@@ -397,7 +397,7 @@ theorem cart_all_ty (ps : List Val) :
     obtain ⟨y, -, hy⟩ := h2 qs hp
     rw [hy] at hck; cases hck; exact ⟨_, rfl⟩
 
-/-- `switchtupleunion(ty)` (`Compiler/src/typeutils.jl:321-324`) for every `ty` whose unwrapped
+/-- `switchtupleunion(ty)` (`Compiler/src/typeutils.jl:341-344`) for every `ty` whose unwrapped
 body is a `DataType`: the result lists, in the order of `cart`, one tuple per member choice of the
 `Union` parameters, namely `rewrap_unionall(Tuple{c...}, ty)` for the choice `c` (by `mem_cart` and
 `cart_no_union`, each choice replaces every `Union` parameter by one of its members and keeps the

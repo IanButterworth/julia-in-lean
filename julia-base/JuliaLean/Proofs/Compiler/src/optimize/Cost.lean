@@ -348,7 +348,7 @@ def dynCall : CallFacts :=
 /-- No assignment to a global has an `Expr` right side. Lowering emits `Core.setglobal!` calls for
 global assignments (also at top level), and the global-write reformulation stores `p = val` with a
 `Core.BindingPartition` `p` and the call's value operand `val`, which is never an `Expr`
-(Compiler/src/optimize.jl:1446-1447). So this holds for every `CodeInfo` and `IRCode`. -/
+(Compiler/src/optimize.jl:1484-1485). So this holds for every `CodeInfo` and `IRCode`. -/
 def NoGlobalExprAssign : SExpr → Prop
   | .assignExpr g rhs => g = false ∧ NoGlobalExprAssign rhs
   | _ => True
@@ -548,7 +548,7 @@ theorem statementCostNoThrowOrdinary_proven : StatementCostNoThrowOrdinary := by
 
 /-- An `llvmcall` whose argument count is within its `T_IFUNC` arity is charged its table cost:
 the `f === Intrinsics.llvmcall` test returns `cost` before the argument loop, because argextype
-"will crash" on the malformed IR an llvmcall holds (Compiler/src/optimize.jl:1821-1823). The arity
+"will crash" on the malformed IR an llvmcall holds (Compiler/src/optimize.jl:1871-1873). The arity
 test is read as the mathematical `minarg + 1 <= nargs <= maxarg + 1`. -/
 def LlvmcallTableCost : Prop :=
   ∀ (p : JI) (c : CallFacts) (line : Int) (minarg maxarg cost : JI),
@@ -820,7 +820,7 @@ theorem costModelAppendMonotone_proven : CostModelAppendMonotone := by
 
 /-- A body with a `try` (an `EnterNode`, cost `typemax(Int)`) is never inlineable by the cost
 model, for any threshold below `typemax(Int)` ("don't inline functions with try/catch",
-Compiler/src/optimize.jl:1923-1927). -/
+Compiler/src/optimize.jl:1979-1983). -/
 def EnterNeverInlineable : Prop :=
   ∀ (bf : List Int) (p t : JI) (stmts : List Stmt) (y : UInt16),
     Stmt.enter ∈ stmts → t.val < 2 ^ 63 - 1 → inlineCostModel bf p t stmts = .ok y → y = MAX_INLINE_COST

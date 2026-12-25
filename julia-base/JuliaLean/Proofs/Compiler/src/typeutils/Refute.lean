@@ -54,7 +54,7 @@ def usE : CEnv where
 
 /-- `typesubtract(a, b, max_union_splitting)` returns "an upper-bound on type `a` with type `b`
 removed ... such that `return <: a` && `Union{return, b} == Union{a, b}`"
-(`Compiler/src/typeutils.jl:114-116`). Its first consequence: `a <: Union{return, b}`. -/
+(`Compiler/src/typeutils.jl:131-133`). Its first consequence: `a <: Union{return, b}`. -/
 def TypesubtractCoversA : Prop :=
   ∀ n₁ n₂ E a b m s r s₁, (typesubtract n₁ E a b m).run s = .ok (r, s₁) →
     Returns (issub n₂ E a (.union r b)) (· = true)
@@ -87,7 +87,7 @@ theorem typesubtractCoversA_refuted : ¬ TypesubtractCoversA := by
 /-! ## `switchtupleunion(ty)` on a `UnionAll` -/
 
 /-- `switchtupleunion(ty)` returns tuples "such that `Union{return...} == ty`"
-(`Compiler/src/typeutils.jl:318-320`); its first half is `ty <: Union{return...}`. Stated for every
+(`Compiler/src/typeutils.jl:338-340`); its first half is `ty <: Union{return...}`. Stated for every
 `ty` the method accepts (`unwrap_unionall(ty)::DataType`). -/
 def SwitchtupleunionCovers : Prop :=
   ∀ n₁ n₂ E (ty : Val) name ps rs s s₁, ty.unwrapUnionall = .datatype name ps →
@@ -99,7 +99,7 @@ def usB : Val := .unionall 7 "T" .bottom anyType
   (.datatype tupleName [.union (.datatype usRName [usTvT]) usTvT, usTvT])
 
 /-- `switchtupleunion(B)` is `[Tuple{R{T},T} where T, Tuple{T,T} where T]`, and `B` is not below
-their union: the rewrap of each split tuple (`Compiler/src/typeutils.jl:338-339`) makes `T`
+their union: the rewrap of each split tuple (`Compiler/src/typeutils.jl:358-359`) makes `T`
 diagonal in `Tuple{T,T} where T`, while in `B` it also occurs in `R{T}`. -/
 theorem switchtupleunion_cex :
     (match (switchtupleunion 25 usE usB).run 100 with
@@ -218,7 +218,7 @@ theorem splitCountWithinLimit_refuted : ¬ SplitCountWithinLimit := by
 /-! ## `is_immutable_type` treats a `TypeVar` member as immutable -/
 
 /-- `is_immutable_argtype(argtype)` "returns `true` if the `argtype` object is known to be
-immutable" (`Compiler/src/typeutils.jl:452-461`): if `is_immutable_type(T)` holds, no mutable
+immutable" (`Compiler/src/typeutils.jl:466-475`): if `is_immutable_type(T)` holds, no mutable
 struct type is a subtype of `T`. -/
 def IsImmutableTypeSound : Prop :=
   ∀ n E (T : Val) (name : String) s s', (isImmutableType E T).run s = .ok (true, s') →
@@ -230,7 +230,7 @@ def usNothingT : Val :=
   .unionall 7 "T" .bottom anyType (.union (.datatype "Core.Nothing" []) usTvT)
 
 /-- `is_immutable_type(Union{Nothing, T} where T)` is `true`, and the mutable `M` is a subtype of
-it: `_is_immutable_type` (`Compiler/src/typeutils.jl:463-469`) finds the bare `TypeVar` member
+it: `_is_immutable_type` (`Compiler/src/typeutils.jl:477-484`) finds the bare `TypeVar` member
 neither `Type{...}`, nor abstract, nor a mutable `DataType`. -/
 theorem immutable_cex :
     (match (isImmutableType usE usNothingT).run 100 with

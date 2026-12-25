@@ -25,7 +25,7 @@ def anyVisits (src : List Stmt) : List Nat :=
 
 /-- `userefs(stmt)` yields nothing for a statement that is a `GlobalRef`: `userefs` marks only
 `Expr`s, control-flow nodes, SSA values, `PiNode`s, `PhiNode`s, `UpsilonNode`s, `EnterNode`s and
-`Argument`s as relevant (`Compiler/src/ssair/ir.jl:722-726`), and iteration of an irrelevant
+`Argument`s as relevant (`Compiler/src/ssair/ir.jl:738-742`), and iteration of an irrelevant
 statement stops at once (`:738-739`). -/
 def GRStmtsHaveNoUses (src : List Stmt) : Prop := ∀ st ∈ src, st.gr.isSome = true → st.uses = []
 
@@ -236,7 +236,7 @@ theorem setMethod_method (H : Heap) (u : Nat) (x : MethodR) (d : Nat) (h : H.met
 /-- After `scan_new_method!(method, world, image_backedges_only)` runs on a method that has a
 (compressed) source and is not skipped (`image_backedges_only` false, or the method has image
 `GlobalRef`s), its `did_scan_source` has bit `0x1`: the source was scanned
-(`Compiler/src/bindinginvalidations.jl:194`), so `verify_method` does not scan it again. -/
+(`Compiler/src/bindinginvalidations.jl:324`), so `verify_method` does not scan it again. -/
 def ScanMarksScanned : Prop :=
   ∀ (O : Oracle) (method world : Nat) (bo : Bool) (s s' : RS Workspace) (m : MethodR),
     (scanNewMethod (W := Workspace) O method world bo).run s = .ok ((), s') →
@@ -305,19 +305,19 @@ def entries : List Entry := [
   { id := "compiler-bi-globalref-scan", juliaFile := "Compiler/src/bindinginvalidations.jl",
     juliaFns := ["foreachgr(visit, src::CodeInfo)", "anygr(visit, src::CodeInfo)", "should_invalidate_code_for_globalref(gr::GlobalRef, src::CodeInfo)", "isgr(g::GlobalRef)", "scan_edge_list(ci::Core.CodeInstance, binding::Core.Binding)", "export_affecting_partition_flags(bpart::Core.BindingPartition)"],
     statement := "foreachgr(visit, src) calls visit on each statement that is a GlobalRef and on each GlobalRef its userefs yield, in order; anygr(visit, src) answers whether visit holds for one of the GlobalRefs it asks about (skipping the userefs of GlobalRef statements), which are exactly the ones foreachgr visits since userefs yields nothing for a GlobalRef; should_invalidate_code_for_globalref(gr, src) then holds exactly when src reads gr; scan_edge_list(ci, b) holds exactly when ci has an edge list containing the binding b; export_affecting_partition_flags reads (kind == GUARD, EXPORTED, DEPRECATED).",
-    source := "Compiler/src/bindinginvalidations.jl:10-55, 86-89 (what the helpers compute) and Compiler/src/ssair/ir.jl:722-739 (userefs of a GlobalRef)",
+    source := "Compiler/src/bindinginvalidations.jl:10-55, 86-89 (what the helpers compute) and Compiler/src/ssair/ir.jl:738-755 (userefs of a GlobalRef)",
     status := .proven, prop := ``GlobalrefScan, thm := some ``gr_spec,
     notes := "The model takes each statement of the CodeInfo with what the scans read: its own binding when it is a GlobalRef, and the values its userefs yield. The difftest builds them with the pinned userefs and tallies any GlobalRef statement with uses (stmt:globalref-with-uses, expected 0)." },
   { id := "compiler-bi-no-change-no-invalidation", juliaFile := "Compiler/src/bindinginvalidations.jl",
     juliaFns := ["invalidate_code_for_globalref!(gr::GlobalRef, invalidated_bpart::Core.BindingPartition, new_bpart::Core.BindingPartition, new_max_world::UInt)"],
     statement := "When a binding change leaves binding_access_key of the leaf partition and the export-affecting flags unchanged, invalidate_code_for_globalref! invalidates nothing, changes nothing and returns false; the GlobalRef method is the Binding method on convert(Core.Binding, gr), the cached gr.binding or the module's binding of that name.",
-    source := "comment Compiler/src/bindinginvalidations.jl:96-98 (if this information does not change, we do not need to invalidate any code), :167-168 and base/runtime_internals.jl:293-299",
+    source := "comment Compiler/src/bindinginvalidations.jl:100-102 (if this information does not change, we do not need to invalidate any code), :167-168 and base/runtime_internals.jl:293-299",
     status := .proven, prop := ``NoChangeAndForwards, thm := some ``noChangeAndForwards,
     notes := "The runtime queries (walk_binding_partition with binding_access_key, the backedge lists, jl_maybe_reresolve_implicit) are an oracle and are not difftested. What the Binding method does when the key changes has no proven statement (its row is todo)." },
   { id := "compiler-bi-scan-skips", juliaFile := "Compiler/src/bindinginvalidations.jl",
     juliaFns := ["scan_new_method!(method::Method, world::UInt, image_backedges_only::Bool)", "scan_new_methods!(internal_methods::Vector{Any}, world::UInt, image_backedges_only::Bool)"],
     statement := "scan_new_methods! does nothing during incremental precompilation when only image backedges are needed, and otherwise runs scan_new_method! on exactly the Method items of internal_methods, in order; scan_new_method! does nothing for a method without a compressed source, nor for one without image GlobalRefs when only image backedges are needed, and otherwise ends with bit 0x1 of did_scan_source set.",
-    source := "Compiler/src/bindinginvalidations.jl:175-206 (the early returns, their comment, and the final did_scan_source |= 0x1)",
+    source := "Compiler/src/bindinginvalidations.jl:190-336 (the early returns, their comment, and the final did_scan_source |= 0x1)",
     status := .proven, prop := ``ScanSkipsAndEffects, thm := some ``scanSkipsAndEffects,
     notes := "Open, no entry: that bit 0x4 is set exactly when a visited binding changed since the require world (needs a loop invariant over the visits; the heap changes the body makes leave partitions and the require world alone)." }
 ]

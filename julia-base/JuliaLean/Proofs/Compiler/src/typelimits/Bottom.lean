@@ -2,7 +2,7 @@ import JuliaLean.Proofs.Compiler.src.typelattice.Common
 import JuliaLean.Compiler.src.typelimits
 
 /-!
-`Union{}` is the identity of `tmerge`, layer by layer (`Compiler/src/typelimits.jl:450-789`).
+`Union{}` is the identity of `tmerge`, layer by layer (`Compiler/src/typelimits.jl:492-836`).
 -/
 
 namespace JuliaLean.Proofs.Compiler.src.typelimits
@@ -144,7 +144,7 @@ theorem tmergeBottomJLType_proven : TmergeBottomJLType :=
   fun n E t s ht => ⟨jl_left n E t s ht, jl_right n E t s ht⟩
 
 /-- `Union{}` is the identity of `tmerge` on the three lattices a `NativeInterpreter` uses
-(`typeinf_lattice`, `ipo_lattice`, `optimizer_lattice`, `Compiler/src/types.jl:649-651`): for
+(`typeinf_lattice`, `ipo_lattice`, `optimizer_lattice`, `Compiler/src/types.jl:667-669`): for
 every lattice element `x`, `tmerge(𝕃, Union{}, x)` and `tmerge(𝕃, x, Union{})` return `x` itself,
 with no fresh objects and no error, given four steps of fuel (one per layer above
 `PartialsLattice`). -/

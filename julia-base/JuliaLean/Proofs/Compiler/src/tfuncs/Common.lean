@@ -61,7 +61,7 @@ def TfuncSound (L : Lattice) (f : String) : Prop :=
 def integerTy : Val := .datatype "Core.Integer" []
 def stringTy : Val := .datatype "Core.String" []
 
-/-- The `Core` type names the counterexamples reach (`src/jltypes.c:3592-3803`), plus
+/-- The `Core` type names the counterexamples reach (`src/jltypes.c:4398-4608`), plus
 `Integer`, `Int64`, `Bool` and `String`. -/
 def cxNames : List TypeName :=
   [ { name := "Core.Integer", abstract := true, mutable := false, wrapper := integerTy, super := some anyType }

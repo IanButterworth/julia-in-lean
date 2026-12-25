@@ -16,7 +16,7 @@ structure TypeEnvEntry where
 abbrev TypeEnv := List TypeEnvEntry
 
 /--
-Julia source: src/jltypes.c:38-46 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:38-46 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 static int typeenv_has(jl_typeenv_t *env, jl_tvar_t *v) JL_NOTSAFEPOINT
 {
@@ -33,7 +33,7 @@ def typeenvHas (env : TypeEnv) (v : Nat) : Bool :=
   env.any (·.var == v)
 
 /--
-Julia source: src/jltypes.c:48-56 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:48-56 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 static int typeenv_has_ne(jl_typeenv_t *env, jl_tvar_t *v) JL_NOTSAFEPOINT
 {
@@ -266,7 +266,7 @@ end
 
 /-- `jl_has_typevar(t, v)`
 
-Julia source: src/jltypes.c:342-346 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:440-444 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 JL_DLLEXPORT int jl_has_typevar(jl_value_t *t, jl_tvar_t *v) JL_NOTSAFEPOINT
 {
@@ -476,7 +476,7 @@ def egalTypes (n : Nat) (T : Types) (a b : Val) (env : List (Nat × Val)) (names
 
 /-- `jl_egal` on type objects and type parameters.
 
-Julia source: src/julia.h:2083-2102 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/julia.h:2096-2115 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 STATIC_INLINE int jl_egal__unboxed_(const jl_value_t *a JL_MAYBE_UNROOTED, const jl_value_t *b JL_MAYBE_UNROOTED, uintptr_t dtag) JL_NOTSAFEPOINT
 {
@@ -500,7 +500,7 @@ STATIC_INLINE int jl_egal_(const jl_value_t *a JL_MAYBE_UNROOTED, const jl_value
 }
 ```
 
-Julia source: src/builtins.c:283-372 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/builtins.c:288-377 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 JL_DLLEXPORT int jl_egal__bitstag(const jl_value_t *a JL_MAYBE_UNROOTED, const jl_value_t *b JL_MAYBE_UNROOTED, uintptr_t dtag) JL_NOTSAFEPOINT
 {
@@ -594,7 +594,7 @@ JL_DLLEXPORT int jl_egal__bitstag(const jl_value_t *a JL_MAYBE_UNROOTED, const j
 }
 ```
 
-Julia source: src/builtins.c:89-99 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/builtins.c:89-99 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 static int NOINLINE compare_svec(jl_svec_t *a, jl_svec_t *b) JL_NOTSAFEPOINT
 {
@@ -640,7 +640,7 @@ end
 
 /-- `jl_types_struct_equiv`
 
-Julia source: src/builtins.c:263-266 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/builtins.c:268-271 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 JL_DLLEXPORT int jl_types_struct_equiv(jl_value_t *a, jl_value_t *b)
 {
@@ -901,7 +901,7 @@ void jl_compute_field_offsets(jl_datatype_t *st)
 }
 ```
 
-Julia source: src/datatype.c:355-359 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/datatype.c:355-359 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 STATIC_INLINE int jl_is_datatype_make_singleton(jl_datatype_t *d) JL_NOTSAFEPOINT
 {
@@ -939,7 +939,7 @@ def layoutOf (n : Nat) (T : Types) (v : Val) : CM Layout :=
 
 /-- `jl_is_datatype_singleton`: only concrete types have an instance.
 
-Julia source: src/julia.h:1936-1939 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/julia.h:1949-1952 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 STATIC_INLINE int jl_is_datatype_singleton(jl_datatype_t *d) JL_NOTSAFEPOINT
 {
@@ -953,7 +953,7 @@ def isDatatypeSingleton (n : Nat) (T : Types) (v : Val) : CM Bool := do
 
 /-- `jl_isbits`: `isbitstype` requires `isconcretetype`.
 
-Julia source: src/julia.h:1931-1934 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/julia.h:1944-1947 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 STATIC_INLINE int jl_isbits(void *t) JL_NOTSAFEPOINT // corresponding to isbitstype() in julia
 {
@@ -1026,7 +1026,7 @@ def rewrapUnionall_ (t : Val) : Val → Val
 
 /-- `flatten_type_union` of one type; `count_union_components` is the length of the result.
 
-Julia source: src/jltypes.c:634-678 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:727-771 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 static int count_union_components(jl_value_t **types, size_t n, int widen)
 {
@@ -1105,7 +1105,7 @@ def moduleAndName (s : String) : String × String :=
 
 /-- `is_value_param`
 
-Julia source: src/jltypes.c:508-511 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:601-604 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 STATIC_INLINE int is_value_param(jl_value_t *p) JL_NOTSAFEPOINT
 {
@@ -1118,7 +1118,7 @@ def isValueParam (p : Val) : Bool := !p.isType && !p.isTypevar && !p.isVararg
 mutual
 /-- `value_param_cmp`; the only plain values in this model are `Int` and `Symbol`.
 
-Julia source: src/jltypes.c:515-533 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:608-626 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 // order two value type parameters by their type, then by value; 0 if there is
 // no deterministic order
@@ -1153,7 +1153,7 @@ def valueParamCmp (n : Nat) (a b : Val) : CM Int :=
 
 /-- `datatype_name_cmp`
 
-Julia source: src/jltypes.c:535-579 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:628-672 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 // a/b are jl_datatype_t* & not NULL
 static int datatype_name_cmp(jl_value_t *a, jl_value_t *b) JL_NOTSAFEPOINT
@@ -1234,7 +1234,7 @@ end
 
 /-- `union_sort_cmp`; `none` is a removed (`NULL`) slot.
 
-Julia source: src/jltypes.c:581-632 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:674-725 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 // sort singletons first, then DataTypes, then UnionAlls,
 // ties broken alphabetically including module name & type parameters
@@ -1317,7 +1317,7 @@ def unionSortCmp (n : Nat) (T : Types) : Option Val → Option Val → CM Int
 /-- `isort_union`: insertion sort, each element moving left past every element it sorts
 before.
 
-Julia source: src/jltypes.c:681-694 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:774-787 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 static void isort_union(jl_value_t **a, size_t len) JL_NOTSAFEPOINT
 {
@@ -1445,7 +1445,7 @@ def isNestableTypeParam (n : Nat) (T : Types) (t : Val) : CM Bool :=
 
 /-- `jl_valid_type_param`.
 
-Julia source: src/builtins.c:2041-2050 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/builtins.c:2086-2095 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 int jl_valid_type_param(jl_value_t *v)
 {
@@ -1498,7 +1498,7 @@ def newTypevar (name : String) (lb ub : Val) : CM Val := do
 
 /-- `within_typevar`
 
-Julia source: src/jltypes.c:1527-1542 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:1678-1693 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 static int within_typevar(jl_value_t *t, jl_value_t *vlb, jl_value_t *vub) JL_CANSAFEPOINT
 {
@@ -1528,7 +1528,7 @@ def withinTypevar (ops : Ops) (t vlb vub : Val) : CM Bool := do
 
 /-- `extract_wrapper`
 
-Julia source: src/jltypes.c:2192-2205 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:2876-2889 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 static jl_value_t *extract_wrapper(jl_value_t *t JL_PROPAGATES_ROOT) JL_NOTSAFEPOINT JL_GLOBALLY_ROOTED
 {
@@ -1703,7 +1703,7 @@ def maySubstituteUb (n : Nat) (T : Types) (v var : Val) : CM Bool := do
 
 /-- `jl_wrap_Type`: `Type{t}`
 
-Julia source: src/jltypes.c:3268-3292 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:3985-4009 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 jl_typeeq_t *jl_wrap_Type(jl_value_t *t)
 {
@@ -3048,7 +3048,7 @@ def wrapVararg (n : Nat) (T : Types) (ops : Ops) (t N : Option Val) (check : Boo
 
 /-- `jl_type_union`
 
-Julia source: src/jltypes.c:780-829 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:873-922 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 JL_DLLEXPORT jl_value_t *jl_type_union(jl_value_t **ts, size_t n)
 {
@@ -3130,7 +3130,7 @@ def typeUnion (n : Nat) (T : Types) (ops : Ops) (ts : List Val) : CM Val :=
 
 /-- `simple_subtype`; `hasfree` bit 0 is `a`, bit 1 is `b`.
 
-Julia source: src/jltypes.c:696-732 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:789-825 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 int simple_subtype(jl_value_t *a, jl_value_t *b, int hasfree, int isUnion)
 {
@@ -3200,7 +3200,7 @@ def simpleSubtype (n : Nat) (T : Types) (ops : Ops) (a b : Val) (hasfree : Nat) 
 /-- `merge_vararg_unions`: merge `Union{Tuple{}, Tuple{T}, Tuple{T, T, Vararg{T}}}` into
 `Tuple{Vararg{T}}`; `temp` is sorted.
 
-Julia source: src/jltypes.c:734-778 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:827-871 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 // merge Union{Tuple{}, Tuple{T}, Tuple{T, T, Vararg{T}}} into Tuple{Vararg{T}}
 // assumes temp is already sorted by number of type parameters
@@ -3417,7 +3417,7 @@ def typeUnionall (n : Nat) (T : Types) (ops : Ops) (v body : Val) : CM Val :=
 mutual
 /-- `maybe_subtype_of_cache`
 
-Julia source: src/jltypes.c:1440-1462 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:1591-1613 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 static int maybe_subtype_of_cache(jl_value_t *kj, int covariant) JL_NOTSAFEPOINT
 {
@@ -3517,7 +3517,7 @@ void jl_precompute_memoized_dt(jl_datatype_t *dt, int cacheable)
 }
 ```
 
-Julia source: src/jltypes.c:3800-3803 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:4605-4608 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
     // fix some miscomputed values, since we didn't know this was going to be a Tuple in jl_precompute_memoized_dt
     jl_tuple_typename->wrapper = (jl_value_t*)jl_anytuple_type; // remove UnionAll wrappers
@@ -3543,7 +3543,7 @@ end
 
 /-- `has_concrete_supertype`
 
-Julia source: src/jltypes.c:1464-1503 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:1615-1654 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 // compute whether kj might have a supertype which is actually concrete
 static int has_concrete_supertype(jl_value_t *kj) JL_NOTSAFEPOINT
@@ -3612,7 +3612,7 @@ def hasConcreteSupertype (n : Nat) (T : Types) (kj : Val) : CM Bool :=
     | _ => return false
 
 /-- `dt->has_concrete_subtype`. A concrete DataType's value is final after its layout is
-computed (`src/datatype.c:699-708`), so it is read from the recorded or derived layout. Otherwise only the
+computed (`src/datatype.c:715-724`), so it is read from the recorded or derived layout. Otherwise only the
 construction-time rule applies: a Tuple with a value or `Union{}` parameter has no instances.
 
 Julia source: src/jltypes.c:2120-2130 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
@@ -3644,7 +3644,7 @@ def hasConcreteSubtype (n : Nat) (T : Types) (dt : Val) : CM Bool := do
 
 /-- `jl_type_equality_is_identity`
 
-Julia source: src/jltypes.c:1505-1523 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:1656-1674 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 int jl_type_equality_is_identity(jl_value_t *t1, jl_value_t *t2) JL_NOTSAFEPOINT
 {
@@ -3684,7 +3684,7 @@ def typeEqualityIsIdentity (n : Nat) (T : Types) (t1 t2 : Val) : CM Bool := do
 
 /-- `simple_subtype2`: bit 0 is `a <: b`, bit 1 is `b <: a`.
 
-Julia source: src/jltypes.c:831-860 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:924-953 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 static int simple_subtype2(jl_value_t *a, jl_value_t *b, int hasfree, int isUnion) JL_CANSAFEPOINT
 {
@@ -3745,7 +3745,7 @@ def simpleSubtype2 (n : Nat) (T : Types) (ops : Ops) (a b : Val) (hasfree : Nat)
 
 /-- `simple_union`
 
-Julia source: src/jltypes.c:862-934 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:955-1027 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 jl_value_t *simple_union(jl_value_t *a, jl_value_t *b)
 {
@@ -3868,7 +3868,7 @@ def simpleUnion (n : Nat) (T : Types) (ops : Ops) (a b : Val) : CM Val := do
 
 /-- `simple_intersect(a, b, overesi)`
 
-Julia source: src/jltypes.c:936-1050 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: src/jltypes.c:1029-1143 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 jl_value_t *simple_intersect(jl_value_t *a, jl_value_t *b, int overesi)
 {

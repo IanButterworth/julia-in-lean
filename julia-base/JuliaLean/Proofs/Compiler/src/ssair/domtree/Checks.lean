@@ -42,7 +42,7 @@ def smallCFGs12 : List (List (List Int) × List Int) :=
 def slice3 (c : List Int) : List (List (List Int) × List Int) :=
   (cfgsOver (subsetsOf (irange 1 3)) 2).map fun s => (c :: s, [1])
 
-/-- The successor lists `compute_basic_blocks` (Compiler/src/ssair/ir.jl:106-147) can give block
+/-- The successor lists `compute_basic_blocks` (Compiler/src/ssair/ir.jl:109-150) can give block
 `i` of `n`: none (`return`), `[d]` (`goto`, or fall-through when `d = i + 1`), and, when `i < n`,
 `[d, i + 1]` with `d ≠ i + 1` (`GotoIfNot`, or `:enter` with catch block `d`). -/
 def lowerChoices (n i : Nat) : List (List Int) :=
@@ -249,7 +249,7 @@ def naiveOK (blocks : Blocks) : Bool :=
       ids.size == blocks.size && (blockIds blocks).all fun b => I.idomOK b (ids.getD (b - 1).toNat (-7))
 
 /-- The renaming that drops the unreachable blocks and numbers the others in order, as
-`CFGTransformState!` builds it (Compiler/src/ssair/ir.jl:786-795). -/
+`CFGTransformState!` builds it (Compiler/src/ssair/ir.jl:813-822). -/
 def dropUnreachable (blocks : Blocks) : Array Int :=
   let I := domInfo blocks false
   ((blockIds blocks).foldl (fun (acc : List Int × Int) b =>
