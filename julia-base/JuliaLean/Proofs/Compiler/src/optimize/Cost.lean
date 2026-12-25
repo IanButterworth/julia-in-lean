@@ -21,11 +21,23 @@ open JuliaLean JuliaLean.Compiler JuliaLean.Compiler.Optimize
 theorem toNat_toUInt16 (n : Nat) (h : n < 65536) : (n.toUInt16).toNat = n := by
   simp [Nat.toUInt16, UInt16.toNat_ofNat]; omega
 
+/-- `min(b, 0xfe)`. -/
+def minFe (b : UInt8) : UInt8 := if 0xfe < b then 0xfe else b
+
+theorem minFe_toNat (b : UInt8) : (minFe b).toNat = min b.toNat 254 := by
+  unfold minFe
+  split
+  · rename_i h; have h' : 254 < b.toNat := h
+    show 254 = _; omega
+  · rename_i h; have h' : ¬ 254 < b.toNat := h
+    omega
+
 /-- The value `inline_cost_clamp` decodes, for `10 ≤ x ≤ 65535`. -/
 theorem clamp_mid (x : JI) (h1 : 10 ≤ x.val) (h2 : x.val ≤ 65535) :
-    inlineCostClamp x = jlDecodeInliningCost (jlEncodeInliningCost x.val.toNat.toUInt16) := by
+    inlineCostClamp x = jlDecodeInliningCost (minFe (jlEncodeInliningCost x.val.toNat.toUInt16)) := by
   unfold inlineCostClamp
   rw [if_neg (by simp [MAX_INLINE_COST]; omega), if_neg (by simp [MIN_INLINE_COST]; omega)]
+  rfl
 
 theorem clamp_low (x : JI) (h : x.val < 10) : inlineCostClamp x = MIN_INLINE_COST := by
   unfold inlineCostClamp
@@ -39,15 +51,31 @@ theorem clamp_high (x : JI) (h : 65535 < x.val) : inlineCostClamp x = MAX_INLINE
 theorem clamp_mid_val (x : JI) (h1 : 10 ≤ x.val) (h2 : x.val ≤ 65535) :
     (x.val.toNat ≤ 3968 → x.val ≤ (inlineCostClamp x).toNat ∧
       ((inlineCostClamp x).toNat : Int) * 32 ≤ x.val * 33) ∧
-    (3968 < x.val.toNat → (inlineCostClamp x).toNat = 65535) := by
+    (3968 < x.val.toNat → (inlineCostClamp x).toNat = 3968) := by
   rw [clamp_mid x h1 h2]
   have hn := toNat_toUInt16 x.val.toNat (by omega)
+  generalize he : jlEncodeInliningCost x.val.toNat.toUInt16 = b
+  have h254 : b.toNat ≤ 254 → (jlDecodeInliningCost b).toNat ≤ 3968 := by
+    intro hb
+    have := dec_mono b 254 hb
+    rwa [dec_top.1] at this
   constructor
   · intro h
-    have := dec_enc_ge x.val.toNat.toUInt16 (by rw [hn]; exact h)
-    rw [hn] at this; omega
+    have hd := dec_enc_ge x.val.toNat.toUInt16 (by rw [hn]; exact h)
+    rw [hn, he] at hd
+    have hb : b.toNat ≤ 254 := by
+      by_cases h' : b.toNat ≤ 254
+      · exact h'
+      have e : b = 255 := UInt8.toNat_inj.mp (by have := b.toNat_lt; show b.toNat = 255; omega)
+      subst e; rw [dec_top.2] at hd; omega
+    have e : minFe b = b := UInt8.toNat_inj.mp (by rw [minFe_toNat]; omega)
+    rw [e]; omega
   · intro h
-    exact dec_enc_big x.val.toNat.toUInt16 (by rw [hn]; exact h)
+    have hd := dec_enc_big x.val.toNat.toUInt16 (by rw [hn]; exact h)
+    rw [he] at hd
+    have hb : ¬ b.toNat ≤ 254 := fun h' => by have := h254 h'; omega
+    have e : minFe b = 254 := UInt8.toNat_inj.mp (by rw [minFe_toNat]; show _ = 254; omega)
+    rw [e]; exact dec_top.1
 
 /-- `inline_cost_clamp`: the result is in `MIN_INLINE_COST:MAX_INLINE_COST`, the clamp is monotone
 and idempotent, it never lowers a cost in `10:3968` and raises it by at most 1/32 there, and its
@@ -112,33 +140,65 @@ theorem clamp_mono (x y : JI) (h : x ≤ y) : inlineCostClamp x ≤ inlineCostCl
   · rw [clamp_low x hx2]; exact hmin
   rw [clamp_mid x (by omega) (by omega), clamp_mid y (by omega) (by omega)]
   apply dec_mono
-  apply enc_mono
+  rw [minFe_toNat, minFe_toNat]
+  refine (fun h => by omega : _ ≤ _ → _) (enc_mono x.val.toNat.toUInt16 y.val.toNat.toUInt16 ?_)
   rw [u16_le, toNat_toUInt16 _ (by omega), toNat_toUInt16 _ (by omega)]
   omega
 
-theorem clamp_idem (x : JI) : inlineCostClamp (ji (inlineCostClamp x).toNat) = inlineCostClamp x := by
+theorem clamp_idem (x : JI) (hx : x.val ≤ 65535) :
+    inlineCostClamp (ji (inlineCostClamp x).toNat) = inlineCostClamp x := by
+  by_cases hlow : x.val < 10
+  · rw [clamp_low x hlow]; decide
   have hr := clamp_toNat x
   have hv : (ji (inlineCostClamp x).toNat).val = (inlineCostClamp x).toNat :=
     ji_val _ (by omega) (by omega)
   rw [clamp_mid _ (by rw [hv]; omega) (by rw [hv]; omega), hv]
   have e : ((inlineCostClamp x).toNat : Int).toNat.toUInt16 = inlineCostClamp x := by
     apply UInt16.toNat_inj.mp; rw [toNat_toUInt16 _ (by omega)]; omega
-  rw [e]; exact clamp_roundtrip x
+  rw [e, clamp_mid x (by omega) (by omega), enc_dec]
+  have e2 : ∀ b, minFe (minFe b) = minFe b := fun b =>
+    UInt8.toNat_inj.mp (by rw [minFe_toNat, minFe_toNat]; omega)
+  rw [e2]
 
-theorem inlineCostClampSpec_proven : InlineCostClampSpec := by
-  refine ⟨clamp_range, clamp_mono, clamp_idem, ?_, clamp_roundtrip⟩
-  intro x h1 h2
-  exact (clamp_mid_val x h1 (by omega)).1 (by omega)
+/-- The clamp is not idempotent above `MAX_INLINE_COST`: `65536` gives `65535`, and `65535` gives
+the largest finite cost, 3968. -/
+theorem inlineCostClampSpec_refuted : ¬ InlineCostClampSpec := by
+  intro h
+  exact absurd (h.2.2.1 (ji 65536)) (by decide)
+
+/-- `InlineCostClampSpec` with idempotence stated for `x ≤ MAX_INLINE_COST`. -/
+def InlineCostClampOrdinary : Prop :=
+  (∀ x : JI, MIN_INLINE_COST ≤ inlineCostClamp x ∧ inlineCostClamp x ≤ MAX_INLINE_COST) ∧
+  (∀ x y : JI, x ≤ y → inlineCostClamp x ≤ inlineCostClamp y) ∧
+  (∀ x : JI, x.val ≤ 65535 → inlineCostClamp (ji (inlineCostClamp x).toNat) = inlineCostClamp x) ∧
+  (∀ x : JI, 10 ≤ x.val → x.val ≤ 3968 →
+    x.val ≤ (inlineCostClamp x).toNat ∧ ((inlineCostClamp x).toNat : Int) * 32 ≤ x.val * 33) ∧
+  (∀ x : JI, 3968 < x.val → x.val ≤ 65535 → (inlineCostClamp x).toNat = 3968) ∧
+  (∀ x : JI, 65535 < x.val → inlineCostClamp x = MAX_INLINE_COST) ∧
+  (∀ x : JI, jlDecodeInliningCost (jlEncodeInliningCost (inlineCostClamp x)) = inlineCostClamp x)
+
+theorem inlineCostClampOrdinary_proven : InlineCostClampOrdinary := by
+  refine ⟨clamp_range, clamp_mono, clamp_idem, ?_, ?_, clamp_high, clamp_roundtrip⟩
+  · intro x h1 h2
+    exact (clamp_mid_val x h1 (by omega)).1 (by omega)
+  · intro x h1 h2
+    exact (clamp_mid_val x (by omega) h2).2 (by omega)
 
 /-- A finite cost below `MAX_INLINE_COST` is never clamped to `MAX_INLINE_COST`, the marker for
 "never inline" (`is_inlineable(src) = inlining_cost(src) != MAX_INLINE_COST`). -/
 def ClampFiniteStaysFinite : Prop :=
   ∀ x : JI, x.val < 65535 → inlineCostClamp x ≠ MAX_INLINE_COST
 
-/-- The 8-bit encoding has no finite value above 3968, so `3969` is clamped to `MAX_INLINE_COST`. -/
-theorem clampFiniteStaysFinite_refuted : ¬ ClampFiniteStaysFinite := by
-  intro h
-  exact h (ji 3969) (by decide) (by decide)
+/-- The 8-bit encoding has no finite value above 3968, so a larger finite cost is clamped to 3968. -/
+theorem clampFiniteStaysFinite_proven : ClampFiniteStaysFinite := by
+  intro x hx e
+  have e' : (inlineCostClamp x).toNat = 65535 := by rw [e]; rfl
+  by_cases hlow : x.val < 10
+  · rw [clamp_low x hlow] at e; exact absurd e (by decide)
+  have h := clamp_mid_val x (by omega) (by omega)
+  by_cases h3 : x.val.toNat ≤ 3968
+  · have := h.1 h3; omega
+  · have := h.2 (by omega); omega
 
 /-! ## `statement_cost` -/
 
@@ -244,13 +304,11 @@ theorem callCost_bounds (B : Int) (hB20 : 20 ≤ B) (hBm : B ≤ 2 ^ 63 - 1) (p 
     · cases h; rw [k20]; omega
   | builtin kind tfuncCost =>
     intro hc h
-    simp only [UNKNOWN_CALL_COST] at h
-    have leaf : ∀ w : JI, (match tfuncCost with | none => (pure (ji 20) : Jl JI) | some k => pure k) = .ok w →
-        0 ≤ w.val ∧ w.val ≤ B := by
-      intro w hw
+    dsimp only at h
+    have leaf : 0 ≤ (tfuncCost.getD UNKNOWN_CALL_COST).val ∧ (tfuncCost.getD UNKNOWN_CALL_COST).val ≤ B := by
       cases tfuncCost with
-      | none => cases hw; rw [k20]; omega
-      | some k => cases hw; simp only [CalleeIn, CostIn] at hc; exact hc
+      | none => show 0 ≤ (ji 20).val ∧ (ji 20).val ≤ B; rw [k20]; omega
+      | some k => exact hc
     split at h
     · split at h
       · cases h; rw [k0]; omega
@@ -267,15 +325,14 @@ theorem callCost_bounds (B : Int) (hB20 : 20 ≤ B) (hBm : B ≤ 2 ^ 63 - 1) (p 
         · rw [k5]; omega
         · exact ⟨hp0, hp⟩
       split at h
-      · revert h
-        cases argAt c 3 with
-        | error e => intro h; cases h
-        | ok a =>
-          simp only [bind, Except.bind]
-          split
-          · intro h; cases h; rw [k1]; omega
-          · exact leaf v
-      · exact leaf v h
+      · rcases bind_ite _ _ _ _ _ h with e | e <;> subst e
+        · rw [k1]; omega
+        · exact leaf
+      split at h
+      · rcases bind_ite _ _ _ _ _ h with e | e <;> subst e
+        · exact leaf
+        · exact sel_bound B p hp0 hp _
+      · cases h; exact leaf
     · cases h; exact sel_bound B p hp0 hp _
   | other =>
     intro _ h
@@ -437,18 +494,6 @@ def StatementCostNoThrowOrdinary : Prop :=
   ∀ (p : JI) (e : SExpr) (line : Int), Supplied e → TypeassertBinary e →
     ∃ v, statementCost p e line = .ok v
 
-/-- `Core.typeassert(x)`: the callee and one argument. -/
-def typeassertOneArg : CallFacts :=
-  { c0 := .builtin .typeassert (some (ji 4)), ftypIntrinsic := false, fargSSA := false,
-    defRecoverable := false, c1 := .other, nargs := 2,
-    args := [some ⟨true, false, true, false⟩], retBottom := true }
-
-theorem statementCostNoThrow_refuted : ¬ StatementCostNoThrow := by
-  intro h
-  have ⟨v, hv⟩ := h (ji 1000) (.call typeassertOneArg) 2 ⟨rfl, by decide⟩
-  have : statementCost (ji 1000) (.call typeassertOneArg) 2 = .error .boundsError := by decide
-  rw [this] at hv; cases hv
-
 theorem argAt_ok (c : CallFacts) (hs : c.args.length + 1 = c.nargs ∧ ∀ a ∈ c.args, a.isSome = true)
     (i : Nat) (h1 : 2 ≤ i) (h2 : i ≤ c.nargs) : ∃ a, argAt c i = .ok a := by
   unfold argAt
@@ -481,14 +526,11 @@ theorem div2_ok (a : JI) : ∃ v, JInt.div (a - ji 1) (ji 2) = .ok v := by
   exact ⟨_, rfl⟩
 
 theorem callCost_ok (p : JI) (c : CallFacts)
-    (hs : c.args.length + 1 = c.nargs ∧ ∀ a ∈ c.args, a.isSome = true)
-    (ht : ∀ t, resolveCallee c = .builtin .typeassert t → 3 ≤ c.nargs) (line : Int) :
+    (hs : c.args.length + 1 = c.nargs ∧ ∀ a ∈ c.args, a.isSome = true) (line : Int) :
     ∃ v, statementCost p (.call c) line = .ok v := by
   simp only [statementCost]
-  revert ht
   cases resolveCallee c with
   | intrinsic assigned minarg maxarg cost llvmcall =>
-    intro _
     dsimp only
     split
     · split
@@ -505,10 +547,7 @@ theorem callCost_ok (p : JI) (c : CallFacts)
       · exact ⟨_, rfl⟩
     · exact ⟨_, rfl⟩
   | builtin kind tfuncCost =>
-    intro ht
     dsimp only
-    have leaf : ∃ w, (match tfuncCost with | none => (pure UNKNOWN_CALL_COST : Jl JI) | some k => pure k) = .ok w := by
-      cases tfuncCost <;> exact ⟨_, rfl⟩
     split
     · split
       · exact ⟨_, rfl⟩
@@ -522,55 +561,46 @@ theorem callCost_ok (p : JI) (c : CallFacts)
       · have ⟨a, ha⟩ := argAt_ok c hs 2 (by omega) (by omega)
         simp only [ha, bind, Except.bind]; exact ⟨_, rfl⟩
       split
-      · rename_i hk
-        have h3 := ht tfuncCost (by simp at hk; rw [hk])
-        have ⟨a, ha⟩ := argAt_ok c hs 3 (by omega) h3
-        simp only [ha, bind, Except.bind]
-        split
-        · exact ⟨_, rfl⟩
-        · exact leaf
-      · exact leaf
+      · have ⟨a, ha⟩ := argAt_ok c hs 3 (by omega) (by omega)
+        simp only [ha, bind, Except.bind]; exact ⟨_, rfl⟩
+      split
+      · have ⟨a, ha⟩ := argAt_ok c hs 3 (by omega) (by omega)
+        simp only [ha, bind, Except.bind]; exact ⟨_, rfl⟩
+      · exact ⟨_, rfl⟩
     · exact ⟨_, rfl⟩
-  | other => intro _; dsimp only; exact ⟨_, rfl⟩
+  | other => dsimp only; exact ⟨_, rfl⟩
 
-theorem statementCostNoThrowOrdinary_proven : StatementCostNoThrowOrdinary := by
+theorem statementCostNoThrow_proven : StatementCostNoThrow := by
   intro p e
   induction e with
-  | call c => intro line hs ht; exact callCost_ok p c hs ht line
+  | call c => intro line hs; exact callCost_ok p c hs line
   | assignExpr g rhs ih =>
-    intro line hs ht
-    have ⟨w, hw⟩ := ih (-1) hs ht
+    intro line hs
+    have ⟨w, hw⟩ := ih (-1) hs
     simp only [statementCost, hw, bind, Except.bind]
     exact ⟨_, rfl⟩
-  | _ => intro _ _ _; exact ⟨_, rfl⟩
+  | _ => intro _ _; exact ⟨_, rfl⟩
+
+theorem statementCostNoThrowOrdinary_proven : StatementCostNoThrowOrdinary :=
+  fun p e line hs _ => statementCostNoThrow_proven p e line hs
 
 /-! ## `llvmcall` -/
 
 /-- An `llvmcall` whose argument count is within its `T_IFUNC` arity is charged its table cost:
 the `f === Intrinsics.llvmcall` test returns `cost` before the argument loop, because argextype
-"will crash" on the malformed IR an llvmcall holds (Compiler/src/optimize.jl:1871-1873). The arity
-test is read as the mathematical `minarg + 1 <= nargs <= maxarg + 1`. -/
+"will crash" on the malformed IR an llvmcall holds (Compiler/src/optimize.jl:1871-1873). -/
 def LlvmcallTableCost : Prop :=
   ∀ (p : JI) (c : CallFacts) (line : Int) (minarg maxarg cost : JI),
     resolveCallee c = .intrinsic true minarg maxarg cost true →
     minarg.val + 1 ≤ c.nargs → (c.nargs : Int) ≤ maxarg.val + 1 →
     statementCost p (.call c) line = .ok cost
 
-/-- `llvmcall(ir, rt, at, x)`: arity 3 to `INT_INF`, table cost 10. -/
-def llvmcallCall : CallFacts :=
-  { c0 := .intrinsic true (ji 3) (JInt.typemax .i64) (ji 10) true, ftypIntrinsic := false,
-    fargSSA := false, defRecoverable := false, c1 := .other, nargs := 5, args := [none, none, none, none],
-    retBottom := false }
-
-/-- `maxarg + 1` wraps to `typemin(Int)` for `maxarg = INT_INF`, so the arity test fails and every
-llvmcall costs `UNKNOWN_CALL_COST` (20). -/
-theorem llvmcallTableCost_refuted : ¬ LlvmcallTableCost := by
-  intro h
-  have := h (ji 1000) llvmcallCall 1 (ji 3) (JInt.typemax .i64) (ji 10) rfl (by decide) (by decide)
-  have e : statementCost (ji 1000) (.call llvmcallCall) 1 = .ok (ji 20) := by decide
-  rw [e] at this
-  exact absurd this (by decide)
-
+/-- The arity test compares `nargs - 1`, so `maxarg = INT_INF` does not wrap. -/
+theorem llvmcallTableCost_proven : LlvmcallTableCost := by
+  intro p c line minarg maxarg cost hr h1 h2
+  simp only [statementCost, hr]
+  rw [if_pos trivial, if_pos ⟨by omega, by omega⟩, if_pos (Or.inr (Or.inr trivial))]
+  rfl
 
 /-! ## The cost of a body -/
 
@@ -963,7 +993,7 @@ theorem costModelOrderIndependent_proven : CostModelOrderIndependent := by
 
 /-! ## The threshold logic of `inline_cost_model(interp, result, inline_flag, ir)` -/
 
-/-- Parameters in the range where no threshold sum wraps. -/
+/-- Parameters in the range where no threshold sum saturates. -/
 def ParamsOK (p : CostParams) : Prop :=
   0 ≤ p.inline_cost_threshold.val ∧ p.inline_cost_threshold.val ≤ 2 ^ 56 ∧
   0 ≤ p.inline_tupleret_bonus.val ∧ p.inline_tupleret_bonus.val ≤ 2 ^ 56 ∧
@@ -971,6 +1001,19 @@ def ParamsOK (p : CostParams) : Prop :=
 
 theorem mul_val_of (a b : JI) (h1 : -(2 ^ 63 : Int) ≤ a.val * b.val) (h2 : a.val * b.val ≤ 2 ^ 63 - 1) :
     (a * b).val = a.val * b.val := wrap64_of _ h1 h2
+
+/-- On non-negative inputs without overflow, `times_saturate` is the product. -/
+theorem ts_val_small (a b : JI) (ha : 0 ≤ a.val) (hb : 0 ≤ b.val) (h : a.val * b.val ≤ 2 ^ 63 - 1) :
+    (timesSaturate a b).val = a.val * b.val := by
+  have htm : (JInt.typemax .i64).val = 2 ^ 63 - 1 := by decide
+  have h0 : 0 ≤ a.val * b.val := Int.mul_nonneg ha hb
+  unfold timesSaturate
+  by_cases hz : a.val = 0
+  · rw [if_pos (Or.inl hz)]; exact mul_val_of _ _ (by omega) h
+  · rw [if_pos (Or.inr ?_)]
+    · exact mul_val_of _ _ (by omega) h
+    · rw [htm, Int.tdiv_eq_ediv_of_nonneg (by decide), Int.le_ediv_iff_mul_le (by omega), Int.mul_comm]
+      exact h
 
 theorem threshold_val (p : CostParams) (hp : ParamsOK p) (r : ResultFacts) (di : Bool) :
     (costThreshold p r di).val = p.inline_cost_threshold.val +
@@ -981,32 +1024,33 @@ theorem threshold_val (p : CostParams) (hp : ParamsOK p) (r : ResultFacts) (di :
   have ⟨d0, d1, b0, b1, _, _⟩ := hp
   have k19 : (ji 19).val = 19 := ji_val 19 (by decide) (by decide)
   have k4 : (ji 4).val = 4 := ji_val 4 (by decide) (by decide)
-  have m19 : (ji 19 * p.inline_cost_threshold).val = 19 * p.inline_cost_threshold.val := by
-    rw [mul_val_of _ _ (by rw [k19]; omega) (by rw [k19]; omega), k19]
-  have m4 : (ji 4 * p.inline_cost_threshold).val = 4 * p.inline_cost_threshold.val := by
-    rw [mul_val_of _ _ (by rw [k4]; omega) (by rw [k4]; omega), k4]
+  have m19 : (timesSaturate (ji 19) p.inline_cost_threshold).val = 19 * p.inline_cost_threshold.val := by
+    rw [ts_val_small _ _ (by rw [k19]; omega) d0 (by rw [k19]; omega), k19]
+  have m4 : (timesSaturate (ji 4) p.inline_cost_threshold).val = 4 * p.inline_cost_threshold.val := by
+    rw [ts_val_small _ _ (by rw [k4]; omega) d0 (by rw [k4]; omega), k4]
   unfold costThreshold
   dsimp only
-  have s1 : (if r.tupleRet = true then p.inline_cost_threshold + p.inline_tupleret_bonus
+  have s1 : (if r.tupleRet = true then plusSaturate p.inline_cost_threshold p.inline_tupleret_bonus
       else p.inline_cost_threshold).val =
       p.inline_cost_threshold.val + (if r.tupleRet then p.inline_tupleret_bonus.val else 0) := by
     split
-    · rw [add_val_of _ _ (by omega) (by omega)]
+    · rw [ps_val_small _ _ (by omega) (by omega) (by omega)]
     · omega
-  generalize hA : (if r.tupleRet = true then p.inline_cost_threshold + p.inline_tupleret_bonus
+  generalize hA : (if r.tupleRet = true then plusSaturate p.inline_cost_threshold p.inline_tupleret_bonus
       else p.inline_cost_threshold) = A at s1
   have hA0 : 0 ≤ A.val ∧ A.val ≤ 2 ^ 57 := by
     rw [s1]; split <;> omega
-  have s2 : (if di = true then A + ji 19 * p.inline_cost_threshold else A).val =
+  have s2 : (if di = true then plusSaturate A (timesSaturate (ji 19) p.inline_cost_threshold) else A).val =
       A.val + (if di then 19 * p.inline_cost_threshold.val else 0) := by
     split
-    · rw [add_val_of _ _ (by rw [m19]; omega) (by rw [m19]; omega), m19]
+    · rw [ps_val_small _ _ (by omega) (by rw [m19]; omega) (by rw [m19]; omega), m19]
     · omega
-  generalize hB : (if di = true then A + ji 19 * p.inline_cost_threshold else A) = B at s2
+  generalize hB : (if di = true then plusSaturate A (timesSaturate (ji 19) p.inline_cost_threshold)
+      else A) = B at s2
   have hB0 : 0 ≤ B.val ∧ B.val ≤ 2 ^ 57 + 19 * 2 ^ 56 := by
     rw [s2]; split <;> omega
   split
-  · rw [add_val_of _ _ (by rw [m4]; omega) (by rw [m4]; omega), m4, s2, s1]
+  · rw [ps_val_small _ _ (by omega) (by rw [m4]; omega) (by rw [m4]; omega), m4, s2, s1]
     try omega
   · rw [s2, s1]
     try omega
@@ -1094,10 +1138,10 @@ theorem inlineCostModelDeclared_proven : InlineCostModelDeclared := by
       | (subst hy; exact u16_le_max _)
       | (rw [hcf1] at hx; rw [hcf0] at hy; cases hx; cases hy; exact hanti)
 
-/-- With `inline_cost_threshold = 2^59`, `cost_threshold += 19*default` wraps to a negative
-threshold, so an `@inline` declaration makes every body uninlineable. Recorded as a lead only. -/
-theorem threshold_wraps :
-    (costThreshold ⟨ji (2 ^ 59), ji 0, ji 0⟩ ⟨true, true, false, false, false, false, ""⟩ true).val < 0 := by
+/-- With `inline_cost_threshold = 2^59` the `@inline` threshold saturates at `typemax(Int)`. -/
+theorem threshold_saturates :
+    costThreshold ⟨ji (2 ^ 59), ji 0, ji 0⟩ ⟨true, true, false, false, false, false, ""⟩ true =
+      JInt.typemax .i64 := by
   decide
 
 /-- The threshold adjustments only add non-negative amounts (`inline_tupleret_bonus`,
@@ -1107,13 +1151,16 @@ def ThresholdAtLeastDefault : Prop :=
     0 ≤ p.inline_cost_threshold.val → 0 ≤ p.inline_tupleret_bonus.val →
     p.inline_cost_threshold.val ≤ (costThreshold p r di).val
 
-/-- `inline_cost_threshold = typemax(Int)` (what GPUCompiler sets to force inlining, per
-JuliaLang/julia#60121) with the default `inline_tupleret_bonus = 250`: a method returning a
-non-concrete `Tuple` gets the threshold `typemax(Int) + 250`, which wraps to a negative number. -/
-theorem thresholdAtLeastDefault_refuted : ¬ ThresholdAtLeastDefault := by
-  intro h
-  have := h ⟨JInt.typemax .i64, ji 1000, ji 250⟩ ⟨true, true, false, false, true, false, "f"⟩ false
-    (by decide) (by decide)
-  exact absurd this (by decide)
+/-- Each adjustment is a `plus_saturate`, which is never below its first argument. This covers
+`inline_cost_threshold = typemax(Int)`, what GPUCompiler sets to force inlining
+(JuliaLang/julia#60121). -/
+theorem thresholdAtLeastDefault_proven : ThresholdAtLeastDefault := by
+  intro p r di _ _
+  have step : ∀ (b : Prop) [Decidable b] (x y : JI), x.val ≤ (if b then plusSaturate x y else x).val := by
+    intro b _ x y; split
+    · exact ps_ge_left x y
+    · exact Int.le_refl _
+  unfold costThreshold
+  exact Int.le_trans (step _ _ _) (Int.le_trans (step _ _ _) (step _ _ _))
 
 end JuliaLean.Proofs.Compiler.src.optimize

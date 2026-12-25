@@ -36,7 +36,7 @@ Modelling choices:
   the shape of `specTypes`, the return type tests, the method's module and name) are inputs
   (`ResultFacts`).
 
-All sources are at master `f755f49a9e41380d7da126b3c1db9fe7f83dd027`.
+All sources are at master `fde6b21ac586989298989da029d63d1825c4ae6a`.
 -/
 
 namespace JuliaLean.Compiler.Optimize
@@ -54,11 +54,9 @@ def jmax (x y : JI) : JI := if y.val < x.val then x else y
 
 /-! ## Constants
 
-Julia source: Compiler/src/optimize.jl:11-71
+Julia source: Compiler/src/optimize.jl:7-64
 ```julia
-const SLOT_STATICUNDEF  = 1 # slot might be used before it is defined (structurally)
 const SLOT_ASSIGNEDONCE = 16 # slot is assigned to only once
-const SLOT_USEDUNDEF    = 32 # slot has uses that might raise UndefVarError
 
 const IR_FLAG_NULL        = zero(UInt32)
 const IR_FLAG_INBOUNDS    = one(UInt32) << 0
@@ -76,7 +74,6 @@ const IR_FLAG_NOUB        = one(UInt32) << 10
 #const IR_FLAG_CONSISTENTOVERLAY = one(UInt32) << 12
 const IR_FLAG_NORTCALL = one(UInt32) << 13
 const IR_FLAG_RESET_SAFE = one(UInt32) << 14
-# Reserved: one(UInt32) << 15 used for RSIIMO below
 const IR_FLAG_REFINED     = one(UInt32) << 16
 const IR_FLAG_UNUSED      = one(UInt32) << 17
 const IR_FLAG_EFIIMO      = one(UInt32) << 18
@@ -98,9 +95,7 @@ const IR_FLAGS_NEEDS_EA = IR_FLAG_EFIIMO | IR_FLAG_INACCESSIBLEMEM_OR_ARGMEM
 `IR_FLAG_INBOUNDS 0x01` and `IR_FLAG_RESET_SAFE (1 << 14)` (src/julia_internal.h:2842-2844)
 and `NUM_IR_FLAGS 3` (src/julia.h:379). -/
 
-def SLOT_STATICUNDEF : UInt8 := 1
 def SLOT_ASSIGNEDONCE : UInt8 := 16
-def SLOT_USEDUNDEF : UInt8 := 32
 
 def IR_FLAG_NULL : UInt32 := 0
 def IR_FLAG_INBOUNDS : UInt32 := (1 : UInt32) <<< 0
@@ -414,15 +409,17 @@ function inline_cost_clamp(x::Int)
     x > MAX_INLINE_COST && return MAX_INLINE_COST
     x < MIN_INLINE_COST && return MIN_INLINE_COST
     x = ccall(:jl_encode_inlining_cost, UInt8, (InlineCostType,), x)
-    x = ccall(:jl_decode_inlining_cost, InlineCostType, (UInt8,), x)
+    x = ccall(:jl_decode_inlining_cost, InlineCostType, (UInt8,), min(x, 0xfe)) # 0xff means never inline
     return x
 end
 ```
-The `ccall` converts `x`, now in `10:65535`, to `UInt16` exactly. -/
+The first `ccall` converts `x`, now in `10:65535`, to `UInt16` exactly. -/
 def inlineCostClamp (x : JI) : UInt16 :=
   if x.val > (MAX_INLINE_COST.toNat : Int) then MAX_INLINE_COST
   else if x.val < (MIN_INLINE_COST.toNat : Int) then MIN_INLINE_COST
-  else jlDecodeInliningCost (jlEncodeInliningCost x.val.toNat.toUInt16)
+  else
+    let b := jlEncodeInliningCost x.val.toNat.toUInt16
+    jlDecodeInliningCost (if 0xfe < b then 0xfe else b)
 
 /-- `is_declared_inline`; `methodError` on a source that is not `MaybeCompressed`.
 
@@ -503,22 +500,28 @@ def srcInliningPolicyMI (defIsMethod hasGenerator mayInvokeGenerator : Bool) (sr
 
 /-! ## The cost of a statement -/
 
-/-- `plus_saturate(x::Int, y::Int) = max(x, y, x+y)`
+/-- `plus_saturate` and `times_saturate`. `typemax(Int) ÷ x` truncates and cannot fail for
+`x ≠ 0`.
 
-Julia source: Compiler/src/optimize.jl:1787-1788
+Julia source: Compiler/src/optimize.jl:1836-1838
 ```julia
-# saturating sum (inputs are non-negative), prevents overflow with typemax(Int) below
+# saturating sum and product (inputs are non-negative), prevents overflow with typemax(Int)
 plus_saturate(x::Int, y::Int) = max(x, y, x+y)
+times_saturate(x::Int, y::Int) = x == 0 || y <= typemax(Int) ÷ x ? x * y : typemax(Int)
 ```
 -/
 def plusSaturate (x y : JI) : JI := jmax (jmax x y) (x + y)
+
+def timesSaturate (x y : JI) : JI :=
+  if x.val = 0 ∨ y.val ≤ (JInt.typemax .i64).val.tdiv x.val then x * y else JInt.typemax .i64
 
 /-- The builtins `statement_cost` names, by identity. -/
 inductive BuiltinKind where
   | getfield | tuple | getglobal
   | memoryrefget | constMemoryrefget | memoryrefIsassigned
   | memoryrefset | memoryrefunset
-  | typeassert | invoke | other
+  | unsafeMemoryrefload | unsafeMemoryrefstore
+  | typeassert | applyIterate | invoke | other
   deriving Repr, DecidableEq, Inhabited
 
 /-- `f = singleton_type(ftyp)` as `statement_cost` classifies it.
@@ -526,8 +529,7 @@ inductive BuiltinKind where
 * `intrinsic assigned minarg maxarg cost llvmcall`: an `IntrinsicFunction`; `assigned` is
   `isassigned(T_IFUNC, iidx)`, and when it is, `(minarg, maxarg)` are the first two entries of
   `T_IFUNC[iidx]` and `cost` is `T_IFUNC_COST[iidx]`; `llvmcall` is `f === Intrinsics.llvmcall`.
-  `maxarg` is an `Int` and may be `INT_INF = typemax(Int)` (Compiler/src/tfuncs.jl:52), so
-  `maxarg + 1` wraps.
+  `maxarg` is an `Int` and may be `INT_INF = typemax(Int)` (Compiler/src/tfuncs.jl:52).
 * `builtin kind tfuncCost`: a `Builtin`; `tfuncCost` is `T_FFUNC_COST[find_tfunc(f)]`, or
   `none` when `find_tfunc(f) === nothing`.
 * `other`: anything else (`nothing` included). -/
@@ -542,12 +544,14 @@ inductive Callee where
 * `constConcrete`: with `aty = widenconditional(argextype(a, ...))`,
   `aty isa Const && isconcretedispatch(widenconst_split(aty))`;
 * `known`: `isknowntype(argextype(a, ...))`;
-* `constType`: `isconstType(argextype_widened(a, ...))`. -/
+* `constType`: `isconstType(argextype_widened(a, ...))`;
+* `builtinFn`: with `fa = singleton_type(argextype(a, ...))`, `isa(fa, Builtin) && fa !== invoke`. -/
 structure ArgFacts where
   dispatchelem : Bool
   constConcrete : Bool
   known : Bool
   constType : Bool
+  builtinFn : Bool
   deriving Repr, Inhabited
 
 /-- The answers `statement_cost` reads about a `:call` statement `ex`.
@@ -645,7 +649,7 @@ function statement_cost(ex::Expr, line::Int, src::Union{CodeInfo, IRCode}, sptyp
             if isassigned(T_IFUNC, iidx)
                 minarg, maxarg, = T_IFUNC[iidx]
                 nargs = length(ex.args)
-                if minarg + 1 <= nargs <= maxarg + 1
+                if minarg <= nargs - 1 <= maxarg
                     # (comment)
                     cost = T_IFUNC_COST[iidx]
                     if cost == 0 || nargs < 3 || f === Intrinsics.llvmcall
@@ -675,17 +679,23 @@ function statement_cost(ex::Expr, line::Int, src::Union{CodeInfo, IRCode}, sptyp
             if f === Core.getfield || f === Core.tuple || f === Core.getglobal
                 # (comment)
                 return 0
-            elseif (f === Core.memoryrefget || f === Core.const_memoryrefget || f === Core.memoryref_isassigned) && length(ex.args) >= 3
+            elseif (f === Core.memoryrefget || f === Core.const_memoryrefget || f === Core.memoryref_isassigned || f === Core.unsafe_memoryrefload) && length(ex.args) >= 3
                 atyp = argextype(ex.args[2], src, sptypes)
                 return isknowntype(atyp) ? 1 : params.inline_nonleaf_penalty
-            elseif f === Core.memoryrefset! && length(ex.args) >= 3
+            elseif (f === Core.memoryrefset! || f === Core.unsafe_memoryrefstore!) && length(ex.args) >= 3
                 atyp = argextype(ex.args[2], src, sptypes)
                 return isknowntype(atyp) ? 5 : params.inline_nonleaf_penalty
             elseif f === Core.memoryrefunset! && length(ex.args) >= 3
                 atyp = argextype(ex.args[2], src, sptypes)
                 return isknowntype(atyp) ? 5 : params.inline_nonleaf_penalty
-            elseif f === typeassert && isconstType(argextype_widened(ex.args[3], src, sptypes))
+            elseif f === typeassert && length(ex.args) == 3 && isconstType(argextype_widened(ex.args[3], src, sptypes))
                 return 1
+            elseif f === Core._apply_iterate && length(ex.args) >= 3
+                fa = singleton_type(argextype(ex.args[3], src, sptypes))
+                if !isa(fa, Builtin) || fa === invoke
+                    extyp = line == -1 ? Any : argextype(SSAValue(line), src, sptypes)
+                    return extyp === Union{} ? 0 : params.inline_nonleaf_penalty
+                end
             end
             fidx = find_tfunc(f)
             if fidx === nothing
@@ -736,7 +746,7 @@ def statementCost (penalty : JI) : SExpr → Int → Jl JI
     | .intrinsic assigned minarg maxarg cost llvmcall =>
       if assigned then
         let nargs : Int := c.nargs
-        if (minarg + ji 1).val ≤ nargs ∧ nargs ≤ (maxarg + ji 1).val then
+        if minarg.val ≤ nargs - 1 ∧ nargs - 1 ≤ maxarg.val then
           if cost.val == 0 ∨ nargs < 3 ∨ llvmcall then return cost
           match ← intrinsicConstCount c (c.nargs - 1) 2 0 with
           | none => return cost
@@ -747,19 +757,21 @@ def statementCost (penalty : JI) : SExpr → Int → Jl JI
       else return UNKNOWN_CALL_COST
     | .builtin kind tfuncCost =>
       if kind != .invoke then
-        if kind == .getfield ∨ kind == .tuple ∨ kind == .getglobal then return ji 0
-        if (kind == .memoryrefget ∨ kind == .constMemoryrefget ∨ kind == .memoryrefIsassigned) ∧
-            c.nargs ≥ 3 then
+        let table := tfuncCost.getD UNKNOWN_CALL_COST
+        if kind == .getfield ∨ kind == .tuple ∨ kind == .getglobal then pure (ji 0)
+        else if (kind == .memoryrefget ∨ kind == .constMemoryrefget ∨ kind == .memoryrefIsassigned ∨
+            kind == .unsafeMemoryrefload) ∧ c.nargs ≥ 3 then
           return if (← argAt c 2).known then ji 1 else penalty
-        if kind == .memoryrefset ∧ c.nargs ≥ 3 then
+        else if (kind == .memoryrefset ∨ kind == .unsafeMemoryrefstore) ∧ c.nargs ≥ 3 then
           return if (← argAt c 2).known then ji 5 else penalty
-        if kind == .memoryrefunset ∧ c.nargs ≥ 3 then
+        else if kind == .memoryrefunset ∧ c.nargs ≥ 3 then
           return if (← argAt c 2).known then ji 5 else penalty
-        if kind == .typeassert then
-          if (← argAt c 3).constType then return ji 1
-        match tfuncCost with
-        | none => return UNKNOWN_CALL_COST
-        | some k => return k
+        else if kind == .typeassert ∧ c.nargs = 3 then
+          return if (← argAt c 3).constType then ji 1 else table
+        else if kind == .applyIterate ∧ c.nargs ≥ 3 then
+          let bottom := if line == -1 then false else c.retBottom
+          return if (← argAt c 3).builtinFn then table else if bottom then ji 0 else penalty
+        else pure table
       else
         let bottom := if line == -1 then false else c.retBottom
         return if bottom then ji 0 else penalty
@@ -916,10 +928,10 @@ structure ResultFacts where
 def costThreshold (p : CostParams) (r : ResultFacts) (declaredInline : Bool) : JI :=
   let default := p.inline_cost_threshold
   let t := default
-  let t := if r.tupleRet then t + p.inline_tupleret_bonus else t
-  let t := if declaredInline then t + ji 19 * default else t
+  let t := if r.tupleRet then plusSaturate t p.inline_tupleret_bonus else t
+  let t := if declaredInline then plusSaturate t (timesSaturate (ji 19) default) else t
   let t := if r.moduleIsTop ∧ (r.name == "iterate" ∨ r.name == "unsafe_convert" ∨ r.name == "cconvert")
-    then t + ji 4 * default else t
+    then plusSaturate t (timesSaturate (ji 4) default) else t
   t
 
 /-- `stmts` and `blockFirst` describe `ir` as for `inlineCostModel`. The assertion
@@ -960,17 +972,17 @@ function inline_cost_model(interp::AbstractInterpreter, result::InferenceResult,
         params = OptimizationParams(interp)
         cost_threshold = default = params.inline_cost_threshold
         if ⊑(optimizer_lattice(interp), rt, Tuple) && !isconcretetype(widenconst(rt))
-            cost_threshold += params.inline_tupleret_bonus
+            cost_threshold = plus_saturate(cost_threshold, params.inline_tupleret_bonus)
         end
         # if the method is declared as `@inline`, increase the cost threshold 20x
         if declared_inline
-            cost_threshold += 19*default
+            cost_threshold = plus_saturate(cost_threshold, times_saturate(19, default))
         end
         # a few functions get special treatment
         if def.module === _topmod(def.module)
             name = def.name
             if name === :iterate || name === :unsafe_convert || name === :cconvert
-                cost_threshold += 4*default
+                cost_threshold = plus_saturate(cost_threshold, times_saturate(4, default))
             end
         end
         return inline_cost_model(ir, params, cost_threshold)
