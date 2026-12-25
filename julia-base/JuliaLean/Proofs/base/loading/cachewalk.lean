@@ -454,6 +454,12 @@ theorem allOkIn_pure_bind (o : LOps X Y E D CI CF V) {α β : Type} {a : α} {k 
     {Q : β → Prop} (h : AllOkIn I o (k a) Q) : AllOkIn I o (pure a >>= k) Q := by
   rw [pure_bind]; exact h
 
+theorem allOkIn_andM (o : LOps X Y E D CI CF V) {a : Bool} {y : LM o Bool} (h : Keeps I o y) :
+    Keeps I o (pure a <&&> y) := by
+  cases a
+  · exact allOkIn_pure_bind o (allOkIn_pure o trivial)
+  · exact allOkIn_pure_bind o h
+
 theorem allOkIn_getW (o : LOps X Y E D CI CF V) : AllOkIn I o (getW o) I := by
   intro s r s' hs hr
   have hr' : (some (.ok s, s) : Option (Except (LErr E) (World X D CI CF) × World X D CI CF)) = some (r, s') := hr
@@ -780,6 +786,7 @@ macro_rules | `(tactic| walk_in) => `(tactic| first
   | with_reducible_and_instances refine allOkIn_tryCatch _ ?_ fun _ => ?_
   | with_reducible_and_instances exact allOkIn_throwL_bind _
   | with_reducible_and_instances apply allOkIn_pure_bind
+  | with_reducible_and_instances apply allOkIn_andM
   | with_reducible_and_instances refine allOkIn_bind_and _ (allOkIn_forIn_early _ _ _ _ (fun (r : CacheStaleDecision _) => r.stale = true) (by simp) ?_) ?_
   | ((with_reducible_and_instances apply allOkIn_bind); first
       | with_reducible_and_instances apply $(Lean.mkIdent `hint1)

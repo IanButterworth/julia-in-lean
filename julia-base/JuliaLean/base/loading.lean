@@ -2398,7 +2398,8 @@ def deps_entry_outcome (o : LOps X Y E D CI CF V) (wh : PkgId) (name dep_name : 
       -- Check if we're trying to load into an extension of this package
       let extensions ← asDictOpt o (← tget o entry (lit "extensions"))
       if let some extensions := extensions then
-        if (← thaskey o extensions wh.name) && wh.uuid == some (uuid5 o (← UUIDof o uuid) wh.name) then
+        if ← (thaskey o extensions wh.name <&&> do
+            pure (wh.uuid == some (uuid5 o (← UUIDof o uuid) wh.name))) then
           if name == dep_name then
             -- Extension loads its base package
             return .ret (some (JuliaLean.base.pkgid.PkgId_UUID id (← UUIDof o uuid) name))
@@ -10963,7 +10964,7 @@ def stale_cachefile {Stream Mod Reason PrefValue : Type}
     if staleCheck && header.syntaxVersion != cache_edition modspec.julia_edition then
       ops.io.logDebug (lit "Rejecting cache file parsed for another Julia edition " ++ cachefile)
       return reject (recordReasonMaybe reasons (lit "syntax_version"))
-    if fileHeader.isSplit && !(← ops.usePkgimages) then
+    if ← (pure fileHeader.isSplit <&&> do pure !(← ops.usePkgimages)) then
       ops.io.logDebug (lit "Rejecting cache file that requires a pkgimage " ++ cachefile)
       return reject (recordReasonMaybe reasons (lit "pkgimages_disabled"))
     -- a cache written with `--pkgimages=yes` records its CPU target even if it has no code
@@ -13813,7 +13814,7 @@ def __require_stdlib {Mod Task Condition Callback Stream Reason PrefValue Attemp
           | none => throwL o .typeError
           | some uuid => pure (JuliaLean.base.pkgid.PkgId_UUID id (uuid5 o uuid name) name)
     let env ← ops.stdlibPath
-    if extension.isSome && ((← getW o).ext_primed.get thisPkg).isNone then
+    if ← (pure extension.isSome <&&> do pure ((← getW o).ext_primed.get thisPkg).isNone) then
       modifyW o fun world => {world with ext_primed := world.ext_primed.set thisPkg [pkg]}
     let loaded ← start_loading o ops.registry ops.packageLoading thisPkg (JInt.lit .u128 0) true
     if let some module := loaded then return module

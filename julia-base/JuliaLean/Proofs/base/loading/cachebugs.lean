@@ -463,7 +463,7 @@ theorem ev1 (s : W) : (ExceptT.run (stale_cachefile ops0 (cs io1 crash) pkgP.1 (
     parse1 (at' s 0) [99]
   refine (run_ok hp).trans ?_
   rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide)]
-  refine (run_ok (a := true) (s1 := at' s 5) rfl).trans ?_
+  refine (run_ok (a := false) (s1 := at' s 5) rfl).trans ?_
   try dsimp only
   rw [ite_eq_right (by decide), ite_eq_left (by decide)]
   rfl
@@ -510,7 +510,7 @@ theorem ev2 (s : W) (h : s.depot_path = [[47, 98], [47, 97]]) (hpin : pinned_bui
   refine (run_ok hp).trans ?_
   try dsimp only
   rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide)]
-  refine (run_ok (a := true) (s1 := at' s 8) rfl).trans ?_
+  refine (run_ok (a := false) (s1 := at' s 8) rfl).trans ?_
   try dsimp only
   rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide)]
   refine (run_ok (a := none) (s1 := at' s 8) rfl).trans ?_

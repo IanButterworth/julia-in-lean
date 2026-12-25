@@ -67,6 +67,15 @@ theorem okRun_map (o : LOps X Y E D CI CF V) {α β : Type} {m : LM o α} {f : �
   rw [map_eq_pure_bind]
   exact okRun_bind o hm fun a h => okRun_pure o (hk a h)
 
+theorem okRun_andM_not (o : LOps X Y E D CI CF V) {a : Bool} {m : LM o Bool}
+    (h : OkRunIn I o m (· = true)) :
+    OkRunIn I o (pure a <&&> do pure !(← m)) (· = false) := by
+  cases a
+  · exact okRun_bind o (P := (· = false)) (okRun_pure o rfl) fun _ h => by subst h; exact okRun_pure o rfl
+  · refine okRun_bind o (P := (· = true)) (okRun_pure o rfl) fun _ h1 => ?_
+    subst h1
+    exact okRun_bind o h fun _ h2 => by subst h2; exact okRun_pure o rfl
+
 theorem okRun_of_eq (o : LOps X Y E D CI CF V) {α : Type} {m : LM o α} {a : α} {Q : α → Prop}
     (h : m = pure a) (hq : Q a) : OkRunIn I o m Q := by
   rw [h]; exact okRun_pure o hq
@@ -118,6 +127,7 @@ macro_rules | `(tactic| walk_ok) => `(tactic| first
       try (simp_all; done))
   | ((with_reducible_and_instances apply okRun_bind); with_reducible_and_instances exact okRun_getW _)
   | ((with_reducible_and_instances apply okRun_bind); apply_hint)
+  | ((with_reducible_and_instances refine okRun_bind _ (okRun_andM_not _ ?_) ?_); apply_hint)
   | apply_hint
   | ((with_reducible_and_instances apply okRun_mono); apply_hint)
   | ((with_reducible_and_instances apply okRun_map); apply_hint)
