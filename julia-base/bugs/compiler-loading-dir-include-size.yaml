@@ -91,14 +91,15 @@ lean:
   property: JuliaLean.Proofs.base.loading.Cachefile.DirectoryIncludeContentOnly
   theorem: JuliaLean.Proofs.base.loading.Cachefile.directoryIncludeContentOnly_refuted
 current:
-  commit: f755f49a9e41380d7da126b3c1db9fe7f83dd027
-  reproduced: true
+  commit: fde6b21ac586989298989da029d63d1825c4ae6a
+  reproduced: false
+  proof: JuliaLean.Proofs.base.loading.Cachefile.directoryIncludeContentOnly_proven
   output: |
-    1.15.0-DEV.184 f755f49a9e41380d7da126b3c1db9fe7f83dd027
     Precompiling DirDep...
       1 dependency successfully precompiled in 0 seconds
+    1.15.0-DEV.1444 fde6b21ac586989298989da029d63d1825c4ae6a
     listing, hash, size before: (["a"], 0xc1d04330, 4096)
     listing, hash, size after:  (["a"], 0xc1d04330, 20480)
-    reasons: Dict(:fsize_changed => 1)
-    STALE
-    REPRODUCED compiler-loading-dir-include-size
+    reasons: Dict{Symbol, Int64}()
+    FRESH
+    NOT REPRODUCED compiler-loading-dir-include-size

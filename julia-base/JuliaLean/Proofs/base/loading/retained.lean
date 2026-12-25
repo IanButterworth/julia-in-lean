@@ -23,11 +23,11 @@ def coreEntries : List Entry := [
   { id := "loading-v1-manifest-format-name", juliaFile := loadingFile
     juliaFns := ["is_v1_format_manifest", "get_deps", "find_package"]
     statement := "A v1 manifest package named manifest_format remains in the dependency map and can be located."
-    source := "base/loading.jl:1112-1114 (explicit compatibility branch for this package name)"
+    source := "base/loading.jl:1211 (is_v1_format_manifest); Julia 1.13 had a compatibility branch for this package name"
     status := .refuted, prop := ``V1ManifestFormatPackagePreserved
     thm := some ``v1ManifestFormatPackagePreserved_refuted
     issue := "none found (queries: is_v1_format_manifest, manifest_format package name, old manifest manifest_format, package named manifest_format)"
-    notes := "TOML parses [[manifest_format]] as Vector{Any}, but the collision branch checks Dict{String}; get_deps returns an empty v2 deps table. Same on 1.13.2." },
+    notes := "is_v1_format_manifest only tests for the key, so get_deps returns an empty v2 deps table. The old branch checked Dict{String}, but TOML parses [[manifest_format]] as Vector{Any}; JuliaLang/julia#64348 deleted it as unreachable." },
   { id := "loading-named-env-path-escape", juliaFile := "base/initdefs.jl"
     juliaFns := ["load_path_expand(::AbstractString)", "init_named_env!"]
     statement := "Every @name environment path remains below DEPOT_PATH[1]/environments."
