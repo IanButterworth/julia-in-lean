@@ -169,9 +169,13 @@ theorem validAsLatticeFull_proven : ValidAsLatticeFull := by
         isTypeEgal, Val.isTypeeq, Val.isTypeegal, Bool.or_true, Val.someTypeT, hc,
         Bool.false_eq_true, if_false, if_true]
       rfl
-  · have hx : x.isTypevar = false := by cases x <;> simp_all [Val.isUnionall, Val.isTypevar]
-    have hu := unwrapUnionall_not_unionall x
-    simp only [validAsLattice, hx, h1, h2, hu, Bool.false_eq_true, if_false, if_true]
+  · cases x with
+    | unionall id nm lb ub b =>
+      have hu := unwrapUnionall_not_unionall (.unionall id nm lb ub b)
+      simp only [validAsLattice, h1, h2, hu, Val.isTypevar, Bool.false_eq_true, if_false, if_true]
+      generalize (Val.unionall id nm lb ub b).unwrapUnionall = w at h2 ⊢
+      cases w <;> first | rfl | simp [Val.isTypevar] at h2
+    | _ => simp [Val.isUnionall] at h1
   · simp only [validAsLattice, Val.isTypevar, Val.isUnionall, Val.isUnion, isType, isTypeEq,
       isTypeEgal, Val.isTypeeq, Val.isTypeegal, Val.isDatatype, Bool.or_self, Bool.false_eq_true,
       if_false, if_true]
@@ -180,7 +184,8 @@ theorem validAsLatticeFull_proven : ValidAsLatticeFull := by
       isTypeEgal, Val.isTypeeq, Val.isTypeegal, Val.isDatatype, Bool.or_self, Bool.false_eq_true,
       if_false, if_true]
     rw [StateT.run_bind, h]; rfl
-  · simp only [validAsLattice, h1, h2, h3, h4, h5, Bool.false_eq_true, if_false]; rfl
+  · simp only [validAsLattice, h1, h2, h3, h4, h5, Bool.false_eq_true, if_false]
+    split <;> rfl
 
 /-! ## `has_concrete_subtype` -/
 

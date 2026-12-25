@@ -3,7 +3,7 @@ import JuliaLean.Compiler.src.typeutils.lattice
 
 /-!
 Properties of the small helpers of `Compiler/src/typeutils.jl`: `isTypeDataType`,
-`has_extended_info`, `isknownlength`, `unionall_depth`, `unwraptv_ub`, `unwraptv_lb`,
+`has_extended_info`, `isknownlength`, `unionall_depth`, `unwraptv_ub`,
 `_typename`, `compatible_vatuple` and `unioncomplexity`.
 -/
 
@@ -126,26 +126,7 @@ theorem unionallDepthSpec_aux : ∀ t : Val,
 
 theorem unionallDepthSpec_proven : UnionallDepthSpec := unionallDepthSpec_aux
 
-/-! ## `unwraptv_ub` and `unwraptv_lb` -/
-
-/-- `unwraptv_lb(t)` follows lower bounds through `TypeVar`s to a non-`TypeVar`, and leaves any
-other object unchanged (`Compiler/src/typeutils.jl:431-436`). -/
-def UnwraptvLbSpec : Prop :=
-  (∀ t : Val, (unwraptvLb t).isTypevar = false) ∧
-  (∀ t : Val, t.isTypevar = false → unwraptvLb t = t) ∧
-  (∀ id nm lb ub, unwraptvLb (.typevar id nm lb ub) = unwraptvLb lb)
-
-theorem unwraptvLb_not_typevar : ∀ t : Val, (unwraptvLb t).isTypevar = false
-  | .typevar _ _ lb _ => by simpa [unwraptvLb] using unwraptvLb_not_typevar lb
-  | .datatype .. | .union .. | .intersect .. | .typeeq .. | .typeegal .. | .unionall ..
-  | .vararg .. | .bottom | .typeapp .. | .long .. | .symbol .. | .bits .. | .imm ..
-  | .mutableRef .. | .module .. => rfl
-
-theorem unwraptvLbSpec_proven : UnwraptvLbSpec := by
-  refine ⟨unwraptvLb_not_typevar, fun t ht => ?_, fun _ _ _ _ => rfl⟩
-  cases t with
-  | typevar => simp [Val.isTypevar] at ht
-  | _ => rfl
+/-! ## `unwraptv_ub` -/
 
 /-- `unwraptv_ub(t)` follows upper bounds through `TypeVar`s to a non-`TypeVar`, and leaves any
 other object unchanged (`Compiler/src/typeutils.jl:445-450`). -/

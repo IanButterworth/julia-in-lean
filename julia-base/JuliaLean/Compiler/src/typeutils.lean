@@ -13,7 +13,7 @@ open JuliaLean.C
 
 /-- `isconstType(t)`
 
-Julia source: Compiler/src/typeutils.jl:12 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeutils.jl:12-12 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 isconstType(@nospecialize t) = isTypeEgal(t) || (isTypeEq(t) && type_parameter(t) === Union{})
 ```
@@ -32,14 +32,14 @@ def isstructtype (E : CEnv) (t : Val) : CM Bool := do
 
 /-- `valid_as_lattice(x, astag)`
 
-Julia source: Compiler/src/typeutils.jl:55-81 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeutils.jl:72-98 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 # determine whether x is a valid lattice element
 # For example, Type{v} is not valid if v is a value
 # Accepts TypeVars and has_free_typevar also, since it assumes the user will rewrap it correctly
 # If astag is true, then also requires that it be a possible type tag for a valid object
 function valid_as_lattice(@nospecialize(x), astag::Bool=false)
-    x === Bottom && false
+    x === Bottom && return false
     x isa TypeVar && return valid_as_lattice(x.ub, astag)
     x isa UnionAll && (x = unwrap_unionall(x))
     if x isa Union
@@ -62,13 +62,12 @@ function valid_as_lattice(@nospecialize(x), astag::Bool=false)
     return false
 end
 ```
-The first line has no effect (its value is discarded), so `Bottom` reaches the final
-`return false`. -/
+-/
 def validAsLattice (n : Nat) (E : CEnv) (x : Val) (astag : Bool := false) : CM Bool :=
   match n with
   | 0 => outOfBudget
   | n + 1 => do
-    let _ := x == .bottom
+    if x matches .bottom then return false
     if x.isTypevar then return ← validAsLattice n E x.tvUb astag
     let x := if x.isUnionall then x.unwrapUnionall else x
     if x.isUnion then
@@ -106,7 +105,7 @@ def isTypeDataType (t : Val) : Bool :=
 
 /-- `has_extended_info(x)`
 
-Julia source: Compiler/src/typeutils.jl:32 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeutils.jl:32-32 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 has_extended_info(@nospecialize x) = (!isa(x, Type) && !isvarargtype(x)) || isType(x)
 ```
@@ -138,7 +137,7 @@ def isknownlength (t : Val) : CM Bool := do
 
 /-- `has_concrete_subtype(d::DataType)`: the `0x0020` flag, which the C model computes.
 
-Julia source: Compiler/src/typeutils.jl:53 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeutils.jl:70-70 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 has_concrete_subtype(d::DataType) = d.flags & 0x0020 == 0x0020 # n.b. often computed only after setting the type and layout fields
 ```
@@ -244,22 +243,6 @@ end
 def unionallDepth : Val → Nat
   | .unionall _ _ _ _ body => unionallDepth body + 1
   | _ => 0
-
-/-- `unwraptv_lb(t)`; `unwraptv_ub` (`unwraptv`) is in `typelimits.lean`.
-
-Julia source: Compiler/src/typeutils.jl:431-436 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
-```julia
-function unwraptv_lb(@nospecialize t)
-    while isa(t, TypeVar)
-        t = t.lb
-    end
-    return t
-end
-```
--/
-def unwraptvLb : Val → Val
-  | .typevar _ _ lb _ => unwraptvLb lb
-  | t => t
 
 /-! ## Alias groups of call arguments -/
 

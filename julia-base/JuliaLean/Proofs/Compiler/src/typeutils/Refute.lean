@@ -50,39 +50,103 @@ def usE : CEnv where
       wrapper := .datatype "Core.Nothing" [], super := some anyType },
     usMName ], layouts := [] }
 
-/-! ## `typesubtract` loses values of a `UnionAll` over a `Union` -/
+/-! ## `typesubtract` covers its first argument, up to types without instances -/
+
+/-- Each type name is registered once, and every declared supertype is abstract. Both hold for
+every universe Julia can build. -/
+def WellFormedNames (E : CEnv) : Prop :=
+  (E.types.names.map (·.name)).Nodup ∧
+  ∀ tn ∈ E.types.names, ∀ sup, tn.super = some sup → ∃ name ps, sup = .datatype name ps ∧
+    ∃ tn' ∈ E.types.names, tn'.name = name ∧ tn'.abstract = true
 
 /-- `typesubtract(a, b, max_union_splitting)` returns "an upper-bound on type `a` with type `b`
-removed ... such that `return <: a` && `Union{return, b} == Union{a, b}`"
-(`Compiler/src/typeutils.jl:131-133`). Its first consequence: `a <: Union{return, b}`. -/
+removed and also any contents that are not valid type tags on any objects such that `return <: a`
+&& `Union{return, b} == Union{a, b}`" (`Compiler/src/typeutils.jl:131-133`). Its first consequence,
+for values: the type `t` of any value in `a` (a concrete type that can have instances) is below
+`Union{return, b}`. -/
 def TypesubtractCoversA : Prop :=
+  ∀ n₁ n₂ n₃ E a b m s r s₁ t, WellFormedNames E →
+    (typesubtract n₁ E a b m).run s = .ok (r, s₁) →
+    (∃ s₂ s₃, (isconcretetype E t).run s₂ = .ok (true, s₃)) →
+    (∃ s₂ s₃, (validAsLattice n₃ E t true).run s₂ = .ok (true, s₃)) →
+    (∃ s₂ s₃, (issub n₂ E t a).run s₂ = .ok (true, s₃)) →
+    Returns (issub n₂ E t (.union r b)) (· = true)
+
+/-- The same for the types themselves, without the exception for contents that are not valid type
+tags. -/
+def TypesubtractCoversStrict : Prop :=
   ∀ n₁ n₂ E a b m s r s₁, (typesubtract n₁ E a b m).run s = .ok (r, s₁) →
     Returns (issub n₂ E a (.union r b)) (· = true)
 
-/-- `Union{Tuple{T,T}, R{T}} where T`. -/
-def usA : Val :=
-  .unionall 7 "T" .bottom anyType (.union (.datatype usRName [usTvT]) (.datatype tupleName [usTvT, usTvT]))
+/-- `Tuple{Union{Tuple{:x}, Y}}`; `Tuple{:x}` has no instances. -/
+def usNoTag : Val := .datatype tupleName [.union (.datatype tupleName [.symbol "x"]) usY]
+/-- `Tuple{Y}`. -/
+def usTupleY : Val := .datatype tupleName [usY]
 
-/-- `typesubtract(A, AR, 4)` is `Tuple{T,T} where T`, and `A ⋢ Union{Tuple{T,T} where T, AR}`.
-The `Union` branch (`Compiler/src/typeutils.jl:122-126`) rewraps each member in its own `UnionAll`;
-alone, `Tuple{T,T} where T` is diagonal, but in `A` the variable also occurs in `R{T}`, so `A`
-contains `Tuple{Int8, Int}`, which the result drops. -/
+/-- `typesubtract(Tuple{Union{Tuple{:x}, Y}}, Tuple{Y}, 1)` is `Union{}`, and the first type is not
+below the second. The `Union` branch drops a member that is not a valid type tag, which the comment
+above the function allows ("and also any contents that are not valid type tags on any objects"). No
+value is lost. -/
 theorem typesubtract_cex :
-    (match (typesubtract 25 usE usA usAR 4).run 100 with
-      | .ok (r, _) => (match (issub 25 usE usA (.union r usAR)).run 100 with
+    (match (typesubtract 25 usE usNoTag usTupleY 1).run 100 with
+      | .ok (r, _) => (match (issub 25 usE usNoTag (.union r usTupleY)).run 100 with
         | .ok (false, _) => true | _ => false)
       | _ => false) = true := by decide +kernel
 
-theorem typesubtractCoversA_refuted : ¬ TypesubtractCoversA := by
+theorem typesubtractCoversStrict_false : ¬ TypesubtractCoversStrict := by
   intro h
   have hb := typesubtract_cex
   split at hb
   · rename_i r s₁ heq
     split at hb
     · rename_i s₂ heq2
-      exact Bool.false_ne_true (h 25 25 usE usA usAR 4 100 r s₁ heq 100 false s₂ heq2)
+      exact Bool.false_ne_true (h 25 25 usE usNoTag usTupleY 1 100 r s₁ heq 100 false s₂ heq2)
     · cases hb
   · cases hb
+
+/-- For a `UnionAll` over a `Union`, each member is subtracted from and wrapped on its own, which
+can make a variable diagonal. `typesubtract` (`Compiler/src/typeutils.jl:145-146`) therefore checks
+the result `r`: it returns `Union{}` when `a <: b`, or `a` itself, or an `r` for which the subtype
+test `a <: Union{r, b}` succeeded. -/
+def TypesubtractUnionallCovers : Prop :=
+  ∀ n E (a b : Val) m x y, a.isUnionall = true → a.unwrapUnionall = .union x y →
+    Returns (typesubtract (n + 1) E a b m) (fun r =>
+      (r = .bottom ∧ ∃ s₁ s₂, (subtypeChecked n E a b).run s₁ = .ok (true, s₂)) ∨ r = a ∨
+      ∃ u, (∃ s₁ s₂, (jlUnion n E [r, b]).run s₁ = .ok (u, s₂)) ∧
+        ∃ s₁ s₂, (subtypeChecked n E a u).run s₁ = .ok (true, s₂))
+
+theorem typesubtractUnionallCovers_proven : TypesubtractUnionallCovers := by
+  intro n E a b m x y ha hu s r s' h
+  simp only [typesubtract] at h
+  obtain ⟨b1, s₁, h1, h⟩ := run_bind_inv h
+  have hrest : ∀ s₀, (do
+      let uua ← typesubtract n E (← rewrapUnionallJ n E x a) b m
+      let uub ← typesubtract n E (← rewrapUnionallJ n E y a) b m
+      let p1 := if ← validAsLattice n E uua true then uua else .bottom
+      let p2 := if ← validAsLattice n E uub true then uub else .bottom
+      let ret ← jlUnion n E [p1, p2]
+      if !(← subtypeChecked n E a (← jlUnion n E [ret, b])) then return a
+      return ret : CM Val).run s₀ = .ok (r, s') →
+      r = a ∨ ∃ u, (∃ s₁ s₂, (jlUnion n E [r, b]).run s₁ = .ok (u, s₂)) ∧
+        ∃ s₁ s₂, (subtypeChecked n E a u).run s₁ = .ok (true, s₂) := by
+    intro s₀ h
+    obtain ⟨_, _, -, h⟩ := run_bind_inv h
+    obtain ⟨_, _, -, h⟩ := run_bind_inv h
+    obtain ⟨_, _, -, h⟩ := run_bind_inv h
+    obtain ⟨_, _, -, h⟩ := run_bind_inv h
+    obtain ⟨_, _, -, h⟩ := run_bind_inv h
+    obtain ⟨_, _, -, h⟩ := run_bind_inv h
+    obtain ⟨ret, _, -, h⟩ := run_bind_inv h
+    obtain ⟨u, _, hu, h⟩ := run_bind_inv h
+    obtain ⟨c, _, hc, h⟩ := run_bind_inv h
+    cases c
+    · cases h; exact .inl rfl
+    · cases h; exact .inr ⟨u, ⟨_, _, hu⟩, _, _, hc⟩
+  obtain ⟨b2, s₂, -, h⟩ := run_bind_inv h
+  simp only [hu, ha, if_true] at h
+  cases b1 <;> cases b2
+  case true.true => cases h; exact .inl ⟨rfl, _, _, h1⟩
+  all_goals exact .inr (hrest s₂ h)
 
 /-! ## `switchtupleunion(ty)` on a `UnionAll` -/
 
@@ -185,10 +249,10 @@ theorem unionsplitEligibleSubtypeMonotone_refuted : ¬ UnionsplitEligibleSubtype
 
 /-! ## The number of split signatures exceeds `max_union_splitting` -/
 
-/-- `max_union_splitting` "specifies the maximum number of union-tuples to swap or expand before
-computing the set of matching methods" (`Compiler/src/types.jl:295-297`): when
-`is_union_split_eligible(𝕃, argtypes, m)` holds, `switchtupleunion(𝕃, argtypes)` returns at most
-`m` signatures. -/
+/-- When `is_union_split_eligible(𝕃, argtypes, m)` holds, `switchtupleunion(𝕃, argtypes)` returns at
+most `m` signatures. The docstring of `max_union_splitting` promised this at `f755f49a9e`. The new
+docstring (`Compiler/src/types.jl:314-319`) describes the cost instead, and gives this
+counterexample. -/
 def SplitCountWithinLimit : Prop :=
   ∀ n E L argtypes (m : Int) s s₁ rs s₂ s₃,
     (isUnionSplitEligible n E L argtypes m none).run s = .ok (true, s₁) →
@@ -215,39 +279,57 @@ theorem splitCountWithinLimit_refuted : ¬ SplitCountWithinLimit := by
     · cases hb
   · cases hb
 
-/-! ## `is_immutable_type` treats a `TypeVar` member as immutable -/
+/-! ## `is_immutable_type` -/
 
 /-- `is_immutable_argtype(argtype)` "returns `true` if the `argtype` object is known to be
 immutable" (`Compiler/src/typeutils.jl:466-475`): if `is_immutable_type(T)` holds, no mutable
 struct type is a subtype of `T`. -/
 def IsImmutableTypeSound : Prop :=
-  ∀ n E (T : Val) (name : String) s s', (isImmutableType E T).run s = .ok (true, s') →
+  ∀ n E (T : Val) (name : String) s s', WellFormedNames E →
+    (isImmutableType E T).run s = .ok (true, s') →
     (∃ tn ∈ E.types.names, tn.name = name ∧ tn.mutable = true ∧ tn.abstract = false) →
     Returns (issub n E (.datatype name []) T) (· = false)
 
-/-- `Union{Nothing, T} where T`, which is `== Any`. -/
-def usNothingT : Val :=
-  .unionall 7 "T" .bottom anyType (.union (.datatype "Core.Nothing" []) usTvT)
+/-- `is_immutable_type(ty)` (`Compiler/src/typeutils.jl:476-484`) looks through a `UnionAll`, needs
+both members of a `Union`, and judges a `TypeVar`, also one that is a `Union` member, by its upper
+bound. A `Type{T}` is not immutable, and a `DataType` is immutable exactly when its type name is
+neither abstract nor mutable. -/
+def IsImmutableTypeSpec : Prop :=
+  (∀ E id nm lb ub body, isImmutableType E (.unionall id nm lb ub body) = isImmutableType E body) ∧
+  (∀ E id nm lb ub, isImmutableType E (.typevar id nm lb ub) = isImmutableType E ub) ∧
+  (∀ E id nm lb ub (b : Val) s s',
+    (isImmutableType E (.union (.typevar id nm lb ub) b)).run s = .ok (true, s') →
+      ∃ s₁, (isImmutableType E ub).run s = .ok (true, s₁)) ∧
+  (∀ E id nm lb ub (a : Val) s s',
+    (isImmutableType E (.union a (.typevar id nm lb ub))).run s = .ok (true, s') →
+      ∃ s₁, (isImmutableType E ub).run s₁ = .ok (true, s')) ∧
+  (∀ E T s, (isImmutableType E (.typeeq T)).run s = .ok (false, s) ∧
+    (isImmutableType E (.typeegal T)).run s = .ok (false, s)) ∧
+  (∀ E name ps tn s, (E.types.typename name).run s = .ok (tn, s) →
+    (isImmutableType E (.datatype name ps)).run s = .ok (!tn.abstract && !tn.mutable, s))
 
-/-- `is_immutable_type(Union{Nothing, T} where T)` is `true`, and the mutable `M` is a subtype of
-it: `_is_immutable_type` (`Compiler/src/typeutils.jl:477-484`) finds the bare `TypeVar` member
-neither `Type{...}`, nor abstract, nor a mutable `DataType`. -/
-theorem immutable_cex :
-    (match (isImmutableType usE usNothingT).run 100 with
-      | .ok (true, _) => (match (issub 25 usE (.datatype "Main.M" []) usNothingT).run 100 with
-        | .ok (true, _) => true | _ => false)
-      | _ => false) = true := by decide +kernel
-
-theorem isImmutableTypeSound_refuted : ¬ IsImmutableTypeSound := by
-  intro h
-  have hb := immutable_cex
-  split at hb
-  · rename_i s₁ heq
-    split at hb
-    · rename_i s₂ heq2
-      have := h 25 usE usNothingT "Main.M" 100 s₁ heq ⟨usMName, by simp [usE], rfl, rfl, rfl⟩ 100 true s₂ heq2
-      cases this
-    · cases hb
-  · cases hb
+theorem isImmutableTypeSpec_proven : IsImmutableTypeSpec := by
+  refine ⟨fun _ _ _ _ _ _ => rfl, fun _ _ _ _ _ => rfl, fun E id nm lb ub b s s' h => ?_,
+    fun E id nm lb ub a s s' h => ?_, fun _ _ _ => ⟨rfl, rfl⟩, fun E name ps tn s h => ?_⟩
+  · simp only [isImmutableType, isImmutableType_] at h
+    obtain ⟨b1, s₁, h1, h⟩ := run_bind_inv h
+    cases b1
+    · cases h
+    · exact ⟨s₁, h1⟩
+  · simp only [isImmutableType, isImmutableType_] at h
+    obtain ⟨b1, s₁, h1, h⟩ := run_bind_inv h
+    cases b1
+    · cases h
+    · exact ⟨s₁, h⟩
+  · have hab : (isabstracttype E (.datatype name ps)).run s = .ok (tn.abstract, s) := by
+      show ((E.types.typename name >>= fun t => pure t.abstract : CM Bool)).run s = _
+      rw [StateT.run_bind, h]; rfl
+    simp only [isImmutableType, isImmutableType_, isType, isTypeEq, isTypeEgal, Val.isTypeeq,
+      Val.isTypeegal, Bool.or_false, Bool.false_eq_true, if_false, Val.unwrapUnionall]
+    rw [StateT.run_bind, hab]
+    cases ha : tn.abstract
+    · show ((E.types.typename name >>= fun t => pure (!t.mutable) : CM Bool)).run s = _
+      rw [StateT.run_bind, h]; rfl
+    · rfl
 
 end JuliaLean.Proofs.Compiler.src.typeutils
