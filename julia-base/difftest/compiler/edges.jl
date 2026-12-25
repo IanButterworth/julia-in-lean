@@ -23,6 +23,7 @@
 #   seed 1, 30000 cases: AGREE 30000/30000
 #   seed 2, 30000 cases: AGREE 30000/30000
 #   seed 3, 30000 cases: AGREE 30000/30000
+# Run again on the same day with the final model, same seeds: the same result.
 
 include(joinpath(@__DIR__, "common.jl"))
 using .LatticeSer

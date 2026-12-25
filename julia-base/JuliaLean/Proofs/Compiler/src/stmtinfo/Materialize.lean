@@ -37,6 +37,7 @@ theorem Has.mono {its its' t} (h : Has its t) (hs : ∀ i ∈ its, i ∈ its') :
 structure Inv (env : EdgeEnv) (its : List Item) (st : MState) : Prop where
   edges : st.edges = encodeL its
   ok : ∀ i ∈ its, i.Ok
+  noProof : ∀ pa p, .call pa (.proof p) ∉ its
   alone : ∀ k b, st.standalone.lookup k = some b → ∃ t, key? t = some k ∧ Has its t
   marked : ∀ t, .call true t ∈ its → isPlain t = true ∧ ∃ k b, key? t = some k ∧ st.standalone.lookup k = some b
   cache : ∀ k sigs, st.invokes.lookup k = some sigs → ∀ t ∈ sigs, ∃ x, .sig t x ∈ its ∧ cacheKey env t x = k
@@ -267,18 +268,22 @@ theorem loop_spec (env : EdgeEnv) (P : Nat → List Item)
   | cons i src =>
     have hi := hsrc i (by simp)
     have hsrc' : ∀ i ∈ src, SrcOk i := fun j hj => hsrc j (by simp [hj])
-    have append : ∀ (new : Item), new.Ok → (∀ t, new ≠ .call true t) →
+    have append : ∀ (new : Item), new.Ok → (∀ pa p, new ≠ .call pa (.proof p)) → (∀ t, new ≠ .call true t) →
         ∀ (al : List ((Nat × Nat) × Bool)) (iv : EdgeCache),
         (∀ k b, al.lookup k = some b → ∃ t, key? t = some k ∧ Has (its ++ [new]) t) →
         (∀ k b, st.standalone.lookup k = some b → ∃ b, al.lookup k = some b) →
         (∀ k sigs, iv.lookup k = some sigs → ∀ t ∈ sigs, ∃ x, .sig t x ∈ its ++ [new] ∧ cacheKey env t x = k) →
         Inv env (its ++ [new]) { st with edges := st.edges ++ new.encode, standalone := al, invokes := iv } := by
-      intro new hn hnt al iv h1 h2 h3
-      refine ⟨by simp [hinv.edges], ?_, h1, ?_, h3⟩
+      intro new hn hnp hnt al iv h1 h2 h3
+      refine ⟨by simp [hinv.edges], ?_, ?_, h1, ?_, h3⟩
       · intro j hj
         rcases List.mem_append.1 hj with hj | hj
         · exact hinv.ok j hj
         · cases List.mem_singleton.1 hj; exact hn
+      · intro pa p h
+        rcases List.mem_append.1 h with h | h
+        · exact hinv.noProof pa p h
+        · exact hnp pa p (List.mem_singleton.1 h).symm
       · intro t ht
         rcases List.mem_append.1 ht with ht | ht
         · obtain ⟨hp, k, b, hk, hb⟩ := hinv.marked t ht
@@ -321,7 +326,7 @@ theorem loop_spec (env : EdgeEnv) (P : Nat → List Item)
       | true =>
         rw [hr] at he
         simp only [ite_true] at he
-        have hinv1 := append (.sig t x) hi.1 nofun st.standalone (recordInvokeEdge env st.invokes t x).1
+        have hinv1 := append (.sig t x) hi.1 nofun nofun st.standalone (recordInvokeEdge env st.invokes t x).1
           (aloneMono _) (fun k b h => ⟨b, h⟩) (hr2 _ (fun _ h => by simp [h]) (by simp))
         refine LoopPost.cons (ih n (by omega) src _ _ st' hsrc' hinv1 he)
           ⟨fun _ h => by simp [h], fun _ h => h, fun _ h => h⟩ rfl ?_ nofun
@@ -334,7 +339,7 @@ theorem loop_spec (env : EdgeEnv) (P : Nat → List Item)
           Bool.false_eq_true, ite_false] at he
         rw [step_group _ _ _ _ _ _ _ _ hl] at he
         simp only [Bool.false_eq_true, ite_false] at he
-        have hinv1 := append (.group false k a ts) hi.1 nofun (markTargets st.standalone ts) st.invokes
+        have hinv1 := append (.group false k a ts) hi.1 nofun nofun (markTargets st.standalone ts) st.invokes
           (by
             intro k' b hb
             rcases (mark_lookup ts st.standalone k' hts).2.2 b hb with h | ⟨t, ht, hk⟩
@@ -358,7 +363,7 @@ theorem loop_spec (env : EdgeEnv) (P : Nat → List Item)
         | succ n =>
         rw [materializeLoop, step_group _ _ _ _ _ _ _ _ hl] at he
         simp only [ite_true] at he
-        have hinv1 := append (.group true k a ts) hi.1 nofun st.standalone st.invokes
+        have hinv1 := append (.group true k a ts) hi.1 nofun nofun st.standalone st.invokes
           (aloneMono _) (fun k b h => ⟨b, h⟩) (cacheMono _)
         simp only [Item.encode, mark, ite_true, List.cons_append, List.nil_append] at hinv1
         simp only [List.append_assoc, List.cons_append, List.nil_append] at he
@@ -382,7 +387,7 @@ theorem loop_spec (env : EdgeEnv) (P : Nat → List Item)
             obtain ⟨t', hk', hh⟩ := hinv.alone k b hs
             obtain rfl := key_inj hk' hk
             have hinv1 : Inv env its { st with standalone := (k, false) :: st.standalone } := by
-              refine ⟨hinv.edges, hinv.ok, fun k' b' h => ?_, fun t'' h => ?_, hinv.cache⟩
+              refine ⟨hinv.edges, hinv.ok, hinv.noProof, fun k' b' h => ?_, fun t'' h => ?_, hinv.cache⟩
               · simp only [lookup_cons] at h
                 split at h
                 · rename_i h1; exact ⟨t', by rw [hk, h1], hh⟩
@@ -402,7 +407,7 @@ theorem loop_spec (env : EdgeEnv) (P : Nat → List Item)
           | none =>
             rw [hs] at he
             simp only [Option.isSome_none, Bool.false_eq_true, ite_false] at he
-            have hinv1 := append (.call false t) hi.1 nofun ((k, false) :: st.standalone) st.invokes
+            have hinv1 := append (.call false t) hi.1 (fun pa p => hnp p pa) nofun ((k, false) :: st.standalone) st.invokes
               (by
                 intro k' b' h
                 rw [lookup_cons] at h
@@ -438,11 +443,15 @@ theorem loop_spec (env : EdgeEnv) (P : Nat → List Item)
             have hinv1 : Inv env (its ++ [.call true t])
                 { st with standalone := (k, true) :: st.standalone
                           edges := st.edges ++ [.possiblyAmbiguous, t] } := by
-              refine ⟨by simp [hinv.edges, Item.encode, mark], ?_, ?_, ?_, cacheMono _⟩
+              refine ⟨by simp [hinv.edges, Item.encode, mark], ?_, ?_, ?_, ?_, cacheMono _⟩
               · intro j hj
                 rcases List.mem_append.1 hj with hj | hj
                 · exact hinv.ok j hj
                 · cases List.mem_singleton.1 hj; exact hi.1
+              · intro pa p h
+                rcases List.mem_append.1 h with h | h
+                · exact hinv.noProof pa p h
+                · exact hnp p pa (List.mem_singleton.1 h).symm
               · intro k' b' h
                 simp only [lookup_cons] at h
                 split at h
@@ -492,7 +501,7 @@ theorem loop_spec (env : EdgeEnv) (P : Nat → List Item)
             rw [(hP p).1] at h1
             obtain ⟨its1, b1, b2, b3, b5⟩ := ih n (by omega) (P p) its _ st1 (hP p).2
               (show Inv env its { st with seenProofs := p :: st.seenProofs } from
-                ⟨hinv.edges, hinv.ok, hinv.alone, hinv.marked, hinv.cache⟩) h1
+                ⟨hinv.edges, hinv.ok, hinv.noProof, hinv.alone, hinv.marked, hinv.cache⟩) h1
             obtain ⟨its', a1, a2, a3, a5⟩ := ih n (by omega) src its1 _ st' hsrc' b1 he
             refine ⟨its', a1, (show Ext its st its1 st1 from
               ⟨b2.sub, b2.alone, fun q hq => b2.seen q (List.mem_cons_of_mem _ hq)⟩).trans a2, ?_, ?_⟩
@@ -684,7 +693,8 @@ def Kept (env : EdgeEnv) (its : List Item) : Item → Prop
 theorem materialize_kept (env : EdgeEnv) (P : Nat → List Item) (hrefl : ∀ a, env.tyEgal a a = true)
     (hP : ∀ p, env.proofEdges p = encodeL (P p) ∧ ∀ i ∈ P p, SrcOk i) (n : Nat) (its : List Item)
     (es : List Edge) (hok : ∀ i ∈ its, SrcOk i) (h : materialize env n (encodeL its) = .ok es) :
-    ∃ its', es = encodeL its' ∧ (∀ i ∈ its', i.Ok) ∧ ∀ i, InSource P its i → Kept env its' i := by
+    ∃ its', es = encodeL its' ∧ (∀ i ∈ its', i.Ok) ∧ (∀ pa p, .call pa (.proof p) ∉ its') ∧
+      ∀ i, InSource P its i → Kept env its' i := by
   unfold materialize at h
   split at h
   · rename_i hn
@@ -694,7 +704,7 @@ theorem materialize_kept (env : EdgeEnv) (P : Nat → List Item) (hrefl : ∀ a,
       have : Edge.proof p ∈ encodeL its := List.mem_flatMap.2 ⟨_, hm, by simp [Item.encode]⟩
       simp only [Bool.not_eq_true', List.any_eq_false] at hn
       exact hn _ this rfl
-    refine ⟨its, rfl, fun i hi => (hok i hi).1, fun i hi => ?_⟩
+    refine ⟨its, rfl, fun i hi => (hok i hi).1, hno, fun i hi => ?_⟩
     have : i ∈ its := by
       induction hi with
       | here h => exact h
@@ -708,7 +718,7 @@ theorem materialize_kept (env : EdgeEnv) (P : Nat → List Item) (hrefl : ∀ a,
     | ok st =>
       rw [h1] at h
       obtain ⟨its1, hinv, -, hsrc, hseen⟩ := loop_spec env P hrefl hP n its [] {} st hok
-        ⟨rfl, by simp, by simp, by simp, by simp⟩ h1
+        ⟨rfl, by simp, by simp, by simp, by simp, by simp⟩ h1
       have hall : ∀ i, InSource P its i → Done env its1 st i := by
         intro i hi
         induction hi with
@@ -731,9 +741,17 @@ theorem materialize_kept (env : EdgeEnv) (P : Nat → List Item) (hrefl : ∀ a,
           split
           · exact this
           · exact this
+        have hnp : ∀ pa p, .call pa (.proof p) ∉
+            (its1.map (clean st.standalone)).filter (fun i => !isIdentity env st.standalone i) := by
+          intro pa p h
+          obtain ⟨j, hj, h⟩ := List.mem_map.1 (List.mem_filter.1 h).1
+          unfold clean at h
+          split at h
+          · cases h; exact hinv.noProof _ _ hj
+          · rw [h] at hj; exact hinv.noProof _ _ hj
         refine ⟨(its1.map (clean st.standalone)).filter (fun i => !isIdentity env st.standalone i),
           by rw [h3]; exact dropIdentities_enc env _ _ hcok,
-          fun i hi => hcok i (List.mem_filter.1 hi).1, fun i hi => ?_⟩
+          fun i hi => hcok i (List.mem_filter.1 hi).1, hnp, fun i hi => ?_⟩
         have hst := (hall i hi).1
         have keepG : ∀ {pa k a ts}, .group pa k a ts ∈ its1 → Item.group pa k a ts ∈
             (its1.map (clean st.standalone)).filter (fun i => !isIdentity env st.standalone i) := by

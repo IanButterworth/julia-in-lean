@@ -1,6 +1,7 @@
 import JuliaLean.Registry.Types
 import JuliaLean.Proofs.Compiler.src.stmtinfo.Items
 import JuliaLean.Proofs.Compiler.src.stmtinfo.Materialize
+import JuliaLean.Proofs.Compiler.src.stmtinfo.Walk
 import JuliaLean.Compiler.src.typeinfer.edges
 
 /-!
@@ -1519,12 +1520,13 @@ theorem backedgesKept_proven : BackedgesKept := by
 /-! ## Flattening the proofs -/
 
 /-- `materialize_inference_edges` gives an edge list with every item of the source and of the proofs
-reached from it, in the sense of `Kept`. -/
+reached from it, in the sense of `Kept`. No proof is left in it. -/
 def MaterializeKeeps : Prop :=
   ∀ (env : EdgeEnv) (P : Nat → List Item) (fuel : Nat) (its : List Item) (es : List Edge),
     (∀ a, env.tyEgal a a = true) → (∀ p, env.proofEdges p = encodeL (P p) ∧ ∀ i ∈ P p, SrcOk i) →
     (∀ i ∈ its, SrcOk i) → materialize env fuel (encodeL its) = .ok es →
-    ∃ its', es = encodeL its' ∧ decode es = some its' ∧ ∀ i, InSource P its i → Kept env its' i
+    ∃ its', es = encodeL its' ∧ decode es = some its' ∧ (∀ pa p, .call pa (.proof p) ∉ its') ∧
+      ∀ i, InSource P its i → Kept env its' i
 
 theorem materializeKeeps_proven : MaterializeKeeps := by
   intro env P fuel its es hr hP hok h
@@ -1572,5 +1574,109 @@ theorem materializeKeepsDispatch_refuted : ¬ MaterializeKeepsDispatch := by
   subst this
   cases List.mem_singleton.1 hi
   simp [ChecksDispatch, env] at hc
+
+/-! ## The two ends of an edge list -/
+
+/-- Reading back what the encoding writes gives the same items, markers and missing-method edges
+included. -/
+def DecodeEncode : Prop := ∀ its : List Item, (∀ i ∈ its, i.Ok) → decode (encodeL its) = some its
+
+theorem decodeEncode_proven : DecodeEncode := decode_encode
+
+/-- When the first stage of `verify_method` ends with a world range that is not empty, it has
+checked every item of the edge list, and the range of each check contains the result. The
+validation world is not the require world, as then the stage skips the edges. -/
+def WalkChecksItems : Prop :=
+  ∀ (O : Oracle) (vw d : Nat) (its : List Item) (s s' : RS Workspace) (initial : InitialState)
+    (w : WorkState) (r : ResultState),
+    s.ws.initialStates[d - 1]? = some initial → initial.callees.toList = encodeL its →
+    (∀ i ∈ its, WalkOk i) → vw ≠ s.heap.requireWorld →
+    (initAndProcessCallees O vw d).run s = .ok ((), s') →
+    s'.ws.workStates[d - 1]? = some w → w.stage = .recursivePhase →
+    s'.ws.resultStates[d - 1]? = some r → r.resultMaxworld ≠ 0 →
+    ∃ c, s.heap.ciR initial.codeinst = .ok c ∧ ∀ i ∈ its,
+      Checked O s ⟨initial.callees, c.minWorld, vw, initial.image⟩ r.resultMinworld r.resultMaxworld i
+
+theorem walkChecksItems_proven : WalkChecksItems :=
+  fun O vw d its s s' initial w r h1 h2 h3 h4 h5 => walk_spec O vw d its s initial h1 h2 h3 h4 () s' h5 w r
+
+/-- `record_invoke_edge!` with a cache of the pairs in `its` skips a pair only if `its` has the
+same target under an equal signature, and otherwise the cache afterwards holds the new pair too. -/
+def RecordInvokeSkips : Prop :=
+  ∀ (env : EdgeEnv) (its : List Item) (cache : EdgeCache) (t : Sig) (x : Edge),
+    (Item.sig t x).Ok → (∀ i ∈ its, i.Ok) →
+    let CacheOf := fun (its : List Item) (cache : EdgeCache) => ∀ k sigs, cache.lookup k = some sigs →
+      ∀ t ∈ sigs, ∃ x, Item.sig t x ∈ its ∧ cacheKey env t x = k
+    CacheOf its cache →
+    ((recordInvokeEdge env cache t x).2 = false →
+      ∃ t', invokesigEqual env t' t = true ∧ .sig t' x ∈ its) ∧
+    CacheOf (its ++ [.sig t x]) (recordInvokeEdge env cache t x).1
+
+theorem recordInvokeSkips_proven : RecordInvokeSkips := by
+  intro env its cache t x hx hok CacheOf hc
+  obtain ⟨h1, h2⟩ := record_spec env its cache t x hx (fun t x h => hok _ h) hc
+  exact ⟨fun h => (h1 h).2, h2 _ (fun i hi => by simp [hi]) (by simp)⟩
+
+def entries : List Entry := [
+  { id := "compiler-edges-add-edges-records", juliaFile := "Compiler/src/stmtinfo.jl",
+    juliaFns := ["add_edges_impl(::Vector{Any}, ::NoCallInfo)", "add_edges_impl(edges::Vector{Any}, info::MethodMatchInfo)", "_add_edges_impl(edges::Vector{Any}, info::MethodMatchInfo, mi_edge::Bool=false, seen::Union{Nothing,IdSet{UInt}}=nothing)", "add_edges_impl(edges::Vector{Any}, info::UnionSplitInfo)", "_add_edges_impl(edges::Vector{Any}, info::UnionSplitInfo, mi_edge::Bool=false)", "add_edges_impl(edges::Vector{Any}, info::MethodResultPure)", "add_edges_impl(edges::Vector{Any}, info::ApplyCallInfo)", "add_edges_impl(edges::Vector{Any}, info::UnionSplitApplyCallInfo)", "add_edges_impl(edges::Vector{Any}, info::InvokeCICallInfo)", "add_edges_impl(edges::Vector{Any}, info::InvokeCallInfo)", "_add_edges_impl(edges::Vector{Any}, info::InvokeCallInfo, mi_edge::Bool=false)", "add_edges_impl(edges::Vector{Any}, info::OpaqueClosureCallInfo)", "add_edges_impl(edges::Vector{Any}, info::OpaqueClosureCreateInfo)", "add_edges_impl(edges::Vector{Any}, info::ReturnTypeCallInfo)", "add_edges_impl(::Vector{Any}, ::FinalizerInfo)", "add_edges_impl(edges::Vector{Any}, info::ModifyOpInfo)", "add_edges_impl(edges::Vector{Any}, info::TaskCallInfo)", "add_edges_impl(edges::Vector{Any}, info::VirtualMethodMatchInfo)", "add_edges_impl(edges::Vector{Any}, info::GlobalAccessInfo)", "add_inference_proof!(edges::Vector{Any}, proof::CodeInstance, @nospecialize(paired_edge=nothing))", "add_inference_proof!(edges::Vector{Any}, proof::LocalInferenceProof, @nospecialize(paired_edge=nothing))", "add_result_proof!(edges::Vector{Any}, result::Union{Nothing,InferredCallResult}, @nospecialize(paired_edge=nothing))", "method_match_edge(info::MethodMatchInfo, i::Int, mi_edge::Bool)", "find_encoded_lookup(edges::Vector{Any}, info::MethodMatchInfo, encoded_nmatches::Int, mi_edge::Bool)", "add_method_match_proofs!(edges::Vector{Any}, info::MethodMatchInfo, mi_edge::Bool)", "has_missing_edge(edges::Vector{Any}, @nospecialize(atype))", "remove_possibly_ambiguous!(edges::Vector{Any}, i::Int)", "add_one_edge!(edges::Vector{Any}, edge::MethodInstance, possibly_ambiguous::Bool=false)", "add_one_edge!(edges::Vector{Any}, edge::CodeInstance, possibly_ambiguous::Bool=false)", "add_invoke_edge!(edges::Vector{Any}, @nospecialize(atype), edge::Union{MethodInstance,Method})", "add_invoke_edge!(edges::Vector{Any}, @nospecialize(atype), edge::CodeInstance)"],
+    statement := "add_edges! on a CallInfo of any type gives a well-formed edge list that verify_method's walk reads back, keeps every earlier item (the target at most becomes more specific and a possibly-ambiguous marker at most goes away), and records everything the info needs: a lookup with its count, signature, targets and marker, a missing-method edge when the matches do not cover the signature, the invoke edges, the bindings, and the proof of every constant-propagation result.",
+    source := "Compiler/src/stmtinfo.jl:309-361 (what the edges of a method lookup must encode), read back at Compiler/src/reinfer.jl:283-370",
+    status := .proven, prop := ``AddEdgesRecords, thm := some ``addEdgesRecords_proven,
+    notes := "Types are opaque with == and === as parameters. The list before the call may be any well-formed one. Recorded has one more case for invoke edges: a lookup of the same signature that found nothing takes the place of the signature. No caller makes it, since an invoke with that signature has a method." },
+  { id := "compiler-edges-lookup-methods-listed", juliaFile := "Compiler/src/stmtinfo.jl",
+    juliaFns := ["_add_edges_impl(edges::Vector{Any}, info::MethodMatchInfo, mi_edge::Bool=false, seen::Union{Nothing,IdSet{UInt}}=nothing)", "add_one_edge!(edges::Vector{Any}, edge::MethodInstance, possibly_ambiguous::Bool=false)", "add_one_edge!(edges::Vector{Any}, edge::CodeInstance, possibly_ambiguous::Bool=false)"],
+    statement := "After a method lookup is recorded, the edge list names every method that the lookup returned.",
+    source := "Compiler/src/stmtinfo.jl:309-361 (the encoded lookup lists its matches)",
+    status := .proven, prop := ``LookupMethodsListed, thm := some ``lookupMethodsListed_proven,
+    notes := "Assumes that the match's method instance, and the code instance inference put in its place, belong to the match's method." },
+  { id := "compiler-edges-add-again", juliaFile := "Compiler/src/stmtinfo.jl",
+    juliaFns := ["remove_possibly_ambiguous!(edges::Vector{Any}, i::Int)", "add_one_edge!(edges::Vector{Any}, edge::MethodInstance, possibly_ambiguous::Bool=false)", "add_one_edge!(edges::Vector{Any}, edge::CodeInstance, possibly_ambiguous::Bool=false)", "add_invoke_edge!(edges::Vector{Any}, @nospecialize(atype), edge::Union{MethodInstance,Method})", "add_invoke_edge!(edges::Vector{Any}, @nospecialize(atype), edge::CodeInstance)", "add_inlining_edge!(edges::Vector{Any}, edge::MethodInstance)", "add_inlining_edge!(edges::Vector{Any}, edge::CodeInstance)"],
+    statement := "Adding the same dispatch, invoke or inlining edge a second time changes nothing.",
+    source := "Compiler/src/stmtinfo.jl:371-414, 567-684 (each function returns when the edge is already there)",
+    status := .proven, prop := ``AddEdgeAgain, thm := some ``addEdgeAgain_proven,
+    notes := "For lists without a lookup that has no targets and without a marker before a Method. After such an empty lookup a dispatch edge can be there twice, which is harmless." },
+  { id := "compiler-edges-decode-encode", juliaFile := "Compiler/src/stmtinfo.jl",
+    juliaFns := ["_add_edges_impl(edges::Vector{Any}, info::MethodMatchInfo, mi_edge::Bool=false, seen::Union{Nothing,IdSet{UInt}}=nothing)", "add_one_edge!(edges::Vector{Any}, edge::MethodInstance, possibly_ambiguous::Bool=false)", "add_one_edge!(edges::Vector{Any}, edge::CodeInstance, possibly_ambiguous::Bool=false)"],
+    statement := "Reading an edge list back with the steps of verify_method gives the items it was made of: none is lost or read as another one, and the possibly-ambiguous markers and the missing-method edges are the same.",
+    source := "Compiler/src/stmtinfo.jl:309-361 with the walk at Compiler/src/reinfer.jl:283-356",
+    status := .proven, prop := ``DecodeEncode, thm := some ``decodeEncode_proven,
+    notes := "compiler-edges-walk-checks-items joins the encoding with the model of the real walk." },
+  { id := "compiler-edges-walk-checks-items", juliaFile := "Compiler/src/reinfer.jl",
+    juliaFns := ["verify_method(codeinst::CodeInstance, validation_world::UInt, workspace::VerifyMethodWorkspace)"],
+    statement := "When the first stage of verify_method ends with a nonempty world range, it has checked every item that the edge list encodes: verify_call with the signature of the target for a dispatch edge, verify_call with the count, signature, targets and marker of a lookup group, verify_invokesig with the signature and method of an invoke edge, and the access range of a binding. The range of each check contains the result.",
+    source := "Compiler/src/reinfer.jl:283-370 (verify every edge)",
+    status := .proven, prop := ``WalkChecksItems, thm := some ``walkChecksItems_proven,
+    notes := "Items are those of compiler-edges-add-edges-records without a proof or a Method on its own: materialize_inference_edges leaves no proof, and the walk throws on a Method that is on its own. A missing-method edge is skipped by the walk; the lookup group next to it is what gets checked. When the validation world is the require world the stage skips all edges." },
+  { id := "compiler-edges-materialize-keeps", juliaFile := "Compiler/src/stmtinfo.jl",
+    juliaFns := ["record_invoke_edge!(cache::EdgeCacheIdDict, @nospecialize(signature), @nospecialize(target))", "_materialize_inference_edges!(edges::Vector{Any}, source::Union{Vector{Any},SimpleVector}, seen_proofs::IdSet{LocalInferenceProof}, standalone::IdDict{Any,Bool}, invokes::EdgeCacheIdDict)", "materialize_inference_edges(source::Union{Vector{Any},SimpleVector})"],
+    statement := "materialize_inference_edges gives a well-formed list without proofs that keeps every item of the source and of all proofs reached from it: lookup groups as they are, an invoke edge under an equal signature or as the method's own signature with the target present, and a dispatch edge either as it is or as a target of an unmarked lookup group.",
+    source := "Compiler/src/stmtinfo.jl:93-177 (flattening the proofs must keep their edges)",
+    status := .proven, prop := ``MaterializeKeeps, thm := some ``materializeKeeps_proven,
+    notes := "A target in a lookup group is not enough to keep a dispatch edge; see compiler-edges-group-covers-wider-target. The case with a marker directly before a proof is excluded; nothing makes it." },
+  { id := "compiler-edges-group-covers-wider-target", juliaFile := "Compiler/src/stmtinfo.jl",
+    juliaFns := ["_materialize_inference_edges!(edges::Vector{Any}, source::Union{Vector{Any},SimpleVector}, seen_proofs::IdSet{LocalInferenceProof}, standalone::IdDict{Any,Bool}, invokes::EdgeCacheIdDict)"],
+    statement := "After materialize_inference_edges, a dispatch edge of the source is still checked over the whole signature of its target.",
+    source := "comment Compiler/src/stmtinfo.jl:120-122 (an identical standalone proof edge can be omitted)",
+    status := .refuted, prop := ``MaterializeKeepsDispatch, thm := some ``materializeKeepsDispatch_refuted,
+    issue := "none found (queries listed in bugs/compiler-edges-group-covers-wider-target.yaml)",
+    notes := "Counterexample: a lookup group for a narrow signature, then a dispatch edge to its target, whose signature is wider. The dispatch edge is dropped. Reproduced with two packages: the cached caller returns the old result." },
+  { id := "compiler-edges-record-invoke-skips", juliaFile := "Compiler/src/stmtinfo.jl",
+    juliaFns := ["record_invoke_edge!(cache::EdgeCacheIdDict, @nospecialize(signature), @nospecialize(target))"],
+    statement := "record_invoke_edge! returns false only when an edge with the same target and an equal signature was recorded before, and otherwise adds the edge to its cache.",
+    source := "Compiler/src/stmtinfo.jl:66-84",
+    status := .proven, prop := ``RecordInvokeSkips, thm := some ``recordInvokeSkips_proven },
+  { id := "compiler-edges-compute-edges-seen", juliaFile := "Compiler/src/typeinfer.jl",
+    juliaFns := ["compute_edges!(sv::InferenceState)"],
+    statement := "compute_edges! gives the same edge list as add_edges! on one statement after another: the set of seen signature hashes only saves scans and loses no edge.",
+    source := "Compiler/src/typeinfer.jl:1076-1101 with Compiler/src/stmtinfo.jl:309-361 (the seen set only skips the scan)",
+    status := .proven, prop := ``ComputeEdgesSeen, thm := some ``computeEdgesSeen_proven,
+    notes := "Assumes that == types have the same edge_sig_hash, and that a lookup that covers its signature has a match. The edges of the source itself (sv.src.edges), which are appended last, are not modelled." },
+  { id := "compiler-edges-backedges-kept", juliaFile := "Compiler/src/typeinfer.jl",
+    juliaFns := ["Base.iterate(it::ForwardToBackedgeIterator, i::Int = 1)"],
+    statement := "Every backedge that ForwardToBackedgeIterator gives for an edge list is still given after add_edges!, with the same signature and the same method instance, binding or method table.",
+    source := "Compiler/src/typeinfer.jl:936-991",
+    status := .proven, prop := ``BackedgesKept, thm := some ``backedgesKept_proven }
+]
 
 end JuliaLean.Proofs.Compiler.src.stmtinfo
