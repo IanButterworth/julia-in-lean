@@ -58,7 +58,7 @@ theorem ifelseTfuncBase_proven : IfelseTfuncBase := by
 constants fold to `Const(x === y)`. On the conditionals layer, a `Conditional` compared with
 `Const(false)` is the `Conditional` with its branches swapped, with `Const(true)` the
 `Conditional` itself, and with any other constant `Const(false)`. On the native-type layer,
-types that do not intersect give `Const(false)` and the rest `Bool`. -/
+types (after `widenconst_split`) that do not intersect give `Const(false)` and the rest `Bool`. -/
 def EgalTfuncBase : Prop :=
   ∀ n E s,
     (∀ a b, (egalTfunc (n + 5) E typeinfLattice (.const a) (.const b)).run s =
@@ -70,12 +70,12 @@ def EgalTfuncBase : Prop :=
     (∀ p sl d th el isd v, asBool? v = none →
       (egalTfunc (n + 1) E (.conditionals p) (.conditional sl d th el isd) (.const v)).run s =
         .ok (constBool false, s)) ∧
-    (∀ x y tx ty s₁ s₂ s₃, (widenconst n E x).run s = .ok (tx, s₁) →
-      (widenconst n E y).run s₁ = .ok (ty, s₂) →
+    (∀ x y tx ty s₁ s₂ s₃, (widenconstSplit n E x).run s = .ok (tx, s₁) →
+      (widenconstSplit n E y).run s₁ = .ok (ty, s₂) →
       (hasintersect n E tx ty).run s₂ = .ok (false, s₃) →
       (egalTfunc (n + 1) E .jlType x y).run s = .ok (constBool false, s₃)) ∧
-    (∀ x y tx ty s₁ s₂ s₃, (widenconst n E x).run s = .ok (tx, s₁) →
-      (widenconst n E y).run s₁ = .ok (ty, s₂) →
+    (∀ x y tx ty s₁ s₂ s₃, (widenconstSplit n E x).run s = .ok (tx, s₁) →
+      (widenconstSplit n E y).run s₁ = .ok (ty, s₂) →
       (hasintersect n E tx ty).run s₂ = .ok (true, s₃) →
       (egalTfunc (n + 1) E .jlType x y).run s = .ok (.ty boolTy, s₃))
 
@@ -85,11 +85,11 @@ theorem egalTfuncBase_proven : EgalTfuncBase := by
     fun p sl d th el isd v hv => ?_, fun x y tx ty s₁ s₂ s₃ h₁ h₂ h₃ => ?_,
     fun x y tx ty s₁ s₂ s₃ h₁ h₂ h₃ => ?_⟩
   · simp [egalTfunc, widenconditional, hv, constBool]; rfl
-  · show (widenconst n E x >>= fun tx => widenconst n E y >>= fun ty =>
+  · show (widenconstSplit n E x >>= fun tx => widenconstSplit n E y >>= fun ty =>
         hasintersect n E tx ty >>= fun i =>
         if !i then pure (constBool false) else pure (LElt.ty boolTy)).run s = _
     rw [run_bind_ok h₁, run_bind_ok h₂, run_bind_ok h₃]; rfl
-  · show (widenconst n E x >>= fun tx => widenconst n E y >>= fun ty =>
+  · show (widenconstSplit n E x >>= fun tx => widenconstSplit n E y >>= fun ty =>
         hasintersect n E tx ty >>= fun i =>
         if !i then pure (constBool false) else pure (LElt.ty boolTy)).run s = _
     rw [run_bind_ok h₁, run_bind_ok h₂, run_bind_ok h₃]; rfl
@@ -152,6 +152,38 @@ theorem hasFreeTypevarsTfuncBase_proven : HasFreeTypevarsTfuncBase := by
 
 /-! ## `nfields` -/
 
+/-- `isabstracttype` of a `DataType` only reads the type universe: it answers the same from every
+state and leaves the state alone. -/
+theorem isabstracttype_dt_run {E : CEnv} {name : String} {ps : List Val} {s s' : Nat} {b : Bool}
+    (h : (isabstracttype E (.datatype name ps)).run s = .ok (b, s')) :
+    s' = s ∧ ∀ s₂, (isabstracttype E (.datatype name ps)).run s₂ = .ok (b, s₂) := by
+  have he : ∀ s₂, (isabstracttype E (.datatype name ps)).run s₂ =
+      (E.types.typename name >>= fun t => pure t.abstract).run s₂ := fun _ => rfl
+  rw [he] at h
+  simp only [he]
+  unfold Types.typename at h ⊢
+  cases hf : E.types.names.find? name with
+  | none => rw [hf] at h; cases h
+  | some tn => rw [hf] at h; cases h; exact ⟨rfl, fun _ => rfl⟩
+
+/-- `datatype_fieldcount` of a non-abstract tuple type: its length, or `nothing` with a trailing
+`Vararg`. -/
+theorem datatypeFieldcount_tuple {E : CEnv} {ps : List Val} {s s' : Nat}
+    (ha : (isabstracttype E (.datatype tupleName ps)).run s = .ok (false, s')) (s₂ : Nat) :
+    (datatypeFieldcount E (.datatype tupleName ps)).run s₂ =
+      .ok (if isvatuple (.datatype tupleName ps) then none else some ps.length, s₂) := by
+  show (isabstracttype E (.datatype tupleName ps) >>= _).run s₂ = _
+  rw [run_bind_ok ((isabstracttype_dt_run ha).2 s₂)]
+  have hv : (Val.datatype tupleName ps).isVaTuple = isvatuple (.datatype tupleName ps) := by
+    show (true && (ps.getLast?.map Val.isVararg).getD false) = match ps.getLast? with
+      | some p => p.isVararg
+      | none => false
+    cases ps.getLast? <;> rfl
+  show (if (Val.datatype tupleName ps).isVaTuple = true then (pure none : CM (Option Nat))
+    else pure (some ps.length)).run s₂ = _
+  rw [hv]
+  cases isvatuple (.datatype tupleName ps) <;> rfl
+
 /-- `nfields_tfunc` (`Compiler/src/tfuncs.jl:624-646`): a constant folds to `nfields` of its
 value, which `jl_f_nfields` returns (`src/builtins.c:1502-1507`); a `Conditional` is `Const(0)`
 (a `Bool` has no fields); a non-abstract tuple type without a `Vararg` is `Const` of its length
@@ -182,14 +214,16 @@ theorem nfieldsTfuncBase_proven : NfieldsTfuncBase := by
     rw [run_bind_ok hw]
     show (isabstracttype T.E (.datatype tupleName ps) >>= _).run s = _
     rw [run_bind_ok ha]
-    simp only [unwrapUnionall, Val.unwrapUnionall, hv]; rfl
+    show (datatypeFieldcount T.E (.datatype tupleName ps) >>= _).run s = _
+    rw [run_bind_ok (datatypeFieldcount_tuple ha s), hv]; rfl
   · have hw : (widenconst (n + 1) T.E (.ty (.datatype tupleName ps))).run s =
         .ok (.datatype tupleName ps, s) := rfl
     show (widenconst (n + 1) T.E (.ty (.datatype tupleName ps)) >>= _).run s = _
     rw [run_bind_ok hw]
     show (isabstracttype T.E (.datatype tupleName ps) >>= _).run s = _
     rw [run_bind_ok ha]
-    simp only [unwrapUnionall, Val.unwrapUnionall, hv]; rfl
+    show (datatypeFieldcount T.E (.datatype tupleName ps) >>= _).run s = _
+    rw [run_bind_ok (datatypeFieldcount_tuple ha s), hv]; rfl
 
 /-! ## `tuple` -/
 
@@ -207,7 +241,8 @@ theorem tupleTfuncBase_proven : TupleTfuncBase := fun _ _ _ _ => ⟨rfl, rfl⟩
 /-- `getfield_tfunc` (`Compiler/src/tfuncs.jl:1171-1187`): the two-argument form is
 `_getfield_tfunc(s00, name, false)`; with three arguments the third (a boundscheck flag or a
 memory order) must intersect `Symbol` or `Bool`, and with four the third (the order) must
-intersect `Symbol` and the fourth (the flag) `Bool`, or the call is `Union{}`. -/
+intersect `Symbol` and the fourth (the flag) `Bool`, or the call is `Union{}`. A `Vararg` flag may
+be empty, so that call is the three-argument one. -/
 def GetfieldTfuncArgsBase : Prop :=
   ∀ n T L s00 name s,
     (getfieldTfunc n T L [s00, name]).run s = (getfieldTfuncL n T L s00 name false).run s ∧
@@ -215,18 +250,17 @@ def GetfieldTfuncArgsBase : Prop :=
       (hasintersect n T.E t symbolType).run s₁ = .ok (false, s₂) →
       (hasintersect n T.E t boolTy).run s₂ = .ok (false, s₃) →
       (getfieldTfunc n T L [s00, name, bo]).run s = .ok (.ty .bottom, s₃)) ∧
-    (∀ order bc t s₁ s₂, (widenconst n T.E order).run s = .ok (t, s₁) →
+    (∀ order bc t s₁ s₂, bc.isVarargElt = false → (widenconst n T.E order).run s = .ok (t, s₁) →
       (hasintersect n T.E t symbolType).run s₁ = .ok (false, s₂) →
       (getfieldTfunc n T L [s00, name, order, bc]).run s = .ok (.ty .bottom, s₂)) ∧
-    (∀ order bc t s₁ s₂, bc.isVarargElt = true → (widenconst n T.E order).run s = .ok (t, s₁) →
-      (hasintersect n T.E t symbolType).run s₁ = .ok (true, s₂) →
+    (∀ order bc, bc.isVarargElt = true →
       (getfieldTfunc n T L [s00, name, order, bc]).run s =
-        (getfieldTfuncL n T L s00 name false).run s₂)
+        (getfieldTfunc n T L [s00, name, order]).run s)
 
 theorem getfieldTfuncArgsBase_proven : GetfieldTfuncArgsBase := by
   intro n T L s00 name s
-  refine ⟨rfl, fun bo t s₁ s₂ s₃ hv hw h₁ h₂ => ?_, fun order bc t s₁ s₂ hw h₁ => ?_,
-    fun order bc t s₁ s₂ hv hw h₁ => ?_⟩
+  refine ⟨rfl, fun bo t s₁ s₂ s₃ hv hw h₁ h₂ => ?_, fun order bc t s₁ s₂ hv hw h₁ => ?_,
+    fun order bc hv => ?_⟩
   · simp only [getfieldTfunc, hv, Bool.not_false, ite_true]
     rw [StateT.run_bind, hw]
     dsimp only [bind, Except.bind]
@@ -234,14 +268,11 @@ theorem getfieldTfuncArgsBase_proven : GetfieldTfuncArgsBase := by
         (hasintersect n T.E t boolTy)).run s₁ = .ok (false, s₃) := by
       unfold JuliaLean.Compiler.orM; rw [run_bind_ok h₁]; exact h₂
     refine (stbind_run_ok hor).trans ?_; rfl
-  · simp only [getfieldTfunc]
+  · simp only [getfieldTfunc, hv, Bool.false_eq_true, ite_false]
     rw [StateT.run_bind, hw]
     dsimp only [bind, Except.bind]
     refine (stbind_run_ok h₁).trans ?_; rfl
-  · simp only [getfieldTfunc, hv]
-    rw [StateT.run_bind, hw]
-    dsimp only [bind, Except.bind]
-    refine (stbind_run_ok h₁).trans ?_; rfl
+  · simp only [getfieldTfunc, hv, ite_true]
 
 /-- `getfield_boundscheck` (`Compiler/src/tfuncs.jl:1047-1071`): `:unsafe` for a `Vararg`
 in the name or flag position and for other argument counts; `:on` with two arguments and with a

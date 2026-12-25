@@ -4,7 +4,7 @@ import JuliaLean.Proofs.Compiler.src.tfuncs.Nothrow
 import JuliaLean.Proofs.Compiler.src.tfuncs.Dispatch
 import JuliaLean.Proofs.Compiler.src.tfuncs.NothrowSound
 import JuliaLean.Proofs.Compiler.src.tfuncs.Specs
-import JuliaLean.Proofs.Compiler.src.tfuncs.Refuted
+import JuliaLean.Proofs.Compiler.src.tfuncs.Sound
 import JuliaLean.Proofs.Compiler.src.tfuncs.SpecsBranches
 
 /-!
@@ -111,7 +111,7 @@ def entries : List Entry := [
     status := .proven, prop := ``HasFreeTypevarsTfuncSpec, thm := some ``hasFreeTypevarsTfuncSpec_proven },
   { id := "compiler-tfuncs-nfields-tfunc", juliaFile := F,
     juliaFns := ["nfields_tfunc(𝕃::AbstractLattice, x)"],
-    statement := "nfields_tfunc folds a constant to the runtime nfields and gives Const(0) for a Conditional; on a native type it folds Type{T} with unique T to nfields(T), gives Int for an abstract DataType, Const(field count) for a concrete struct type, Const(length) for a tuple type without Vararg and Int with one, Int for a Union whose first member gives Int and otherwise the tmerge of both members' results, and Int for anything else.",
+    statement := "nfields_tfunc folds a constant to the runtime nfields and gives Const(0) for a Conditional; on a native type it folds Type{T} with unique T to nfields(T), gives Int for an abstract DataType, Const(datatype_fieldcount) for another DataType that is no NamedTuple (Int when that is nothing), so Const(length) for a tuple type without Vararg and Int with one, Int for a Union whose first member gives Int and otherwise the tmerge of both members' results, and Int for anything else.",
     source := "Compiler/src/tfuncs.jl:624-646",
     status := .proven, prop := ``NfieldsTfuncSpec, thm := some ``nfieldsTfuncSpec_proven },
   { id := "compiler-tfuncs-tuple-tfunc", juliaFile := F,
@@ -123,7 +123,7 @@ def entries : List Entry := [
     juliaFns := ["getfield_tfunc(𝕃::AbstractLattice, s00, name, boundscheck_or_order)",
       "getfield_tfunc(𝕃::AbstractLattice, s00, name, order, boundscheck)",
       "getfield_tfunc(𝕃::AbstractLattice, s00, name)"],
-    statement := "getfield_tfunc with two arguments is _getfield_tfunc(s00, name, false); a third argument that intersects neither Symbol nor Bool, a four-argument order that does not intersect Symbol, or a non-Vararg four-argument flag that does not intersect Bool gives Union{}; otherwise (including a Vararg flag, which is not checked) it is _getfield_tfunc(s00, name, false).",
+    statement := "getfield_tfunc with two arguments is _getfield_tfunc(s00, name, false); a third argument that intersects neither Symbol nor Bool, a four-argument order that does not intersect Symbol, or a four-argument flag that does not intersect Bool gives Union{}, and otherwise it is _getfield_tfunc(s00, name, false); with a Vararg flag the call is the three-argument one.",
     source := "Compiler/src/tfuncs.jl:1171-1187",
     status := .proven, prop := ``GetfieldTfuncArgsSpec, thm := some ``getfieldTfuncArgsSpec_proven },
   { id := "compiler-tfuncs-getfield-boundscheck", juliaFile := F,
@@ -141,22 +141,38 @@ def entries : List Entry := [
       "getfield_tfunc(𝕃::AbstractLattice, s00, name, order, boundscheck)"],
     statement := "builtin_tfunction(getfield, ...) is sound on typeinf_lattice: a call on argument values in the concretization of the argument types that returns gives a value in the concretization of the result.",
     source := "invariant: soundness of inference (Union{} means the call never returns)",
-    status := .refuted, prop := ``GetfieldTfuncSound, thm := some ``getfieldTfuncSound_refuted,
+    status := .todo, prop := ``GetfieldTfuncSound,
     issue := "none found; related #57292 (queries in bugs/compiler-tfuncs-vararg-optional-arg-bottom.yaml)",
-    notes := "Counterexample: getfield(x, 1, false, b...) with x::Tuple{Int}, b::Vararg{Bool} is inferred Union{} (the padding makes it the 4-argument form) but returns x[1] when b is empty. Reproduces on pinned f755f49, nightly 290d5bb5f5 and 1.13.3." },
+    notes := "Refuted at f755f49 by getfield(x, 1, false, b...) with x::Tuple{Int}, b::Vararg{Bool}, inferred Union{}. Fixed at fde6b21: compiler-tfuncs-getfield-vararg-flag states the fix. The full statement needs the soundness of the jl_subtype and jl_isa models, whose `while` loops are `partial` and opaque to the kernel." },
+  { id := "compiler-tfuncs-getfield-vararg-flag", juliaFile := F,
+    juliaFns := ["getfield_tfunc(𝕃::AbstractLattice, s00, name, order, boundscheck)"],
+    statement := "getfield_tfunc(s00, name, a, Vararg) is getfield_tfunc(s00, name, a), because the Vararg may be empty and a is then the boundscheck flag; so when the type of a intersects Symbol or Bool the result is _getfield_tfunc(s00, name, false), not Union{}.",
+    source := "comment Compiler/src/tfuncs.jl:1179 (\"the `Vararg` may be empty, and then `order` is the boundscheck flag\")",
+    status := .proven, prop := ``GetfieldVarargFlag, thm := some ``getfieldVarargFlag_proven },
   { id := "compiler-tfuncs-tuple-vararg-type", juliaFile := F,
     juliaFns := ["tuple_tfunc(𝕃::AbstractLattice, argtypes::Vector{Any})"],
     statement := "The parameters tuple_tfunc builds are types tuple values can have: none is Type{T} or TypeEgal{T}, bare or as the element type of a trailing Vararg.",
     source := "comment Compiler/src/tfuncs.jl:2348-2351 (\"there don't exist any values whose runtime type are Tuple{Type{...}}\")",
-    status := .refuted, prop := ``TupleParamsHaveInstances, thm := some ``tupleParamsHaveInstances_refuted,
+    status := .todo, prop := ``TupleParamsHaveInstances,
     issue := "none found; related #44725 (queries in bugs/compiler-tfuncs-tuple-vararg-type.yaml)",
-    notes := "Counterexample: tuple(v...) with v::Vector{Type{Int}} gives Tuple{Vararg{Type{Int}}}; `tuple(v...) isa Tuple{Vararg{Type{Int}}}` folds to true but is false at run time. Reproduces on pinned f755f49, nightly 290d5bb5f5 and 1.13.3." },
+    notes := "Refuted at f755f49 by tuple(v...) with v::Vector{Type{Int}}, which gave Tuple{Vararg{Type{Int}}}. Fixed at fde6b21: compiler-tfuncs-tuple-param-of-type states the fix. The full statement also covers Union{x, Type}, whose normalization runs the subtyping model, and malformed constants (a value whose type is Type{T}), which need a well-formedness hypothesis." },
+  { id := "compiler-tfuncs-tuple-param-of-type", juliaFile := F,
+    juliaFns := ["tuple_tfunc(𝕃::AbstractLattice, argtypes::Vector{Any})"],
+    statement := "tuple_tfunc turns an argument type, or the element type of a trailing Vararg, that is TypeEgal{P} into the parameter typeof(P), Type{Union{}} into typeof(Union{}) and any other Type{P} into Type, none of which is a Type{T} or TypeEgal{T}; a type that is not such a type, not a kind and does not intersect Type is kept (Union{} gives Bottom).",
+    source := "comment Compiler/src/tfuncs.jl:2348-2352 (\"here we should turn such `Type{...}`-parameters to valid parameters\", \"and the same for the element type of a trailing `Vararg`\")",
+    status := .proven, prop := ``TupleParamOfType, thm := some ``tupleParamOfType_proven },
   { id := "compiler-tfuncs-subtype-bottom-lhs", juliaFile := F,
     juliaFns := ["subtype_tfunc(𝕃::AbstractLattice, a, b)", "instanceof_tfunc(t, astag::Bool=false, troot = t)"],
     statement := "builtin_tfunction(<:, ...) is sound on typeinf_lattice: Const(false) means a <: b is false for every runtime a and b.",
     source := "invariant: soundness of inference",
     status := .todo, prop := ``SubtypeTfuncSound,
-    notes := "Refuted on the pinned Julia (repro/compiler-tfuncs-subtype-bottom-lhs.jl: a::Type{<:Integer} and a::Union{Type{Int}, Core.TypeofBottom} may be Union{}, and `a <: String` folds to false). No Lean refutation: every counterexample needs jl_subtype or jl_isa on a Union or UnionAll, whose model runs `while` loops that are `partial` and opaque to the kernel." }
+    issue := "none found (queries in bugs/compiler-tfuncs-subtype-bottom-lhs.yaml)",
+    notes := "False at f755f49 (a::Type{<:Integer} may be Union{}, and `a <: String` folded to false). Fixed at fde6b21: compiler-tfuncs-subtype-false-excludes-bottom states the fix. The full statement needs the soundness of the jl_subtype and jl_isa models, whose `while` loops are `partial` and opaque to the kernel." },
+  { id := "compiler-tfuncs-subtype-false-excludes-bottom", juliaFile := F,
+    juliaFns := ["subtype_tfunc(𝕃::AbstractLattice, a, b)"],
+    statement := "subtype_tfunc(a, b) answers Const(false) only when widenconst(a) does not intersect Core.TypeofBottom, so only when a cannot be Union{}.",
+    source := "comment Compiler/src/tfuncs.jl:1017 (\"`a` may still be `Union{}`, which is a subtype of every `b`\")",
+    status := .proven, prop := ``SubtypeFalseExcludesBottom, thm := some ``subtypeFalseExcludesBottom_proven }
 ]
 
 end JuliaLean.Proofs.Compiler.src.tfuncs
