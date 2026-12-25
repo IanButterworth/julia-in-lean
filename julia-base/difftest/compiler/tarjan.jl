@@ -19,7 +19,10 @@
 # compiler-tarjan-catch-in-irreducible-loop.
 #
 # Runs (seed, cases, agreement):
-#   (filled in below)
+#   Julia 1.15.0-DEV.1444 (fde6b21ac5), 40000 random CFGs and 9012 from the IR of Base:
+#   seed 1  49012 of 49012 agree; 101859 kills, 140538 blocks killed, oracle bad 0
+#   seed 2  49012 of 49012 agree; 101686 kills, 137300 blocks killed, oracle bad 0
+#   The known BoundsError came up 6631 and 6643 times.
 
 include(joinpath(@__DIR__, "common.jl"))
 using .CFGSer

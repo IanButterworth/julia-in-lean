@@ -14,7 +14,11 @@
 #        which must not differ.
 #
 # Runs (seed, cases, agreement):
-#   (filled in below)
+#   Julia 1.15.0-DEV.1444 (fde6b21ac5), wrong of all queries in SPEC:
+#   seed 1  60000 of 60000 agree; in 419/27032, isempty 163/18011, iterate 9933/17877,
+#           popfirst! 402/49384, uses 0/68797, uses after a kill 191/14275
+#   seed 2  60000 of 60000 agree; in 465/27203, isempty 147/17920, iterate 10049/18125,
+#           popfirst! 391/49716, uses 0/67614, uses after a kill 173/14410
 
 include(joinpath(@__DIR__, "common.jl"))
 using .CFGSer

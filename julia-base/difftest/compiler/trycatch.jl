@@ -20,7 +20,10 @@
 # from it.
 #
 # Runs (seed, cases, agreement):
-#   (filled in below)
+#   Julia 1.15.0-DEV.1444 (fde6b21ac5), --cases 40000 --programs 1500 --base true:
+#   seed 1  48407 of 48407 agree; oracle checked 43071, bad 0; 11772 program runs, bad 0
+#   seed 2  48343 of 48343 agree; oracle checked 42934, bad 0; 11724 program runs, bad 0
+#   The inputs that the oracle did not check (5336 and 5409) are all mutated and ill-formed.
 
 include(joinpath(@__DIR__, "common.jl"))
 using .CFGSer
@@ -396,6 +399,7 @@ function case!(io, st::Stats, kind, code, bbs)
     r = oracle(code, bbs, info)
     if r === :skip
         st.skipped += 1
+        st.kinds["ill-formed " * kind] = get(st.kinds, "ill-formed " * kind, 0) + 1
     else
         st.checked += 1
         r === nothing || push!(st.bad, "$kind: $r\n  $(ja(map(enc_stmt, code)))")
@@ -481,7 +485,7 @@ function main(args)
     show = parse(Int, opts["show"])
     foreach(l -> println("DISAGREE ", first(l, 2000)), first(bad, show))
     foreach(l -> println("ORACLE ", first(l, 3000)), first(st.bad, show))
-    println("KINDS ", join(("$k=$v" for (k, v) in sort!(collect(st.kinds))), " "))
+    println("KINDS ", join(("$k=$v" for (k, v) in sort!(collect(st.kinds))), ", "))
     println("ORACLE checked=$(st.checked) ill-formed=$(st.skipped) program runs=$runs bad=$(length(st.bad))")
     println("SEED $(opts["seed"]) AGREE $agree/$answered of $(st.id)")
     return isempty(bad) && isempty(st.bad) && answered == st.id ? 0 : 1
