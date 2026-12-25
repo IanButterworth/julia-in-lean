@@ -20,6 +20,8 @@ likelihood: |
   set of the old method must also have more than 8 methods, as otherwise
   verify_call does not use the full lookup here. The result is wrong without any
   message.
+  The caller without h(x::Int) is also stale in some runs on 1.13.4 (2 of 6),
+  probably when it is verified after the other caller.
 maybe_intended: |
   No. The comment in jl_promote_mi_to_current treats the bit as a fact about the
   method instance, and a caller without the narrower call gets the new result.
