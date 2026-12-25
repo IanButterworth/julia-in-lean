@@ -1032,7 +1032,8 @@ def layoutOf (n : Nat) (T : Types) (v : Val) : CM Layout :=
     | some l => return l
     | none =>
       for l in T.layouts do
-        if ← egalTypes n T l.dt v [] true then return l
+        -- A layout does not depend on the names of bound variables.
+        if ← egalTypes n T l.dt v [] false then return l
       if let .datatype name ps := v then
         if name == tupleName && (← isConcreteType T v) then
           let mut isbits := true

@@ -19,6 +19,9 @@
 #   COPIES: `ty.obv` found egal parts that are different objects, so C's pointer check failed and
 #     it answered "unknown" where the model answers "true".
 #
+# NOLAYOUT cases are not agreement: the model reached a concrete type that is in neither the
+# arguments nor the result, so its layout was not recorded, and it gave no answer.
+#
 # Operations: `ty.sub` (`<:`), `ty.eq` (`==`), `ty.isect` (`typeintersect`), `ty.empty`
 # (jl_has_empty_intersection), `ty.msp` (jl_type_morespecific), `ty.isa`, `ty.egal` (`===`),
 # `ty.uneq` (jl_obviously_unequal), `ty.obv` (jl_obvious_subtype), `ty.free`
@@ -28,6 +31,8 @@
 # Runs (2026-12-24, compilerdiff at the fde6b21 model, pinned Julia fde6b21ac58):
 #   --corpus 1, seeds 1, 2, 3, 100000 cases each: AGREE 100000/100000 each
 #     (TYPECACHE 34, 47, 32; COPIES 51, 51, 54)
+#   --depth 4, seeds 21, 22, 60000 cases each: AGREE 60000/60000 and 59999/59999
+#     (TYPECACHE 22, 14; COPIES 27, 28; NOLAYOUT 0, 1, not answered)
 
 include(joinpath(@__DIR__, "common.jl"))
 using .LatticeSer
@@ -51,6 +56,13 @@ struct Q2{T,S} end
 struct RealBox{T<:Real} end
 struct Dep{T,S<:Ref{T}} end
 struct TupBox{T<:Tuple} end
+
+# A serializer that already has the concrete types that the models build from a lower bound `Union{}`.
+function new_ser()
+    s = Ser()
+    foreach(t -> sval(s, t), (TupBox{Union{}}, RealBox{Union{}}, Q2{Union{},Union{}}, B1{Union{},Union{},Union{}}))
+    return s
+end
 
 subtype(@nospecialize(a), @nospecialize(b)) = ccall(:jl_subtype, Cint, (Any, Any), a, b) != 0
 types_equal(@nospecialize(a), @nospecialize(b)) = ccall(:jl_types_equal, Cint, (Any, Any), a, b) != 0
@@ -381,6 +393,9 @@ function gen_case(g::Gen, s::Ser, id::Int, io::IO)
     end
 end
 
+# The model's error when it reaches a concrete type whose layout the driver did not record.
+const NOLAYOUT = "no recorded layout"
+
 # Whether `a` and `b` contain egal parts that are different objects.
 function has_copies(@nospecialize(a), @nospecialize(b))
     parts = IdDict{Any,Ptr{Cvoid}}()
@@ -405,7 +420,7 @@ function main(args=ARGS)
         Corpus.load()
         println("CORPUS $(length(Corpus.PAIRS)) pairs")
     end
-    g = Gen(Random.Xoshiro(seed), parse(Int, opts["depth"])); s = Ser()
+    g = Gen(Random.Xoshiro(seed), parse(Int, opts["depth"])); s = new_ser()
     dir = mktempdir()
     casefile = joinpath(dir, "cases.jsonl")
     cases = Dict{Int,Any}()
@@ -419,7 +434,7 @@ function main(args=ARGS)
         println("WROTE $n cases to $(opts["dump"])")
     end
     out = read(pipeline(`$(opts["exe"])`, stdin=casefile), String)
-    bad = Int[]; lines = Dict{Int,String}(); seen = 0; agree = 0; cached = 0; copies = 0
+    bad = Int[]; lines = Dict{Int,String}(); seen = 0; agree = 0; cached = 0; copies = 0; nolayout = 0
     perop = Dict{String,Vector{Int}}()
     for line in split(out, '\n'; keepempty=false)
         m = match(r"\"id\":(\d+)", line)
@@ -434,6 +449,8 @@ function main(args=ARGS)
         elseif cases[id][1] == "ty.obv" && occursin("\"exp\":{\"optbool\":null},\"got\":{\"optbool\":true}", line) &&
                 Base.invokelatest(has_copies, cases[id][2]...)
             agree += 1; copies += 1; st[1] += 1
+        elseif occursin(NOLAYOUT, line)
+            nolayout += 1
         else
             push!(bad, id); lines[id] = line; st[2] += 1
         end
@@ -444,16 +461,14 @@ function main(args=ARGS)
     sort!(bad; by=id -> length(string(cases[id][2])))
     for id in first(bad, parse(Int, opts["show"]))
         op, (a, b) = cases[id]
-        kind, f = RESULTS[op]
-        r = try Base.invokelatest(f, a, b) catch e; e end
-        println("DISAGREE ", id, " ", op, "\n    a = ", a, "\n    b = ", b, "\n    julia: ",
-                first(string(r), 400), "\n    ", first(lines[id], 700))
+        println("DISAGREE ", id, " ", op, "\n    a = ", a, "\n    b = ", b, "\n    ", lines[id])
     end
     println("SEED $seed CASES $n ANSWERED $seen")
-    println("TYPECACHE $cached COPIES $copies")
-    println("AGREE $agree/$n")
+    println("TYPECACHE $cached COPIES $copies NOLAYOUT $nolayout")
+    println("AGREE $agree/$(n - nolayout)")
     rm(dir; recursive=true)
     return isempty(bad) && seen == n ? 0 : 1
 end
 
-exit(main())
+# methodmatch.jl includes this file for its generator.
+abspath(PROGRAM_FILE) == @__FILE__() && exit(main())

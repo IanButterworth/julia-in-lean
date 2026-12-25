@@ -236,10 +236,8 @@ theorem hasConcreteSubtypeFull_proven : HasConcreteSubtypeFull := by
     rw [run_bind_ok (forIn_all_run ps tupleParamInhabitable false _ ?_ s₁)]
     · cases ps.all tupleParamInhabitable <;> rfl
     · intro x _ s
-      simp only [tupleParamInhabitable]
-      by_cases hv : x.isVararg = true <;> by_cases h1 : x.isType = true <;>
-        by_cases h2 : x.isTypevar = true <;> by_cases h3 : (x == Val.bottom) = true <;>
-        simp [hv, h1, h2, h3] <;> rfl
+      cases h0 : x.isVararg <;> cases h1 : x.isType <;> cases h2 : x.isTypevar <;>
+        cases h3 : (x == Val.bottom) <;> simp [tupleParamInhabitable, h0, h1, h2, h3] <;> rfl
 
 /-! ## `valid_typeof_tparam` -/
 

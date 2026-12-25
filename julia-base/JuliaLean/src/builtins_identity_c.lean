@@ -118,6 +118,20 @@ def masked_bits_hash (address : Word) (dt : Datatype) : M Word := do
   | some (.error error, _) => fail error
   | some (.ok hash, _) => pure hash
 
+-- Source: src/julia_internal.h:1412-1417 @ fde6b21ac586989298989da029d63d1825c4ae6a
+-- STATIC_INLINE jl_value_t *normalize_typeofbottom_layout_alias(jl_value_t *ty JL_PROPAGATES_ROOT) JL_NOTSAFEPOINT
+-- {
+--     if (jl_typeofbottom_type != NULL && jl_is_typeeq(ty) && jl_typeeq_T(ty) == jl_bottom_type)
+--         return (jl_value_t*)jl_typeofbottom_type;
+--     return ty;
+-- }
+-- /Source
+def normalize_typeofbottom_layout_alias (ty : Word) : M Word := do
+  if tagKind (← typetag ty) != .typeeq then return ty
+  -- `Union{}` is the only instance of `TypeofBottom`.
+  let tag ← typetag (← objectAt ty).typeArgument
+  if tagKind tag == .typeofbottom then toTypeof tag else return ty
+
 /-- C's type-variable environment cells, newest first. -/
 abbrev TypeEnv := List (Word × Word)
 abbrev VarIndices := List Word
@@ -151,7 +165,7 @@ mutual
     else compare_svec_loop a b length (index+1)
   partial_fixpoint
 
--- Source: src/builtins.c:123-193 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: src/builtins.c:123-193 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- static int NOINLINE compare_fields(const jl_value_t *a, const jl_value_t *b, jl_datatype_t *dt) JL_NOTSAFEPOINT
 -- {
 --     size_t nf = jl_datatype_nfields(dt);
@@ -168,14 +182,14 @@ mutual
 --             continue;
 --         }
 --         else {
---             jl_datatype_t *ft = (jl_datatype_t*)jl_field_type_concrete(dt, f);
+--             jl_datatype_t *ft = (jl_datatype_t*)normalize_typeofbottom_layout_alias(jl_field_type_concrete(dt, f));
 --             if (jl_is_uniontype(ft)) {
 --                 size_t idx = jl_field_size(dt, f) - 1;
 --                 uint8_t asel = ((uint8_t*)ao)[idx];
 --                 uint8_t bsel = ((uint8_t*)bo)[idx];
 --                 if (asel != bsel)
 --                     return 0;
---                 ft = (jl_datatype_t*)jl_nth_union_component((jl_value_t*)ft, asel);
+--                 ft = (jl_datatype_t*)normalize_typeofbottom_layout_alias(jl_nth_union_component((jl_value_t*)ft, asel));
 --             }
 --             else if (ft->layout->first_ptr >= 0) {
 --                 // If the field is a inline immutable that can be undef
@@ -229,14 +243,15 @@ mutual
       if !field.isPointer then
         let ao := a + UInt64.ofNat field.offset
         let bo := b + UInt64.ofNat field.offset
-        let mut ftAddress := field.fieldType
+        let mut ftAddress ← normalize_typeofbottom_layout_alias field.fieldType
         let mut skip := false
         if tagKind (← typetag ftAddress) == .uniontype then
           if field.size = 0 then fail (.abort "union field selector size")
           let asel ← loadByte (ao + UInt64.ofNat (field.size-1))
           let bsel ← loadByte (bo + UInt64.ofNat (field.size-1))
           if asel != bsel then return false
-          ftAddress ← jl_nth_union_component ftAddress (Int32.ofNat asel.toNat)
+          ftAddress ← normalize_typeofbottom_layout_alias
+            (← jl_nth_union_component ftAddress (Int32.ofNat asel.toNat))
         else
           let ft ← datatypeAt ftAddress
           if 0 ≤ ft.firstPointer then
@@ -260,7 +275,7 @@ mutual
     return true
   partial_fixpoint
 
--- Source: src/builtins.c:195-261 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: src/builtins.c:195-266 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- static int egal_types(const jl_value_t *a, const jl_value_t *b, jl_typeenv_t *env, int tvar_names) JL_NOTSAFEPOINT
 -- {
 --     if (a == b)
@@ -317,10 +332,15 @@ mutual
 --     if (dtag == jl_vararg_tag << 4) {
 --         jl_vararg_t *vma = (jl_vararg_t*)a;
 --         jl_vararg_t *vmb = (jl_vararg_t*)b;
---         jl_value_t *vmaT = vma->T ? vma->T : (jl_value_t*)jl_any_type;
---         jl_value_t *vmbT = vmb->T ? vmb->T : (jl_value_t*)jl_any_type;
---         if (!egal_types(vmaT, vmbT, env, tvar_names))
+--         // compare `T` as stored, like `jl_egal`: tuple construction turns a
+--         // bare `Vararg` into `Vararg{Any}`, so no type holds an unset `T`
+--         if (vma->T && vmb->T) {
+--             if (!egal_types(vma->T, vmb->T, env, tvar_names))
+--                 return 0;
+--         }
+--         else if (vma->T || vmb->T) {
 --             return 0;
+--         }
 --         if (vma->N && vmb->N)
 --             return egal_types(vma->N, vmb->N, env, tvar_names);
 --         return !vma->N && !vmb->N;
@@ -366,10 +386,9 @@ mutual
     if kind == .vararg then
       let va ← objectAt a
       let vb ← objectAt b
-      let anyType := (← getWorld).globals.anyType
-      let ta := if va.typeArgument == 0 then anyType else va.typeArgument
-      let tb := if vb.typeArgument == 0 then anyType else vb.typeArgument
-      if !(← egal_types ta tb env tvarNames) then return false
+      if va.typeArgument != 0 && vb.typeArgument != 0 then
+        if !(← egal_types va.typeArgument vb.typeArgument env tvarNames) then return false
+      else if va.typeArgument != 0 || vb.typeArgument != 0 then return false
       if va.countArgument != 0 && vb.countArgument != 0 then
         return ← egal_types va.countArgument vb.countArgument env tvarNames
       return va.countArgument == 0 && vb.countArgument == 0
@@ -592,7 +611,7 @@ mutual
     hash_svec_loop value length (index+1) (H.bitmix hash u)
   partial_fixpoint
 
--- Source: src/builtins.c:428-488 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: src/builtins.c:433-493 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- static uintptr_t type_object_id_(jl_value_t *v, jl_varidx_t *env) JL_NOTSAFEPOINT
 -- {
 --     if (v == NULL)
@@ -608,7 +627,7 @@ mutual
 --             pe = pe->prev;
 --         }
 --         uintptr_t bits = jl_astaggedvalue(v)->header;
---         if (bits & GC_IN_IMAGE)
+--         if (bits & GC_PERM)
 --             return ((uintptr_t*)v)[-2];
 --         return inthash((uintptr_t)v);
 --     }
@@ -665,7 +684,7 @@ mutual
         if typeVar == value then return UInt64.ofNat (index*256+42)
         index := index+1
       let header ← loadWord (value-8)
-      if header &&& 4 != 0 then return ← loadWord (value-16)
+      if header &&& 8 != 0 then return ← loadWord (value-16)
       return H.inthash value
     if kind == .uniontype then
       let union ← objectAt value
@@ -710,7 +729,7 @@ mutual
     | some hash => pure hash
     | none => fail (.undefinedBehavior "jl_typename_t.hash" name)
 
--- Source: src/builtins.c:490-543 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: src/builtins.c:495-548 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- static uintptr_t immut_id_(jl_datatype_t *dt, jl_value_t *v, uintptr_t h) JL_NOTSAFEPOINT
 -- {
 --     size_t sz = jl_datatype_size(dt);
@@ -744,10 +763,10 @@ mutual
 --             u = (f == NULL) ? 0 : jl_object_id(f);
 --         }
 --         else {
---             jl_datatype_t *fieldtype = (jl_datatype_t*)jl_field_type_concrete(dt, f);
+--             jl_datatype_t *fieldtype = (jl_datatype_t*)normalize_typeofbottom_layout_alias(jl_field_type_concrete(dt, f));
 --             if (jl_is_uniontype(fieldtype)) {
 --                 uint8_t sel = ((uint8_t*)vo)[jl_field_size(dt, f) - 1];
---                 fieldtype = (jl_datatype_t*)jl_nth_union_component((jl_value_t*)fieldtype, sel);
+--                 fieldtype = (jl_datatype_t*)normalize_typeofbottom_layout_alias(jl_nth_union_component((jl_value_t*)fieldtype, sel));
 --             }
 --             assert(jl_is_datatype(fieldtype) && !fieldtype->name->abstract && !fieldtype->name->mutabl);
 --             int32_t first_ptr = fieldtype->layout->first_ptr;
@@ -779,11 +798,11 @@ mutual
           let pointer ← loadWord address
           if pointer == 0 then pure 0 else jl_object_id pointer
         else do
-          let mut fieldType := field.fieldType
+          let mut fieldType ← normalize_typeofbottom_layout_alias field.fieldType
           if tagKind (← typetag fieldType) == .uniontype then
             if field.size = 0 then fail (.abort "union field selector size")
-            fieldType ← jl_nth_union_component fieldType
-              (Int32.ofNat (← loadByte (address+UInt64.ofNat (field.size-1))).toNat)
+            fieldType ← normalize_typeofbottom_layout_alias (← jl_nth_union_component fieldType
+              (Int32.ofNat (← loadByte (address+UInt64.ofNat (field.size-1))).toNat))
           let ft ← datatypeAt fieldType
           if ft.isAbstract || ft.isMutable then fail (.abort "immut_id_ concrete immutable field")
           if 0 ≤ ft.firstPointer then
@@ -794,7 +813,7 @@ mutual
     return hash
   partial_fixpoint
 
--- Source: src/builtins.c:545-597 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+-- Source: src/builtins.c:550-602 @ fde6b21ac586989298989da029d63d1825c4ae6a
 -- static uintptr_t NOINLINE jl_object_id__cold(uintptr_t tv, jl_value_t *v) JL_NOTSAFEPOINT
 -- {
 --     jl_datatype_t *dt = (jl_datatype_t*)jl_to_typeof(tv);
@@ -818,7 +837,7 @@ mutual
 --             return m->hash;
 --         }
 --         uintptr_t bits = jl_astaggedvalue(v)->header;
---         if (bits & GC_IN_IMAGE)
+--         if (bits & GC_PERM)
 --             return ((uintptr_t*)v)[-2];
 --         return inthash((uintptr_t)v);
 --     }
@@ -864,7 +883,7 @@ mutual
         return H.bitmix (~~~(← typename_hash datatype.name)) (← hash_svec datatype.parameters)
       if kind == .module_ then return (← objectAt value).hash
       let header ← loadWord (value-8)
-      if header &&& 4 != 0 then return ← loadWord (value-16)
+      if header &&& 8 != 0 then return ← loadWord (value-16)
       return H.inthash value
     immut_id_ dt value dt.hash
   partial_fixpoint
