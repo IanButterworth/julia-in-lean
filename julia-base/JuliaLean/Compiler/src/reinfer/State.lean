@@ -119,6 +119,9 @@ inductive Edge where
   /-- `Core.PossiblyAmbiguous()`, the marker before an edge recorded as possibly ambiguous. -/
   | possiblyAmbiguous
   | methodTable
+  /-- A `LocalInferenceProof`, only in the lists inference works on (`stmtinfo.lean`). It is
+  flattened before a code instance gets the list. -/
+  | proof (id : Nat)
   deriving Inhabited
 
 /-- A code instance: the fields the verifier reads and writes. -/

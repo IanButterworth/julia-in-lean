@@ -4,6 +4,8 @@ import JuliaLean.Compiler.src.typelimits
 import JuliaLean.Compiler.src.effects
 import JuliaLean.Compiler.src.tfuncs
 import JuliaLean.Compiler.src.reinfer
+import JuliaLean.Compiler.src.stmtinfo
+import JuliaLean.Compiler.src.typeinfer.edges
 import Std.Data.HashMap
 import JuliaLean.Compiler.src.ssair.domtree
 import JuliaLean.Compiler.src.ssair.slot2ssa
@@ -1389,6 +1391,212 @@ def reinferCase (T : Tables) (j : Json) : Except String (Outcome × Outcome × L
   return (got, exp, paths)
 
 end ReinferDiff
+
+/-! ## Cases of `Compiler/src/stmtinfo.jl`
+
+Their operations start with `e.` (`difftest/compiler/edges.jl`). An edge is a pair of a kind and an
+id. A type is only its object id: the case has a row `[id, hash, class]` for each of its types, and
+two types are `==` when they have the same class. -/
+
+namespace EdgesDiff
+
+open JuliaLean.Compiler.Reinfer JuliaLean.Compiler.StmtInfo
+open ReinferDiff (arrAt natOrNull outE)
+
+def sigOf (oid : Nat) : Sig := ⟨oid, .bottom⟩
+
+def decE (j : Json) : Except String Edge := do
+  let a ← j.getArr?
+  let i ← (← arrAt a 1).getInt?
+  let n := i.toNat
+  match ← (← arrAt a 0).getStr? with
+  | "c" => pure (.ci n)
+  | "i" => pure (.mi n)
+  | "m" => pure (.method n)
+  | "n" => pure (.int i)
+  | "t" => pure (.ty (sigOf n))
+  | "b" => pure (.binding n)
+  | "a" => pure .possiblyAmbiguous
+  | "M" => pure .methodTable
+  | "p" => pure (.proof n)
+  | k => throw s!"bad edge kind {k}"
+
+def encE (e : Edge) : Json :=
+  let (k, i) : String × Int := match e with
+    | .ci n => ("c", n) | .mi n => ("i", n) | .method n => ("m", n) | .int i => ("n", i)
+    | .ty t => ("t", t.oid) | .binding n => ("b", n) | .possiblyAmbiguous => ("a", 0)
+    | .methodTable => ("M", 0) | .proof n => ("p", n)
+  Json.arr #[k, i]
+
+def encEs (es : List Edge) : Json := Json.arr (es.map encE).toArray
+
+def list {α : Type} (f : Json → Except String α) (j : Json) : Except String (List α) := do
+  (← j.getArr?).toList.mapM f
+
+def opt {α : Type} (f : Json → Except String α) (j : Json) : Except String (Option α) :=
+  match j with | .null => pure none | j => some <$> f j
+
+def natsAt (j : Json) (k : String) : Except String (Std.HashMap Nat (Array Nat)) := do
+  let mut t := {}
+  for row in ← (← getK j k).getArr? do
+    let r ← (← row.getArr?).mapM Json.getNat?
+    t := t.insert (r[0]!) r
+  return t
+
+/-- An id the case does not describe gives this value, which no object of a case has. -/
+def noId : Nat := 999999999
+
+def decEnv (j : Json) : Except String EdgeEnv := do
+  let cis ← natsAt j "ci"
+  let mis ← natsAt j "mi"
+  let ms ← natsAt j "m"
+  let tys ← natsAt j "ty"
+  let mut proofs : Std.HashMap Nat (List Edge) := {}
+  for row in ← (← getK j "p").getArr? do
+    let a ← row.getArr?
+    let id ← (← arrAt a 0).getNat?
+    let es ← list decE (← arrAt a 1)
+    proofs := proofs.insert id es
+  let col (t : Std.HashMap Nat (Array Nat)) (i k : Nat) : Nat :=
+    ((t.get? i).bind (·[k]?)).getD noId
+  return { ciMi := (col cis · 1), miDef := (col mis · 1), miSpec := fun m => sigOf (col mis m 2)
+           methodSig := fun m => sigOf (col ms m 1)
+           tyEq := fun a b => col tys a.oid 2 == col tys b.oid 2
+           tyEgal := fun a b => a.oid == b.oid
+           sigHash := fun a => col tys a.oid 1
+           proofEdges := fun p => (proofs.get? p).getD [] }
+
+def decProof (j : Json) : Except String Proof := do
+  match ← decE j with
+  | .ci c => pure (.ci c)
+  | .proof p => pure (.local_ p)
+  | _ => throw "bad proof"
+
+def decResult (j : Json) : Except String ResultR := do
+  let a ← j.getArr?
+  let edge ← natOrNull (← arrAt a 0)
+  let proof ← opt decProof (← arrAt a 1)
+  return { edge, proof }
+
+def decMatch (j : Json) : Except String MatchR := do
+  let a ← (← j.getArr?).mapM Json.getNat?
+  return { method := a[0]!, specTypes := sigOf a[1]!, mi := a[2]! }
+
+def decMInfo (j : Json) : Except String MatchInfo := do
+  let results ← list decMatch (← getK j "r")
+  let ambig ← (← getK j "amb").getBool?
+  let atype ← (← getK j "at").getNat?
+  let fullmatch ← (← getK j "full").getBool?
+  let edges ← list natOrNull (← getK j "e")
+  let needsMiEdges ← list Json.getBool? (← getK j "nmi")
+  let callResults ← list (opt decResult) (← getK j "cr")
+  return { results, ambig, atype := sigOf atype, fullmatch, edges, needsMiEdges, callResults }
+
+partial def decInfo (j : Json) : Except String CallInfo := do
+  let a ← j.getArr?
+  let x (i : Nat) := arrAt a i
+  let k ← (← x 0).getStr?
+  match k with
+  | "none" => pure .noCall
+  | "match" => return .methodMatch (← decMInfo (← x 1))
+  | "split" => return .unionSplit (← list decMInfo (← x 1))
+  | "pure" => return .methodResultPure (← decInfo (← x 1))
+  | "apply" => return .apply (← decInfo (← x 1)) (← list (opt (list decInfo)) (← x 2))
+  | "usapply" => return .unionSplitApply (← list decInfo (← x 1))
+  | "invokeci" => return .invokeCI (← (← x 1).getNat?)
+  | "invoke" => do
+    let t ← (← x 4).getNat?
+    let needsMi ← (← x 5).getBool?
+    let r ← opt decResult (← x 3)
+    return .invoke (← natOrNull (← x 1)) (← decMatch (← x 2)) r (sigOf t) needsMi
+  | "oc" => do
+    let r ← opt decResult (← x 3)
+    return .opaqueClosure (← natOrNull (← x 1)) (← decMatch (← x 2)) r (← (← x 4).getBool?)
+  | "occreate" => return .opaqueClosureCreate (← decInfo (← x 1))
+  | "rt" => return .returnType (← decInfo (← x 1))
+  | "fin" => return .finalizer (← decInfo (← x 1))
+  | "modify" => return .modifyOp (← decInfo (← x 1))
+  | "task" => return .task (← decInfo (← x 1))
+  | "vmatch" => return .virtualMatch (← decMInfo (← x 1))
+  | "vsplit" => return .virtualSplit (← list decMInfo (← x 1))
+  | "vinvoke" => do
+    let t ← (← x 4).getNat?
+    let needsMi ← (← x 5).getBool?
+    let r ← opt decResult (← x 3)
+    return .virtualInvoke (← natOrNull (← x 1)) (← decMatch (← x 2)) r (sigOf t) needsMi
+  | "global" => return .globalAccess (← (← x 1).getNat?)
+  | k => throw s!"bad CallInfo {k}"
+
+def edgesCase (j : Json) : Except String (Outcome × Outcome) := do
+  let op ← (← getK j "op").getStr?
+  let args ← (← getK j "a").getArr?
+  let exp ← decodeExpected (← getK j "exp")
+  let env ← decEnv (← getK j "env")
+  let arg (i : Nat) : Except String Json := arrAt args i
+  let es ← list decE (← arg 0)
+  let ok (r : List Edge) : Outcome := .json (encEs r)
+  let got ← match op with
+    | "e.one" => do
+      let pa ← (← arg 2).getBool?
+      match ← decE (← arg 1) with
+      | .ci c => pure (ok (addOneEdgeCI env es c pa))
+      | .mi m => pure (ok (addOneEdgeMI env es m pa))
+      | _ => throw "bad edge"
+    | "e.invoke" => do
+      let t := sigOf (← (← arg 1).getNat?)
+      match ← decE (← arg 2) with
+      | .ci c => pure (ok (addInvokeEdgeCI env es t c))
+      | e => pure (ok (addInvokeEdgeMI env es t e))
+    | "e.inline" => do
+      match ← decE (← arg 1) with
+      | .ci c => pure (ok (addInliningEdgeCI env es c))
+      | .mi m => pure (ok (addInliningEdgeMI env es m))
+      | _ => throw "bad edge"
+    | "e.proof" => do
+      let p ← decProof (← arg 1)
+      let paired ← opt decE (← arg 2)
+      pure (ok (addInferenceProof env es p paired))
+    | "e.find" => do
+      let info ← decMInfo (← arg 1)
+      let k ← (← arg 2).getInt?
+      let mi ← (← arg 3).getBool?
+      let r : Nat := match findEncodedLookup env info.atype k (matchEdges info mi) [] es with
+        | some (pre, _) => pre.length + 1
+        | none => 0
+      pure (.json r)
+    | "e.missing" => do
+      let t := sigOf (← (← arg 1).getNat?)
+      pure (.json (Json.bool (hasMissingEdge env t es)))
+    | "e.match" => do
+      let info ← decMInfo (← arg 1)
+      let mi ← (← arg 2).getBool?
+      let seen ← opt (list Json.getNat?) (← arg 3)
+      pure (outE ((fun (es, seen) => Json.arr #[encEs es, match seen with
+        | none => Json.null
+        | some s => Json.arr ((s.eraseDups.mergeSort (· ≤ ·)).map fun (n : Nat) => (n : Json)).toArray]) <$>
+          addMethodMatch env es info mi seen))
+    | "e.info" => do
+      let info ← decInfo (← arg 1)
+      pure (outE (encEs <$> addEdges env es info))
+    | "e.compute" => do
+      let infos ← list decInfo (← arg 1)
+      pure (outE (encEs <$> computeEdges env 64 es infos))
+    | "e.record" => do
+      let rec go (c : EdgeCache) : List Edge → List Json
+        | .ty t :: x :: rest =>
+          let (c, isNew) := recordInvokeEdge env c t x
+          Json.bool isNew :: go c rest
+        | _ => []
+      pure (.json (Json.arr (go [] es).toArray))
+    | "e.mat" => pure (outE (encEs <$> materialize env 100000 es))
+    | "e.back" => pure (outE ((fun r => Json.arr (r.map fun (t, x) =>
+        Json.arr #[match t with | none => Json.null | some t => (t.oid : Json), encE x]).toArray) <$>
+          forwardBackedges env es))
+    | op => throw s!"unknown op {op}"
+  return (got, exp)
+
+end EdgesDiff
+
 /-! ## Dominator-tree cases (`difftest/compiler/domtree.jl`)
 
 A case is `{"id": k, "dt": "<op>", ..., "exp": <json>}`; the model's result is built as JSON in
@@ -1964,6 +2172,7 @@ def main : IO UInt32 := do
         let res := if isR then ReinferDiff.reinferCase R j
           else (fun (g, e) => (g, e, ([] : List String))) <$>
             (if isTf then tfuncsCase { E, tns } j
+             else if op.startsWith "e." then EdgesDiff.edgesCase j
              else if isCr then cacheresultCase { E, tns } j else runCase E j)
         match res with
         | .error e => stdout.putStrLn (Json.mkObj [("id", id), ("error", e)]).compress
