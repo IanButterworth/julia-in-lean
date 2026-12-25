@@ -324,7 +324,7 @@ function gen_case(g::Gen, s::Ser, id::Int, io::IO)
     else
         op = rand(rng, ("isnotbrokensubtype", "compatibleVatuple", "isknownlength", "isTypeDataType",
                         "hasExtendedInfo", "validTypeofTparam", "validTparam", "unionallDepth",
-                        "unwraptvUb", "unwraptvLb", "typename", "isImmutableArgtype",
+                        "unwraptvUb", "typename", "isImmutableArgtype",
                         "hasConcreteSubtype"))
         if op == "isnotbrokensubtype"
             a = rand(rng) < 0.5 ? rand(rng, ABSTRACT) : randtype(rng, 1)
@@ -369,8 +369,7 @@ function gen_case(g::Gen, s::Ser, id::Int, io::IO)
             v = rand(rng) < 0.6 ? TypeVar(:S, rand(rng) < 0.5 ? Integer : TypeVar(:R, Real)) : randtype(rng, 1)
             v isa TypeVar && rand(rng) < 0.4 && (v = TypeVar(:Q, rand(rng, (Int, TypeVar(:P, Signed))), Any))
             args = [sval(s, v)]
-            exp = op == "unwraptvUb" ? expected(s, :val, () -> CC.unwraptv_ub(v)) :
-                  expected(s, :val, () -> CC.unwraptv_lb(v))
+            exp = expected(s, :val, () -> CC.unwraptv_ub(v))
         end
     end
     write_case(io, s, id, op, lname, args, exp)

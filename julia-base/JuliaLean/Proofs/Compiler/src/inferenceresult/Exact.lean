@@ -327,7 +327,7 @@ theorem matchingCacheArgtypesSimpleVia_proven : MatchingCacheArgtypesSimpleVia :
 
 /-! ## `keep_source_for_output` and `maybe_compress_codeinfo` -/
 
-/-- `keep_source_for_output(mi)` (`Compiler/src/typeinfer.jl:590-593`) holds exactly when Julia is
+/-- `keep_source_for_output(mi)` (`Compiler/src/typeinfer.jl:684-689`) holds exactly when Julia is
 generating output and the method instance has a compileable signature; it asks
 `isa_compileable_sig` only when generating output. -/
 def KeepSourceForOutputExact : Prop :=
@@ -338,25 +338,28 @@ theorem keepSourceForOutputExact_proven : KeepSourceForOutputExact := by
   refine ⟨fun gen cs => ?_, fun cs => rfl⟩
   simp [keepSourceForOutput]
 
-/-- `maybe_compress_codeinfo(interp, mi, ci)` (`Compiler/src/typeinfer.jl:595-610`) on every input.
-Toplevel code (`mi.def` not a `Method`) is returned as it is. For a method: when trees may be
-discarded and the source is not inlineable, `precompile_keep_ir` keeps the `CodeInfo`, and
-otherwise the source is dropped (`nothing`) unless `keep_source_for_output` holds. Every other
-method source is compressed exactly when `may_compress` holds. -/
+/-- `maybe_compress_codeinfo(interp, mi, ci, ipo_effects)` (`Compiler/src/typeinfer.jl:691-711`) on
+every input. Toplevel code (`mi.def` not a `Method`) is returned as it is. For a method: when trees
+may be discarded and the source is not inlineable, the source is dropped (`nothing`) unless
+`keep_source_for_output` holds, and a kept source that the image drops later (no cache owner and
+`jl_image_drops_source`) stays a plain `CodeInfo`. Every other method source is compressed exactly
+when `may_compress` holds. -/
 def MaybeCompressExact : Prop :=
-  ∀ isM mdt inl keepIr gen mc (cs : Unit → Bool),
-    let r := maybeCompressCodeinfo isM mdt inl keepIr gen mc cs
+  ∀ isM mdt inl own gen mc (cs dropsSrc : Unit → Bool),
+    let r := maybeCompressCodeinfo isM mdt inl own gen mc cs dropsSrc
     let drops := mdt = true ∧ inl = false
-    (r = .nothing_ ↔ isM = true ∧ drops ∧ keepIr = false ∧ keepSourceForOutput gen cs = false) ∧
-    (r = .compressed ↔ isM = true ∧ mc = true ∧ ¬(drops ∧ (keepIr = true ∨ keepSourceForOutput gen cs = false))) ∧
+    (r = .nothing_ ↔ isM = true ∧ drops ∧ keepSourceForOutput gen cs = false) ∧
+    (r = .compressed ↔ isM = true ∧ mc = true ∧
+      ¬(drops ∧ ((own = true ∧ dropsSrc () = true) ∨ keepSourceForOutput gen cs = false))) ∧
     (isM = false → r = .codeinfo)
 
 theorem maybeCompressExact_proven : MaybeCompressExact := by
-  intro isM mdt inl keepIr gen mc cs
+  intro isM mdt inl own gen mc cs dropsSrc
   simp only
   rcases Bool.eq_false_or_eq_true (keepSourceForOutput gen cs) with hk | hk <;>
+  rcases Bool.eq_false_or_eq_true (dropsSrc ()) with hd | hd <;>
   · unfold maybeCompressCodeinfo
-    cases isM <;> cases mdt <;> cases inl <;> cases keepIr <;> cases mc <;> simp [Id.run, hk] <;> rfl
+    cases isM <;> cases mdt <;> cases inl <;> cases own <;> cases mc <;> simp [Id.run, hk, hd] <;> rfl
 
 /-! ## `count_const_size` -/
 
@@ -1351,57 +1354,94 @@ macro "mg_auto" : tactic => `(tactic| first
 
 /-- What the main loop of `most_general_argtypes` has done before step `i`, on a vector of size `S`:
 every earlier position that is not the `Vararg` tail holds its converted parameter, and after the
-`Vararg` step the tail element `e` is in `lastatype`, at position `np` (unless the `Vararg` overwrote
-it) and wrapped as `Vararg{widenconst(e)}` at the end. -/
+`Vararg` step the tail element `e` is at every position from `np` up to the last but one, and
+wrapped as `Vararg{widenconst(e)}` at the end. -/
 def MgInv (n : Nat) (E : CEnv) (spec : Val) (params : List Val) (S : Nat) (i : Nat)
-    (st : Array (Option LElt) × Option LElt) : Prop :=
-  st.1.size = S ∧
+    (st : Array (Option LElt)) : Prop :=
+  st.size = S ∧
   (∀ j, j < i - 1 → ¬(j + 1 = params.length ∧ params[j]!.isVararg = true) →
-    ∃ x, MgConv n E spec params[j]! x ∧ st.1[j]? = some (some x)) ∧
+    ∃ x, MgConv n E spec params[j]! x ∧ st[j]? = some (some x)) ∧
   (i = params.length + 1 → 0 < params.length → params[params.length - 1]!.isVararg = true →
-    ∃ e, MgConv n E spec (unwrapva params[params.length - 1]!) e ∧ st.2 = some e ∧
-      (∃ w v, Res (widenconst n E e) w ∧ Res (jlVararg n E w) v ∧ st.1[S - 1]? = some (some (.ty v))) ∧
-      (params.length - 1 < S - 1 → st.1[params.length - 1]? = some (some e)))
+    ∃ e, MgConv n E spec (unwrapva params[params.length - 1]!) e ∧
+      (∃ w v, Res (widenconst n E e) w ∧ Res (jlVararg n E w) v ∧ st[S - 1]? = some (some (.ty v))) ∧
+      ∀ j, params.length - 1 ≤ j → j + 1 < S → st[j]? = some (some e))
+
+/-- The loop that copies the tail element `x` over the positions `lo + 1, …` has reached step `i`:
+`a` is `a0` with `x` at the 0-based positions `lo ≤ j < i - 1`. -/
+def FillInv (x : LElt) (lo : Nat) (a0 : Array (Option LElt)) (i : Nat) (a : Array (Option LElt)) : Prop :=
+  a.size = a0.size ∧ (∀ j, ¬(lo ≤ j ∧ j + 1 < i) → a[j]? = a0[j]?) ∧
+    ∀ j, lo ≤ j → j + 1 < i → a[j]? = some (some x)
+
+theorem fill_step {x lo a0 i a} (h : FillInv x lo a0 i a) (hi : lo + 1 ≤ i) (hle : ¬(i > a.size)) :
+    FillInv x lo a0 (i + 1) (a.set! (i - 1) (some x)) := by
+  obtain ⟨hs, hun, hset⟩ := h
+  refine ⟨by simp [hs], fun j hj => ?_, fun j hj1 hj2 => ?_⟩
+  · rw [getElem?_set!', if_neg (by omega)]; exact hun j (by omega)
+  · rcases Nat.lt_or_eq_of_le (show j + 1 ≤ i by omega) with h | h
+    · rw [getElem?_set!', if_neg (by omega)]; exact hset j hj1 h
+    · rw [getElem?_set!', if_pos (by omega), if_pos (by omega)]
+
+theorem returns_fill {x : LElt} {lo k : Nat} {a0 : Array (Option LElt)}
+    {f : Nat → Array (Option LElt) → CM (ForInStep (Array (Option LElt)))}
+    {m : Nat → Array (Option LElt) → PUnit → CM (ForInStep (Array (Option LElt)))}
+    (hf : ∀ j a, f j a = if j > a.size then jlThrow "BoundsError" "mi_argtypes" >>= m j a
+      else pure (.yield (a.set! (j - 1) (some x)))) :
+    Returns (forIn (List.range' (lo + 1) k) a0 f) (fun r => FillInv x lo a0 (lo + 1 + k) r ∨ False) := by
+  refine returns_forIn_range'_done (FillInv x lo a0) (fun _ => False) _ _ _ ?_ _
+    ⟨rfl, fun j _ => rfl, fun j h1 h2 => by omega⟩
+  intro j a hj1 hj2 ha
+  rw [hf]
+  exact returns_ite
+    (fun _ => returns_bind (Q := fun _ => False) (returns_jlThrow _ _ _) (fun _ h => h.elim))
+    (fun hle => returns_pure (fill_step ha hj1 hle))
 
 theorem mg_leaf_plain {n E spec params S i st x} (hI : MgInv n E spec params S i st) (hi1 : 1 ≤ i)
     (hi2 : i ≤ params.length) (hc : ¬(i == params.length && params[i - 1]!.isVararg) = true)
     (hx : MgConv n E spec params[i - 1]! x) (hS : params.length ≤ S) :
-    MgInv n E spec params S (i + 1) (st.1.set! (i - 1) (some x), st.2) := by
+    MgInv n E spec params S (i + 1) (st.set! (i - 1) (some x)) := by
   obtain ⟨hs, hpre, -⟩ := hI
   refine ⟨by simp [hs], fun j hj hnv => ?_, fun h _ hva => absurd (by
     simp only [Bool.and_eq_true, beq_iff_eq]
     exact ⟨by omega, by rw [show i - 1 = params.length - 1 by omega]; exact hva⟩) hc⟩
   rcases Nat.lt_or_eq_of_le (show j ≤ i - 1 by omega) with hj' | hj'
   · obtain ⟨y, hy, hgy⟩ := hpre j hj' hnv
-    exact ⟨y, hy, by simp only; rw [getElem?_set!', if_neg (by omega)]; exact hgy⟩
+    exact ⟨y, hy, by rw [getElem?_set!', if_neg (by omega)]; exact hgy⟩
   · subst hj'
-    exact ⟨x, hx, by simp only; rw [getElem?_set!', if_pos rfl, if_pos (by omega)]⟩
+    exact ⟨x, hx, by rw [getElem?_set!', if_pos rfl, if_pos (by omega)]⟩
 
-theorem mg_leaf_va {n E spec params S i st x w v} (hI : MgInv n E spec params S i st) (hi1 : 1 ≤ i)
+theorem mg_leaf_va {n E spec params S N i st x w v k r} (hI : MgInv n E spec params S i st) (hi1 : 1 ≤ i)
     (hi2 : i ≤ params.length) (hc : (i == params.length && params[i - 1]!.isVararg) = true)
     (hx : MgConv n E spec (unwrapva params[i - 1]!) x) (hw : Res (widenconst n E x) w)
-    (hv : Res (jlVararg n E w) v) (hS : params.length ≤ S) :
-    MgInv n E spec params S (i + 1)
-      ((st.1.set! (i - 1) (some x)).set! ((st.1.set! (i - 1) (some x)).size - 1) (some (.ty v)), some x) := by
+    (hv : Res (jlVararg n E w) v) (hS : params.length ≤ S)
+    (hcase : (S = N ∧ params.length < N) ∨
+      (S = params.length ∧ (params[params.length - 1]!.isVararg = true → N ≤ params.length)))
+    (hk : k = N - (min params.length N + 1))
+    (hr : FillInv x (min params.length N) (st.set! (i - 1) (some x)) (min params.length N + 1 + k) r ∨ False) :
+    MgInv n E spec params S (i + 1) (r.set! (r.size - 1) (some (.ty v))) := by
   obtain ⟨hs, hpre, -⟩ := hI
   simp only [Bool.and_eq_true, beq_iff_eq] at hc
   obtain ⟨hc1, hc2⟩ := hc
-  subst hc1
-  have hsz : (st.1.set! (params.length - 1) (some x)).size = S := by simp [hs]
-  refine ⟨by simp [hs], fun j hj hnv => ?_, fun _ _ _ => ⟨x, hx, rfl, ⟨w, v, hw, hv, ?_⟩, fun hlt => ?_⟩⟩
+  subst hc1 hk
+  obtain ⟨hrs, hun, hset⟩ := hr.resolve_right id
+  have hsz : r.size = S := by rw [hrs]; simp [hs]
+  have hc' : (S = N ∧ params.length < N) ∨ (S = params.length ∧ N ≤ params.length) := by
+    rcases hcase with h | h
+    · exact Or.inl h
+    · exact Or.inr ⟨h.1, h.2 hc2⟩
+  refine ⟨by simp [hsz], fun j hj hnv => ?_, fun _ _ _ => ⟨x, hx, ⟨w, v, hw, hv, ?_⟩, fun j hj1 hj2 => ?_⟩⟩
   · have hj' : j < params.length - 1 := by
       rcases Nat.lt_or_eq_of_le (show j ≤ params.length - 1 by omega) with h | h
       · exact h
       · exact absurd ⟨by omega, by rw [h]; exact hc2⟩ hnv
     obtain ⟨y, hy, hgy⟩ := hpre j (by omega) hnv
     refine ⟨y, hy, ?_⟩
-    simp only
-    rw [getElem?_set!', hsz, if_neg (by omega), getElem?_set!', if_neg (by omega)]
+    rw [getElem?_set!', hsz, if_neg (by omega), hun j (by omega), getElem?_set!', if_neg (by omega)]
     exact hgy
-  · simp only
-    rw [getElem?_set!', hsz, if_pos rfl, if_pos (by omega)]
-  · simp only
-    rw [getElem?_set!', hsz, if_neg (by omega), getElem?_set!', if_pos rfl, if_pos (by omega)]
+  · rw [getElem?_set!', hsz, if_pos rfl, if_pos (by omega)]
+  · rw [getElem?_set!', hsz, if_neg (by omega)]
+    rcases Nat.lt_or_eq_of_le hj1 with hj | hj
+    · exact hset j (by omega) (by omega)
+    · rw [hun j (by omega), getElem?_set!', if_pos (by omega), if_pos (by omega)]
 
 /-- `most_general_argtypes(method, specTypes)` (`Compiler/src/inferenceresult.jl:162-201`), and so
 `matching_cache_argtypes(𝕃, mi)` (`inferenceresult.jl:3-6`), position by position. Each parameter of
@@ -1420,8 +1460,8 @@ def MostGeneralExact : Prop :=
           ∀ j, params.length - 1 ≤ j → j + 1 < r.length → r[j]? = some e)
 
 set_option hygiene false in
-/-- The main loop, the padding loop and the result of `most_general_argtypes`, from a vector of
-size `S`. Needs `hS : params.length ≤ S` and `hres`. -/
+/-- The main loop and the result of `most_general_argtypes`, from a vector of size `S`. Needs `hA`,
+`hS : params.length ≤ S` and `hcase`. -/
 macro "mg_rest" S:term : tactic => `(tactic| (
   refine returns_bind (returns_forIn_range'_done (MgInv n E spec params $S) (fun _ => False) _ _ 1 ?_ _
     ⟨hA, fun j hj => by omega, fun h hp => by omega⟩) (fun st hst => ?_)
@@ -1430,56 +1470,30 @@ macro "mg_rest" S:term : tactic => `(tactic| (
     repeat (first
       | exact returns_pure (mg_leaf_plain hI hi1 (by omega) (by assumption) (by mg_auto) hS)
       | exact returns_pure (mg_leaf_va hI hi1 (by omega) (by assumption) (by mg_auto) (by assumption)
-          (by assumption) hS)
+          (by assumption) hS hcase rfl (by assumption))
       | contradiction
       | refine returns_ite (fun _ => ?_) (fun _ => ?_)
+      | refine returns_bind (returns_fill (fun _ _ => rfl)) (fun _ _ => ?_)
       | refine returns_bind (returns_res _) (fun _ _ => ?_)
       | split)
   replace hst : MgInv n E spec params $S (params.length + 1) st := by
     rcases hst with h | h
     · rw [Nat.add_comm] at h; exact h
     · exact h.elim
-  obtain ⟨hs0, hpre, hfin⟩ := hst
-  refine returns_bind (returns_forIn_range'_done
-    (fun i (s1 : Array (Option LElt)) => s1.size = $S ∧
-      (∀ j, ¬(min params.length (N) ≤ j ∧ j + 1 < i) → s1[j]? = st.1[j]?) ∧
-      (∀ j, min params.length (N) ≤ j → j + 1 < i → ∃ la, st.2 = some la ∧ s1[j]? = some (some la)))
-    (fun _ => False) _ _ _ ?_ _ ⟨hs0, fun j _ => rfl, fun j h1 h2 => by omega⟩) (fun sf hsf => ?_)
-  · intro i s1 hi1 hi2 ⟨hs, hun, hset⟩
-    split
-    · rename_i la hla
-      refine returns_ite (fun _ => returns_bind (Q := fun _ => False) (returns_jlThrow _ _ _) (fun _ h => h.elim))
-        (fun hle => returns_pure ⟨by simp [hs], fun j hj => ?_, fun j hj1 hj2 => ?_⟩)
-      · rw [getElem?_set!', if_neg (by omega)]; exact hun j (by omega)
-      · rcases Nat.lt_or_eq_of_le (show j + 1 ≤ i by omega) with h | h
-        · obtain ⟨la', h1, h2⟩ := hset j hj1 h
-          exact ⟨la', h1, by rw [getElem?_set!', if_neg (by omega)]; exact h2⟩
-        · exact ⟨la, hla, by rw [getElem?_set!', if_pos (by omega), if_pos (by simp at hle; omega)]⟩
-    · exact returns_bind (Q := fun _ => False) (returns_jlThrow _ _ _) (fun _ h => h.elim)
-  replace hsf := hsf.resolve_right id
-  obtain ⟨hsz, hunch, hfill⟩ := hsf
+  obtain ⟨hsz, hpre, hfin⟩ := hst
   intro s r s' h
   have hun := mapM_unwrap _ (fun e s => rfl) _ s r s' h
-  have hlen := (returns_mapM_length _ sf.toList) s r s' h
+  have hlen := (returns_mapM_length _ st.toList) s r s' h
   simp only [Array.length_toList] at hlen
   refine ⟨fun j hj hnv => ?_, fun hp hva => ?_⟩
   · obtain ⟨x, hx, hgx⟩ := hpre j (by omega) hnv
-    refine ⟨x, hx, hun _ _ ?_⟩
-    rw [Array.getElem?_toList, hunch j (by omega)]; exact hgx
-  · obtain ⟨e, he, hla, ⟨w, v, hw, hv, hlast⟩, hnp⟩ := hfin rfl hp hva
-    have hc' : ($S = N ∧ params.length < N) ∨ ($S = params.length ∧ N ≤ params.length) := by
-      rcases hcase with h | h
-      · exact Or.inl h
-      · exact Or.inr ⟨h.1, h.2 hva⟩
+    exact ⟨x, hx, hun _ _ (by rw [Array.getElem?_toList]; exact hgx)⟩
+  · obtain ⟨e, he, ⟨w, v, hw, hv, hlast⟩, hfill⟩ := hfin rfl hp hva
     refine ⟨e, he, ⟨w, v, hw, hv, hun _ _ ?_⟩, fun j hj1 hj2 => hun _ _ ?_⟩
-    · rw [hlen, hsz, Array.getElem?_toList, hunch _ (by omega)]; exact hlast
+    · rw [hlen, hsz, Array.getElem?_toList]; exact hlast
     · rw [Array.getElem?_toList]
       rw [hlen, hsz] at hj2
-      rcases Nat.lt_or_eq_of_le hj1 with hj | hj
-      · obtain ⟨la, h1, h2⟩ := hfill j (by omega) (by omega)
-        rw [hla] at h1; cases h1; exact h2
-      · subst hj
-        rw [hunch _ (by omega)]; exact hnp (by omega)))
+      exact hfill j hj1 hj2))
 
 theorem mostGeneralExact_proven : MostGeneralExact := by
   intro n E nargs? spec name params hspec
@@ -1573,7 +1587,7 @@ def exactEntries : List Entry := [
   { id := "compiler-cacheresult-most-general-exact", juliaFile := "Compiler/src/inferenceresult.jl",
     juliaFns := ["most_general_argtypes(method::Union{Method,Nothing}, @nospecialize(specTypes))", "matching_cache_argtypes(::AbstractLattice, mi::MethodInstance)"],
     statement := "most_general_argtypes(method, specTypes), and so matching_cache_argtypes(𝕃, mi), turns each parameter of specTypes other than a trailing Vararg into Const(instance) for a singleton type, Const(T) for a Type{T} with a constant T, and elim_free_typevars(rewrap_unionall(p, specTypes)) otherwise (after unwraptv); a trailing Vararg{T} gives the conversion e of T at its own position and at every position padded up to method.nargs, and Vararg{widenconst(e)} at the last position.",
-    source := "comments Compiler/src/inferenceresult.jl:170-173 and 185, the loop at 176-197 and the padding loop at 198-200",
+    source := "comments Compiler/src/inferenceresult.jl:170-173 and 185, and the loop at 175-199 with the padding loop at 193-196",
     status := .proven, prop := ``MostGeneralExact, thm := some ``mostGeneralExact_proven,
     notes := "With compiler-cacheresult-most-general-length this pins every position." }
 ]
@@ -1598,12 +1612,12 @@ def exactTypeinferEntries : List Entry := [
   { id := "compiler-cacheresult-keep-source-exact", juliaFile := "Compiler/src/typeinfer.jl",
     juliaFns := ["keep_source_for_output(mi::MethodInstance)"],
     statement := "keep_source_for_output(mi) holds exactly when jl_generating_output() is nonzero and isa_compileable_sig(mi) holds, and is false without asking isa_compileable_sig when not generating output.",
-    source := "comment Compiler/src/typeinfer.jl:590-591",
+    source := "comment Compiler/src/typeinfer.jl:684-687",
     status := .proven, prop := ``KeepSourceForOutputExact, thm := some ``keepSourceForOutputExact_proven },
   { id := "compiler-cacheresult-maybe-compress-exact", juliaFile := "Compiler/src/typeinfer.jl",
-    juliaFns := ["maybe_compress_codeinfo(interp::AbstractInterpreter, mi::MethodInstance, ci::CodeInfo)"],
-    statement := "maybe_compress_codeinfo returns toplevel code as it is; for a method it drops the source (nothing) exactly when trees may be discarded, the source is not inlineable, precompile_keep_ir is off and keep_source_for_output is false; and it compresses exactly when may_compress holds and the source is neither dropped nor kept by precompile_keep_ir.",
-    source := "comments Compiler/src/typeinfer.jl:694 and 601-603, and the body at 595-610",
+    juliaFns := ["maybe_compress_codeinfo(interp::AbstractInterpreter, mi::MethodInstance, ci::CodeInfo, ipo_effects::Effects)"],
+    statement := "maybe_compress_codeinfo returns toplevel code as it is; for a method it drops the source (nothing) exactly when trees may be discarded, the source is not inlineable and keep_source_for_output is false; and it compresses exactly when may_compress holds and the source is neither dropped nor a non-inlineable source kept for output that the image drops (cache_owner is nothing and jl_image_drops_source holds).",
+    source := "comments Compiler/src/typeinfer.jl:694 and 699-701, and the body at 691-711",
     status := .proven, prop := ``MaybeCompressExact, thm := some ``maybeCompressExact_proven }
 ]
 

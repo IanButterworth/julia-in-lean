@@ -8,9 +8,9 @@ optimized or inferred source is kept, dropped or compressed for the global cache
 (`discard_optimized_result`, `maybe_compress_codeinfo`). Only these pure decisions are modelled,
 not the rest of the file.
 
-The interpreter hooks they call (`may_discard_trees`, `precompile_keep_ir`, `may_compress`) and the
-runtime queries (`jl_generating_output`, `isa_compileable_sig(mi)`, `is_inlineable(ci)`) are
-inputs.
+The interpreter hooks they call (`may_discard_trees`, `cache_owner`, `may_compress`) and the
+runtime queries (`jl_generating_output`, `isa_compileable_sig(mi)`, `is_inlineable(ci)`,
+`jl_image_drops_source`) are inputs.
 -/
 
 namespace JuliaLean.Compiler
@@ -54,10 +54,12 @@ def resultIsConstabi (n : Nat) (E : CEnv) (C : ConstLayout) (mayDiscardTrees : B
 /-- `keep_source_for_output(mi)`, with `generatingOutput = jl_generating_output() != 0` and
 `compileableSig = isa_compileable_sig(mi)` (only read when generating output).
 
-Julia source: Compiler/src/typeinfer.jl:590-593 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeinfer.jl:684-689 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
-# A cache without native code needs the source of every compileable signature, or
-# loading it means inferring them all again. Caches with native code drop it on save.
+# The source of every compileable signature is kept while generating output, so that
+# collecting the code for the image does not infer it again. A cache without native
+# code stores it, or loading it means inferring them all again. Caches with native
+# code drop it on save (see should_store_source in staticdata.c).
 keep_source_for_output(mi::MethodInstance) =
     ccall(:jl_generating_output, Cint, ()) != 0 && isa_compileable_sig(mi)
 ```
@@ -67,22 +69,20 @@ def keepSourceForOutput (generatingOutput : Bool) (compileableSig : Unit → Boo
 
 /-- `discard_optimized_result(interp, mi, inlining_cost)`
 
-Julia source: Compiler/src/typeinfer.jl:582-588 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeinfer.jl:677-682 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
 function discard_optimized_result(interp::AbstractInterpreter, mi::MethodInstance, inlining_cost::InlineCostType)
     may_discard_trees(interp) || return false
     inlining_cost == MAX_INLINE_COST || return false
-    precompile_keep_ir(interp) && return false
     keep_source_for_output(mi) && return false
     return true
 end
 ```
 -/
-def discardOptimizedResult (mayDiscardTrees precompileKeepIr generatingOutput : Bool)
+def discardOptimizedResult (mayDiscardTrees generatingOutput : Bool)
     (compileableSig : Unit → Bool) (inliningCost : Nat) : Bool :=
   if !mayDiscardTrees then false
   else if inliningCost != MAX_INLINE_COST then false
-  else if precompileKeepIr then false
   else if keepSourceForOutput generatingOutput compileableSig then false
   else true
 
@@ -94,22 +94,25 @@ inductive CompressResult where
   | compressed
   deriving Repr, BEq, Inhabited
 
-/-- `maybe_compress_codeinfo(interp, mi, ci)`, with `isMethod = isa(mi.def, Method)`,
-`inlineable = is_inlineable(ci)` and the interpreter hooks as inputs.
+/-- `maybe_compress_codeinfo(interp, mi, ci, ipo_effects)`, with `isMethod = isa(mi.def, Method)`,
+`inlineable = is_inlineable(ci)`, `ownerIsNothing = cache_owner(interp) === nothing` and
+`imageDropsSource = jl_image_drops_source(def, encode_effects(ipo_effects)) != 0`.
 
-Julia source: Compiler/src/typeinfer.jl:595-610 @ f755f49a9e41380d7da126b3c1db9fe7f83dd027
+Julia source: Compiler/src/typeinfer.jl:691-711 @ fde6b21ac586989298989da029d63d1825c4ae6a
 ```julia
-function maybe_compress_codeinfo(interp::AbstractInterpreter, mi::MethodInstance, ci::CodeInfo)
+function maybe_compress_codeinfo(interp::AbstractInterpreter, mi::MethodInstance, ci::CodeInfo,
+                                 ipo_effects::Effects)
     def = mi.def
     isa(def, Method) || return ci # don't compress toplevel code
     can_discard_trees = may_discard_trees(interp)
     inlineable = is_inlineable(ci)
     if can_discard_trees && !inlineable
-        # Precompile-keep-ir mode: retain non-inlineable IR as raw CodeInfo so
-        # irgen's typeinf_ext can reuse it instead of re-inferring.
-        # jl_finalize_precompile_inferred nulls it before save.
-        precompile_keep_ir(interp) && return ci
         keep_source_for_output(mi) || return nothing
+        # Compressing adds roots to the method, which the image keeps even if it drops
+        # the source, so keep source that it drops uncompressed.
+        cache_owner(interp) === nothing &&
+            ccall(:jl_image_drops_source, Cint, (Any, UInt32), def, encode_effects(ipo_effects)) != 0 &&
+            return ci
     end
     # TODO: do we want to augment edges here with any :invoke targets that we got from inlining (such that we didn't have a direct edge to it already)?
     may_compress(interp) && return ccall(:jl_compress_ir, String, (Any, Any), def, ci)
@@ -117,13 +120,13 @@ function maybe_compress_codeinfo(interp::AbstractInterpreter, mi::MethodInstance
 end
 ```
 -/
-def maybeCompressCodeinfo (isMethod mayDiscardTrees inlineable precompileKeepIr generatingOutput
-    mayCompress : Bool) (compileableSig : Unit → Bool) : CompressResult := Id.run do
+def maybeCompressCodeinfo (isMethod mayDiscardTrees inlineable ownerIsNothing generatingOutput
+    mayCompress : Bool) (compileableSig imageDropsSource : Unit → Bool) : CompressResult := Id.run do
   if !isMethod then return .codeinfo
   let canDiscardTrees := mayDiscardTrees
   if canDiscardTrees && !inlineable then
-    if precompileKeepIr then return .codeinfo
     if !keepSourceForOutput generatingOutput compileableSig then return .nothing_
+    if ownerIsNothing && imageDropsSource () then return .codeinfo
   if mayCompress then return .compressed
   return .codeinfo
 

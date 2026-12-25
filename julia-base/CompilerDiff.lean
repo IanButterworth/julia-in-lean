@@ -431,7 +431,6 @@ def typeutilsCase (E : CEnv) (n : Nat) (L : Lattice) (op : String) (args : Array
   | "unionallDepth" => do
     let t ← val 0; pure (run E next (pure (longOut (unionallDepth t))))
   | "unwraptvUb" => do let t ← val 0; pure (run E next (.val <$> unwraptv n t))
-  | "unwraptvLb" => do let t ← val 0; pure (run E next (pure (.val (unwraptvLb t))))
   | "typename" => do
     let t ← val 0
     pure (run E next (pure (.val (.symbol (match typenameT t with
@@ -931,12 +930,12 @@ def cacheresultCase (T : TEnv) (j : Json) : Except String (Outcome × Outcome) :
         | none => isResultConstabiEligible n E C r eff
         | some d => resultIsConstabi n E C d r eff))
     | "cr.discard" => do
-      let d ← bool 0; let k ← bool 1; let g ← bool 2; let cs ← bool 3; let cost ← nat 4
-      pure (.bool (discardOptimizedResult d k g (fun _ => cs) cost))
+      let d ← bool 0; let g ← bool 1; let cs ← bool 2; let cost ← nat 3
+      pure (.bool (discardOptimizedResult d g (fun _ => cs) cost))
     | "cr.compress" => do
-      let isM ← bool 0; let d ← bool 1; let inl ← bool 2; let k ← bool 3; let g ← bool 4
-      let c ← bool 5; let cs ← bool 6
-      pure (longOut (match maybeCompressCodeinfo isM d inl k g c (fun _ => cs) with
+      let isM ← bool 0; let d ← bool 1; let inl ← bool 2; let own ← bool 3; let g ← bool 4
+      let c ← bool 5; let cs ← bool 6; let drops ← bool 7
+      pure (longOut (match maybeCompressCodeinfo isM d inl own g c (fun _ => cs) (fun _ => drops) with
         | .nothing_ => 0 | .codeinfo => 1 | .compressed => 2))
     | op => throw s!"unknown op {op}"
   return (got, exp)

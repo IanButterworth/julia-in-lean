@@ -197,7 +197,7 @@ theorem constpropLookupSound_proven : ConstpropLookupSound := by
 
 /-- The entry `const_prop_call` pushes for a fresh const-prop result: a raw `InferenceResult` for
 `mi` made in `world` and valid there, with key `key` and flags `ov`
-(`Compiler/src/abstractinterpretation.jl:1523-1543`). -/
+(`Compiler/src/abstractinterpretation.jl:1518-1537`). -/
 def ownEntry (mi : ObjId) (world : Nat) (key : List LElt) (ov : List Bool) : ConstpropEntry :=
   { mi, isLocal := false, proofWorlds := (0, 0), cacheWorld := world, validWorlds := (world, world),
     argtypes := key, overriddenByConst := some ov, tombstone := false }
@@ -205,17 +205,65 @@ def ownEntry (mi : ObjId) (world : Nat) (key : List LElt) (ov : List Bool) : Con
 /-- Precision of the const-prop cache: `const_prop_call` builds the key `matching_cache_argtypes`
 of the call's argument types and the method instance's cache argument types, flags the positions
 where the key is not `===` the cache argument type, and caches the result under that key when a
-flag is set (`Compiler/src/abstractinterpretation.jl:1484-1543`). The same call again builds the
+flag is set (`Compiler/src/abstractinterpretation.jl:1488-1537`). The same call again builds the
 same key, and the lookup must find that entry: otherwise every call site with the same constant
 arguments runs constant propagation again. (The method is not `@nospecializeinfer`, so
-`get_nospecializeinfer_argtypes` returns the key unchanged.) -/
+`get_nospecializeinfer_argtypes` returns the key unchanged.) The `tmeet` calls use the modelled
+`getfield_tfunc` and `tuple_tfunc`. -/
 def ConstpropKeyRehits : Prop :=
-  ∀ ops n E L mi world given ca key ov s₁ s₁' s₂ s₂' s₃ r s₃',
-    (matchingCacheArgtypesSimple ops n E L given ca).run s₁ = .ok (key, s₁') →
-    (overriddenByConstFlags n E key ca).run s₂ = .ok (ov, s₂') →
+  ∀ (T : TEnv) n L mi world given ca key ov s₁ s₁' s₂ s₂' s₃ r s₃',
+    (matchingCacheArgtypesSimple (tfuncTmeetOps n T) n T.E L given ca).run s₁ = .ok (key, s₁') →
+    (overriddenByConstFlags n T.E key ca).run s₂ = .ok (ov, s₂') →
     ov.any id = true →
-    (constpropCacheLookup n E L mi true key [ownEntry mi world key ov] world).run s₃ = .ok (r, s₃') →
+    (constpropCacheLookup n T.E L mi true key [ownEntry mi world key ov] world).run s₃ = .ok (r, s₃') →
     r = .found 1
+
+/-- The entry of a key is found again under that key when every flagged position holds a forwardable
+argument type, and every forwardable argument type of the key is lattice-equal to itself.
+A flag on a position that is not forwardable is what made the lookup miss before `const_prop_call`
+unwrapped the key's `Vararg`. -/
+def ConstpropOwnKeyRehits : Prop :=
+  ∀ n E L mi world key ov,
+    (∀ (i : Nat) (k : LElt), key[i]? = some k → ov[i]? = some true → isForwardableArgtype L k = true) →
+    (∀ k ∈ key, isForwardableArgtype L k = true → Returns (isLatticeEqual n E L k k) (· = true)) →
+    Returns (constpropCacheLookup n E L mi true key [ownEntry mi world key ov] world) (· = .found 1)
+
+theorem argtypesMatch_self {n E L} : ∀ (key : List LElt) (ov : List Bool),
+    (∀ (i : Nat) (k : LElt), key[i]? = some k → ov[i]? = some true → isForwardableArgtype L k = true) →
+    (∀ k ∈ key, isForwardableArgtype L k = true → Returns (isLatticeEqual n E L k k) (· = true)) →
+    Returns (argtypesMatch n E L key key ov) (· = true)
+  | [], _, _, _ => by
+    intro s r s' h; unfold argtypesMatch at h; cases h; rfl
+  | _ :: _, [], _, _ => by
+    intro s r s' h; unfold argtypesMatch at h; cases h
+  | k :: ks, o :: os, hf, he => by
+    intro s r s' h
+    unfold argtypesMatch at h
+    obtain ⟨b, s₁, hb, hk⟩ := run_bind_inv h
+    have hbt : b = true := by
+      unfold isArgtypeMatch at hb
+      split at hb
+      · rename_i hfw; exact he k List.mem_cons_self hfw _ _ _ hb
+      · rename_i hfw
+        cases o with
+        | true => exact absurd (hf 0 k rfl rfl) hfw
+        | false => cases hb; rfl
+    subst hbt
+    simp only [Bool.not_true, Bool.false_eq_true, ite_false] at hk
+    exact argtypesMatch_self ks os (fun i k' h1 h2 => hf (i + 1) k' h1 h2)
+      (fun k' hk' => he k' (List.mem_cons_of_mem _ hk')) _ _ _ hk
+
+theorem constpropOwnKeyRehits_proven : ConstpropOwnKeyRehits := by
+  intro n E L mi world key ov hf he s r s' h
+  unfold constpropCacheLookup constpropLookupLoop at h
+  have hw : Worlds.contains (world, world) world = true := by simp [Worlds.contains]
+  simp only [ownEntry, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ite_false, hw,
+    Bool.not_true] at h
+  obtain ⟨b, s₁, hb, hk⟩ := run_bind_inv h
+  have hbt := argtypesMatch_self key ov hf he _ _ _ hb
+  subst hbt
+  simp only [Bool.not_true, Bool.false_eq_true, ite_false] at hk
+  cases hk; rfl
 
 def vaLong : Val := .vararg (some longType) none
 
@@ -259,41 +307,58 @@ theorem rehit_key (ops : TmeetOps) (L : Lattice) (s : Nat) :
 theorem egal_long_long : JuliaLean.C.egal 19 cxE.types longType longType = pure true :=
   JuliaLean.Proofs.Compiler.Tfuncs.egal_self_datatype0 18 _ _
 
-theorem egal_va_long : JuliaLean.C.egal 19 cxE.types vaLong longType = pure false := by
-  unfold JuliaLean.C.egal; rfl
-
 theorem eltEgal_long_long : eltEgal 20 cxE (.ty longType) (.ty longType) = pure true := by
   unfold eltEgal; exact egal_long_long
 
-theorem eltEgal_va_long :
-    eltEgal 20 cxE (.ty (.vararg (some longType) none)) (.ty longType) = pure false := by
-  unfold eltEgal; exact egal_va_long
+theorem eltEgal_const_long : eltEgal 20 cxE (.const (.long 1)) (.ty longType) = pure false := by
+  unfold eltEgal; rfl
 
-theorem rehit_flags (s : Nat) :
-    (overriddenByConstFlags 20 cxE vaArgs vaArgs).run s = .ok ([false, true], s) := by
-  simp only [overriddenByConstFlags, Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size,
-    vaArgs, List.length_cons, List.length_nil, List.range', List.forIn_cons, List.forIn_nil, atIdx,
-    argtypeByIndex, LElt.isVarargElt, vaLong, unwrapvaLElt, unwrapva]
-  simp [eltEgal_long_long, eltEgal_va_long, Val.isVararg]
+/-- `[Const(1), Vararg{Int64}]`: the key of the call `g(1, v...)` with `v::Vector{Int}`, without
+the function slot. -/
+def vaConstKey : List LElt := [.const (.long 1), .ty vaLong]
+
+/-- The fixed `compiler-cacheresult-va-tail-miss`, for `g(a::Int, b::Int...)` with the cache argument
+types `[Int64, Vararg{Int64}]`. The key `[Int64, Vararg{Int64}]`, which holds no constant, gets no
+flag, so nothing is cached for it. The key `[Const(1), Vararg{Int64}]` is flagged only at the
+constant, and its entry is found again. Before the fix the `Vararg` tail was always flagged and the
+lookup always missed. -/
+def VaTailRehits : Prop :=
+  ∀ s, (matchingCacheArgtypesSimple (tfuncTmeetOps 20 cxT) 20 cxE typeinfLattice vaArgs vaArgs).run s
+      = .ok (vaArgs, s) ∧
+    (overriddenByConstFlags 20 cxE vaArgs vaArgs).run s = .ok ([false, false], s) ∧
+    (overriddenByConstFlags 20 cxE vaConstKey vaArgs).run s = .ok ([true, false], s) ∧
+    (constpropCacheLookup 20 cxE typeinfLattice 1 true vaConstKey
+      [ownEntry 1 7 vaConstKey [true, false]] 7).run s = .ok (.found 1, s)
+
+theorem eltEgal_const_one (n : Nat) :
+    eltEgal (n + 2) cxE (.const (.long 1)) (.const (.long 1)) = pure true := by
+  unfold eltEgal; exact JuliaLean.Proofs.Compiler.Tfuncs.egal_self_long n _ 1
+
+theorem latticeEqual_const_one :
+    isLatticeEqual 20 cxE typeinfLattice (.const (.long 1)) (.const (.long 1)) = pure true := by
+  unfold typeinfLattice baseInferenceLattice isLatticeEqual
+  simp only [LElt.isLimited, Bool.false_eq_true, ite_false]
+  unfold isLatticeEqual
+  simp only [eltEgal_const_one, pure_bind, ite_true]
+
+theorem vaConst_lookup (s : Nat) : (constpropCacheLookup 20 cxE typeinfLattice 1 true vaConstKey
+    [ownEntry 1 7 vaConstKey [true, false]] 7).run s = .ok (.found 1, s) := by
+  have hf : isForwardableArgtype typeinfLattice (.const (.long 1)) = true := rfl
+  simp [constpropCacheLookup, constpropLookupLoop, ownEntry, vaConstKey, argtypesMatch,
+    isArgtypeMatch, hf, forwardable_ty, latticeEqual_const_one, Worlds.contains]
   rfl
 
-theorem rehit_lookup (s : Nat) :
-    (constpropCacheLookup 20 cxE typeinfLattice 1 true vaArgs [ownEntry 1 7 vaArgs [false, true]] 7).run s =
-      .ok (.nothing_, s) := by
-  rfl
-
-/-- Counterexample: for `g(a::Int, b::Int...)` with the cache argument types `[Int64, Vararg{Int64}]`
-(function slot left out), the key is `[Int64, Vararg{Int64}]` again. The flags compare the key's
-`Vararg{Int64}` with `argtype_by_index(cache_argtypes, 2)`, which unwraps the `Vararg` to `Int64`,
-so the tail is flagged and the entry is cached. The lookup then reads the tail with
-`overridden_by_const = true`; a `Vararg` is not forwardable, so `is_argtype_match` is `false` and
-the entry is never found. `repro/compiler-cacheresult-va-tail-miss.jl` shows three identical
-entries for three calls `g(1, v...)`. -/
-theorem constpropKeyRehits_refuted : ¬ ConstpropKeyRehits := by
-  intro h
-  have := h (tfuncTmeetOps 20 cxT) 20 cxE typeinfLattice 1 7 vaArgs vaArgs vaArgs [false, true]
-    0 0 0 0 0 .nothing_ 0 (rehit_key _ _ 0) (rehit_flags 0) rfl (rehit_lookup 0)
-  cases this
+theorem vaTailRehits_proven : VaTailRehits := by
+  intro s
+  have h1 : unwrapvaLElt (.ty longType) = .ty longType := rfl
+  have h2 : unwrapvaLElt (.ty vaLong) = .ty longType := rfl
+  have h3 : unwrapvaLElt (.const (.long 1)) = .const (.long 1) := rfl
+  refine ⟨rehit_key _ _ s, ?_, ?_, vaConst_lookup s⟩ <;>
+  · simp only [overriddenByConstFlags, Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size,
+      vaArgs, vaConstKey, List.length_cons, List.length_nil, List.range', List.forIn_cons,
+      List.forIn_nil, atIdx, argtypeByIndex, LElt.isVarargElt]
+    simp [eltEgal_long_long, eltEgal_const_long, h1, h2, h3, vaLong, Val.isVararg]
+    first | rfl | (simp only [vaLong] at h2; simp [h2, eltEgal_long_long]; rfl)
 
 /-! ## Reasoning about `CM` programs
 
@@ -695,26 +760,25 @@ def mgLength (nargs? : Option Nat) (spec : Val) : Nat :=
   | _ => 0
 
 set_option hygiene false in
-/-- The two loops and the result of `most_general_argtypes` keep the length of `mi_argtypes`. -/
+/-- The loops and the result of `most_general_argtypes` keep the length of `mi_argtypes`. -/
 macro "mg_jp" : tactic => `(tactic| (
   try simp only [Std.Legacy.Range.forIn_eq_forIn_range']
-  refine returns_bind (returns_forIn_preserve (fun b => b.1.size) _ ?_ _ _ _) (fun r hr => ?_)
+  refine returns_bind (returns_forIn_preserve Array.size _ ?_ _ _ _) (fun r hr => ?_)
   · intro i b
     repeat (first
-      | exact returns_pure ⟨_, rfl, by simp⟩
+      | exact returns_pure ⟨_, rfl, by simp_all⟩
       | refine returns_ite (fun _ => ?_) (fun _ => ?_)
-      | refine returns_bind (returns_true _) (fun _ _ => ?_)
-      | split)
-  refine returns_bind (returns_forIn_preserve Array.size _ ?_ _ _ _) (fun r2 hr2 => ?_)
-  · intro i b
-    repeat (first
-      | exact returns_pure ⟨_, rfl, by simp⟩
-      | refine returns_ite (fun _ => ?_) (fun _ => ?_)
+      | (refine returns_bind (returns_forIn_preserve Array.size _ ?_ _ _ _) (fun r2 hr2 => ?_)
+         · intro j c
+           repeat (first
+             | exact returns_pure ⟨_, rfl, by simp⟩
+             | refine returns_ite (fun _ => ?_) (fun _ => ?_)
+             | refine returns_bind (returns_true _) (fun _ _ => ?_)))
       | refine returns_bind (returns_true _) (fun _ _ => ?_)
       | split)
   refine returns_mono (returns_mapM_length _ _) (fun x hx => ?_)
   simp only [Array.length_toList] at hx
-  rw [hx, hr2, hr]))
+  rw [hx, hr]))
 
 theorem mostGeneral_length (n : Nat) (E : CEnv) (nargs? : Option Nat) (spec : Val) :
     Returns (mostGeneralArgtypes n E nargs? spec) (fun r => r.length = mgLength nargs? spec) := by
@@ -839,30 +903,32 @@ theorem constabiEligibleIff_proven : ConstabiEligibleIff := by
 
 /-- The two places that drop inferred source for the global cache agree. `discard_optimized_result`
 (`Compiler/src/typeinfer.jl:677-682`) drops an optimized result whose inlining cost is
-`MAX_INLINE_COST`; `maybe_compress_codeinfo` (`Compiler/src/typeinfer.jl:595-610`) drops a
+`MAX_INLINE_COST`; `maybe_compress_codeinfo` (`Compiler/src/typeinfer.jl:691-711`) drops a
 `CodeInfo` of a method that is not inlineable (`is_inlineable(ci)` is
 `ci.inlining_cost != MAX_INLINE_COST`). For the same method instance and inlining cost, one drops
 the source exactly when the other does. And when the source is needed for output
 (`keep_source_for_output`, a cache without native code), neither drops it. -/
 def DiscardMatchesCompress : Prop :=
-  (∀ mdt keepIr gen mayCompress (cs : Unit → Bool) cost,
-    discardOptimizedResult mdt keepIr gen cs cost = true ↔
-      maybeCompressCodeinfo true mdt (cost != MAX_INLINE_COST) keepIr gen mayCompress cs = .nothing_) ∧
-  (∀ isM mdt keepIr gen mayCompress (cs : Unit → Bool) cost inl,
+  (∀ mdt own gen mayCompress (cs drops : Unit → Bool) cost,
+    discardOptimizedResult mdt gen cs cost = true ↔
+      maybeCompressCodeinfo true mdt (cost != MAX_INLINE_COST) own gen mayCompress cs drops = .nothing_) ∧
+  (∀ isM mdt own gen mayCompress (cs drops : Unit → Bool) cost inl,
     keepSourceForOutput gen cs = true →
-      discardOptimizedResult mdt keepIr gen cs cost = false ∧
-      maybeCompressCodeinfo isM mdt inl keepIr gen mayCompress cs ≠ .nothing_)
+      discardOptimizedResult mdt gen cs cost = false ∧
+      maybeCompressCodeinfo isM mdt inl own gen mayCompress cs drops ≠ .nothing_)
 
 theorem discardMatchesCompress_proven : DiscardMatchesCompress := by
-  refine ⟨fun mdt keepIr gen mc cs cost => ?_, fun isM mdt keepIr gen mc cs cost inl hk => ?_⟩
+  refine ⟨fun mdt own gen mc cs drops cost => ?_, fun isM mdt own gen mc cs drops cost inl hk => ?_⟩
   · unfold discardOptimizedResult maybeCompressCodeinfo keepSourceForOutput
     simp only [bne]
     by_cases hb : cost = MAX_INLINE_COST <;> rcases Bool.eq_false_or_eq_true (cs ()) with hc | hc <;>
-      cases mdt <;> cases keepIr <;> cases gen <;> cases mc <;> simp [Id.run, hb, hc] <;> rfl
+      rcases Bool.eq_false_or_eq_true (drops ()) with hd | hd <;>
+      cases mdt <;> cases own <;> cases gen <;> cases mc <;> simp [Id.run, hb, hc, hd] <;> rfl
   · unfold keepSourceForOutput at hk
     unfold discardOptimizedResult maybeCompressCodeinfo
     simp only [keepSourceForOutput, hk]
-    cases isM <;> cases mdt <;> cases keepIr <;> cases mc <;> cases inl <;> simp [Id.run]
+    rcases Bool.eq_false_or_eq_true (drops ()) with hd | hd <;>
+    cases isM <;> cases mdt <;> cases own <;> cases mc <;> cases inl <;> simp [Id.run, hd]
 
 /-! ## Registry -/
 
@@ -881,11 +947,21 @@ def entries : List Entry := [
     notes := "The model's lookup loops are written as recursion over the entries and positions (constpropLookupLoop, argtypesMatch); the difftest (op cr.lookup) agrees with the pinned Julia on 7500 cases over three seeds." },
   { id := "compiler-cacheresult-va-tail-miss", juliaFile := "Compiler/src/inferenceresult.jl",
     juliaFns := ["constprop_cache_lookup(𝕃::AbstractLattice, mi::MethodInstance, given_argtypes::Vector{Any}, cache::InferenceCache, world::UInt)", "is_argtype_match(𝕃::AbstractLattice, @nospecialize(given_argtype), @nospecialize(cache_argtype), overridden_by_const::Bool)", "pick_const_args!(𝕃::AbstractLattice, given_argtypes::Vector{Any}, cache_argtypes::Vector{Any})"],
-    statement := "A const-prop result that const_prop_call caches under the key matching_cache_argtypes builds, with the overridden_by_const flags it computes (abstractinterpretation.jl:1517-1522), is found again by constprop_cache_lookup for the same key.",
-    source := "invariant: constprop_cache_lookup exists to reuse a result under its key (Compiler/src/inferenceresult.jl:216-260; Compiler/src/abstractinterpretation.jl:1499-1543)",
-    status := .refuted, prop := ``ConstpropKeyRehits, thm := some ``constpropKeyRehits_refuted,
+    statement := "A const-prop result that const_prop_call caches under the key matching_cache_argtypes builds, with the overridden_by_const flags it computes (abstractinterpretation.jl:1508-1513), is found again by constprop_cache_lookup for the same key.",
+    source := "invariant: constprop_cache_lookup exists to reuse a result under its key (Compiler/src/inferenceresult.jl:216-260; Compiler/src/abstractinterpretation.jl:1488-1537)",
+    status := .todo, prop := ``ConstpropKeyRehits, thm := none,
     issue := "none found (queries: constprop_cache_lookup Vararg; overridden_by_const; const prop cache vararg splat; argtype_by_index overridden; issues and PRs)",
-    notes := "Counterexample: cache argument types [Int64, Vararg{Int64}]; the key is the same, its flags are [false, true] because argtype_by_index unwraps the Vararg, and the lookup rejects the non-forwardable Vararg tail. A missed cache entry, so a perf issue, not an unsound one. Reproduced on 1.13.3, the pinned f755f49a9e and nightly 290d5bb5f5; master eb844b8ebd has the same lines. The difftest op cr.rehit runs this chain against Julia: 51000/51000 agree over three seeds, with 676 of the 1464 keys that have a flag set missed." },
+    notes := "Refuted at f755f49a9e, where the flag of a Vararg tail compared Vararg{T} with T, so the tail was always flagged and the lookup always missed. fde6b21ac586 unwraps the key's Vararg first; see compiler-cacheresult-va-tail-rehits (the old counterexample) and compiler-cacheresult-own-key-rehits. The full statement is open: it needs === to be reflexive on the cache argument types, is_lattice_equal to be reflexive on forwardable keys, and tmeet never to give a type that is not forwardable and not === the cache argument type. The statement now uses the modelled tfuncs in tmeet; it used to quantify over any tmeet operations, which would make it false for made-up ones." },
+  { id := "compiler-cacheresult-va-tail-rehits", juliaFile := "Compiler/src/inferenceresult.jl",
+    juliaFns := ["constprop_cache_lookup(𝕃::AbstractLattice, mi::MethodInstance, given_argtypes::Vector{Any}, cache::InferenceCache, world::UInt)"],
+    statement := "For the cache argument types [Int64, Vararg{Int64}], the key [Int64, Vararg{Int64}] gets no overridden_by_const flag, and the key [Const(1), Vararg{Int64}] is flagged only at position 1 and its cached result is found again.",
+    source := "invariant: constprop_cache_lookup exists to reuse a result under its key (Compiler/src/abstractinterpretation.jl:1508-1513)",
+    status := .proven, prop := ``VaTailRehits, thm := some ``vaTailRehits_proven },
+  { id := "compiler-cacheresult-own-key-rehits", juliaFile := "Compiler/src/inferenceresult.jl",
+    juliaFns := ["constprop_cache_lookup(𝕃::AbstractLattice, mi::MethodInstance, given_argtypes::Vector{Any}, cache::InferenceCache, world::UInt)"],
+    statement := "When every flagged position of a key holds a forwardable argument type, and is_lattice_equal holds between each forwardable argument type of the key and itself, constprop_cache_lookup finds the entry stored under the key.",
+    source := "invariant: constprop_cache_lookup exists to reuse a result under its key (Compiler/src/inferenceresult.jl:216-260)",
+    status := .proven, prop := ``ConstpropOwnKeyRehits, thm := some ``constpropOwnKeyRehits_proven },
   { id := "compiler-cacheresult-nospecializeinfer-widens", juliaFile := "Compiler/src/inferenceresult.jl",
     juliaFns := ["get_nospecializeinfer_argtypes(argtypes::Vector{Any}, cache_argtypes::Vector{Any}, method::Method)"],
     statement := "For a method that is not @nospecializeinfer (or has no @nospecialize argument) get_nospecializeinfer_argtypes returns argtypes. Otherwise the result has the length of cache_argtypes, holds the cache argument type at every position whose argument index min(i-1, nargs-1) is positive with its @nospecialize bit set, and the given argument type at every other position.",
@@ -909,7 +985,7 @@ def entries : List Entry := [
   { id := "compiler-cacheresult-most-general-length", juliaFile := "Compiler/src/inferenceresult.jl",
     juliaFns := ["most_general_argtypes(method::Union{Method,Nothing}, @nospecialize(specTypes))", "matching_cache_argtypes(::AbstractLattice, mi::MethodInstance)"],
     statement := "most_general_argtypes(method, specTypes), and so matching_cache_argtypes(𝕃, mi), returns method.nargs argument types when specTypes has fewer parameters and ends in a Vararg, and one per parameter of specTypes otherwise.",
-    source := "invariant: the cache argument types have one entry per argument slot (Compiler/src/inferenceresult.jl:162-201, the resize at 167-169 and the fill loop at 198-200)",
+    source := "invariant: the cache argument types have one entry per argument slot (Compiler/src/inferenceresult.jl:162-201, the resize at 167-169 and the fill loop at 193-196)",
     status := .proven, prop := ``MostGeneralLength, thm := some ``mostGeneralLength_proven,
     notes := "Only the length is stated. That the last element is Vararg{widenconst(T)} and the padded positions hold the unwrapped element type is not stated." },
   { id := "compiler-cacheresult-count-const-size-bound", juliaFile := "Compiler/src/utilities.jl",
@@ -921,13 +997,13 @@ def entries : List Entry := [
   { id := "compiler-cacheresult-constabi-eligible", juliaFile := "Compiler/src/typeinfer.jl",
     juliaFns := ["is_result_constabi_eligible(result::InferenceResult)", "result_is_constabi(interp::AbstractInterpreter, result::InferenceResult)"],
     statement := "is_result_constabi_eligible(result) is true exactly when the result is a Const, the effects are consistent, effect-free, terminating and nothrow with noub or noub-if-noinbounds (is_foldable_nothrow without the rtcall check), and count_const_size of the value is at most MAX_INLINE_CONST_SIZE; result_is_constabi is that and may_discard_trees.",
-    source := "Compiler/src/typeinfer.jl:578-581 and 1537-1538 with Compiler/src/effects.jl:336-346",
+    source := "Compiler/src/typeinfer.jl:578-581 and 1709-1710 with Compiler/src/effects.jl:336-346",
     status := .proven, prop := ``ConstabiEligibleIff, thm := some ``constabiEligibleIff_proven,
     notes := "is_inlineable_constant (Compiler/src/utilities.jl:74-76) is unfolded in this proof. The C side (gf.c jl_fill_codeinst, staticdata.c) reads only invoke == jl_fptr_const_return and does not re-derive effects for this decision." },
   { id := "compiler-cacheresult-discard-compress-agree", juliaFile := "Compiler/src/typeinfer.jl",
-    juliaFns := ["discard_optimized_result(interp::AbstractInterpreter, mi::MethodInstance, inlining_cost::InlineCostType)", "maybe_compress_codeinfo(interp::AbstractInterpreter, mi::MethodInstance, ci::CodeInfo)", "keep_source_for_output(mi::MethodInstance)"],
+    juliaFns := ["discard_optimized_result(interp::AbstractInterpreter, mi::MethodInstance, inlining_cost::InlineCostType)", "maybe_compress_codeinfo(interp::AbstractInterpreter, mi::MethodInstance, ci::CodeInfo, ipo_effects::Effects)", "keep_source_for_output(mi::MethodInstance)"],
     statement := "For a method instance and an inlining cost, discard_optimized_result drops the optimized result exactly when maybe_compress_codeinfo returns nothing for a CodeInfo with that cost (is_inlineable is cost != MAX_INLINE_COST); and when keep_source_for_output holds neither drops the source.",
-    source := "comment Compiler/src/typeinfer.jl:590-591 (a cache without native code needs every compileable source) and the two drop sites typeinfer.jl:582-610",
+    source := "comment Compiler/src/typeinfer.jl:684-687 (the source of every compileable signature is kept while generating output) and the two drop sites typeinfer.jl:677-711",
     status := .proven, prop := ``DiscardMatchesCompress, thm := some ``discardMatchesCompress_proven,
     notes := "So on the optimized path of transform_result_for_cache, where the CodeInfo carries the cost just checked, the drop branch of maybe_compress_codeinfo can never fire; it fires only for sources that were not optimized. keep_source_for_output's true branch is not difftested (jl_generating_output() is 0 in the difftest)." }
 ]
