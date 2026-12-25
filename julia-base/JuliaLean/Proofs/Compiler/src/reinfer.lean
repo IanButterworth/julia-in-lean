@@ -1,6 +1,7 @@
 import JuliaLean.Registry.Types
 import JuliaLean.Compiler.src.reinfer
 import JuliaLean.Proofs.Compiler.src.reinfer.Monad
+import JuliaLean.Proofs.Compiler.src.stmtinfo.Walk
 
 /-!
 Properties of `Compiler/src/reinfer.jl`: edge verification when a package image loads. The model
@@ -8,16 +9,64 @@ is `JuliaLean/Compiler/src/reinfer.lean`.
 
 The C lookups are the model's `Oracle`. Generic statements take it as a parameter. The soundness
 statement takes, as a hypothesis, a set of promises the runtime keeps about the method table
-(`RuntimeConsistent`), and the refutation exhibits a heap and oracle that keep them.
+(`RuntimeConsistent`), and the refutations exhibit a heap and oracle that keep them.
 -/
 
 namespace JuliaLean.Proofs.Compiler.src.reinfer
 
 open JuliaLean.Registry JuliaLean.Compiler.CICache JuliaLean.Compiler.Reinfer
 open JuliaLean.Proofs.Compiler.src.reinfer.Monad
+open JuliaLean.Proofs.Compiler.src.stmtinfo (Item encodeL decode WalkOk heapMi heapMethod)
 open JuliaLean.C (Val)
 
 /-! ## The runtime's promises -/
+
+/-- The lookup of `sig` in the current world gives exactly the method `u`, without ambiguity. -/
+def OnlyMatch (O : Oracle) (H : Heap) (sig : Val) (u : Nat) : Prop :=
+  ∃ lo hi, O.matchingMethods sig 1 H.worldCounter = .ok (some [u], lo, hi, 0)
+
+/-- What the runtime keeps true about one recorded edge `sig => exp` of an image (`exp` was the
+only match of `sig` when the image was built), as far as `verify_call` relies on it. -/
+structure EdgePromises (O : Oracle) (H : Heap) (sig : Val) (exp : MethodR) (image : Nat) : Prop where
+  /-- `expected_dominates_sig`: an empty interference set, or a method instance of the heap that
+  covers `sig` and has `METHOD_SIG_LATEST_ONLY`. -/
+  dominates : ∀ mi : Option MIR,
+    (∀ r, mi = some r → (∃ m, H.miR m = .ok r) ∧ r.def_ = exp.uid ∧
+      O.sub sig r.specTypes.t = .ok true) →
+    methodIsLatestWhich exp = true → expectedDominatesSig exp mi = true →
+    OnlyMatch O H sig exp.uid
+  /-- `jl_sig_contributors_world`: every method that takes part in the lookup was in the image. -/
+  contributors : ∀ c, sigContributorsWorld O sig image = .ok c → c ≠ 0 →
+    methodIsLatestWhich exp = true → OnlyMatch O H sig exp.uid
+  /-- The interference set is complete: when each method in it is `exp`, or was in the image or
+  one of its dependencies, or does not meet `sig`, then nothing else can match. -/
+  interference : methodIsLatestWhich exp = true →
+    (∀ k ∈ exp.interferences, ∃ im, H.method k = .ok im ∧
+      (im.uid = exp.uid ∨ methodInImageDeps O im image = .ok true ∨ O.isect sig im.sig = .ok .bottom)) →
+    OnlyMatch O H sig exp.uid
+  /-- The assigned entries are a prefix of the set's allocated length. -/
+  setLength : exp.interferences.length ≤ exp.interferencesLen
+  /-- `_methods_by_ftype` reports a range in which its answer does not change. -/
+  range : ∀ lim w res lo hi amb, O.matchingMethods sig lim w = .ok (res, lo, hi, amb) →
+    lim = 1 → w ≤ H.worldCounter → H.worldCounter ≤ hi →
+    ∃ lo' hi', O.matchingMethods sig 1 H.worldCounter = .ok (res, lo', hi', amb)
+
+/-- `sig => exp` is a strict edge of `c`: a dispatch edge without a marker, or an unmarked lookup
+group with one method that covers its signature. -/
+def StrictEdge (H : Heap) (c : CIR) (sig : Sig) (exp : MethodR) : Prop :=
+  ∃ its t u, decode c.callees.toList = some its ∧ heapMethod H t = some u ∧ H.method u = .ok exp ∧
+    ((.call false t ∈ its ∧ ∃ m mi, heapMi H t = some m ∧ H.miR m = .ok mi ∧ sig = mi.specTypes) ∨
+      .group false 1 sig [t] ∈ its)
+
+/-- Every dispatch edge of `c` without a marker still gives its method: the lookup of the whole
+signature of the target in the current world is exactly the method of the target. -/
+def CallsCurrent (O : Oracle) (H : Heap) (c : CIR) : Prop :=
+  ∀ its, decode c.callees.toList = some its → ∀ t, .call false t ∈ its →
+    ∀ m mi, heapMi H t = some m → H.miR m = .ok mi → OnlyMatch O H mi.specTypes.t mi.def_
+
+/-- A signature object of the heap. -/
+def HeapSig (H : Heap) (a : Sig) : Prop :=
+  (∃ mi ∈ H.mis.toList, mi.specTypes = a) ∨ ∃ c ∈ H.cis.toList, Edge.ty a ∈ c.callees.toList
 
 /-- What the runtime keeps true about the objects and the C lookups, as far as the verifier relies
 on it:
@@ -30,7 +79,26 @@ on it:
 - a method with an empty interference set, active in `w` and covering `sig`, is the whole result
   of the lookup of `sig` in `w` (`Compiler/src/reinfer.jl:548-552`);
 - a method instance with `METHOD_SIG_LATEST_ONLY` is the only match of its `specTypes` in the
-  current world (`Compiler/src/reinfer.jl:517-519`). -/
+  current world (`Compiler/src/reinfer.jl:517-519`);
+- `sentinel`: the world counter is past the value 1 that marks a code instance which still awaits
+  verification;
+- `validated`: a code instance that is valid in the current world has only current dispatch edges.
+  Inserting or deleting a method ends every code instance whose edges it changes, through the
+  backedges, before the new world is published (`jl_method_table_activate`, `src/gf.c`). A code
+  instance gets an open-ended `max_world` only when its edges were checked in the current world
+  (`jl_promote_cis_to_current`, `src/gf.c:2040-2069`). By `sentinel` this says nothing about an
+  instance that still awaits verification;
+- `untouched`: when the world counter is still the require world, no method has changed since the
+  images were built, so all recorded edges are current (`Compiler/src/reinfer.jl:291`);
+- `strict`: each strict edge of an instance that awaits verification has the promises
+  `EdgePromises`: it was right when its image was built, and the C queries say what changed since;
+- `encoded`: edge lists are well formed (`compiler-edges-add-edges-records`,
+  `compiler-edges-materialize-keeps`);
+- `sigObjects`: `===` signatures are the same type (the lookups are memoized in an `IdDict`);
+- `ranges`: `_methods_by_ftype` reports a range in which its answer does not change;
+- `contributors`: when `jl_sig_contributors_world` finds nothing new for an unmarked lookup group
+  with one method, that method is still the only match, also when it does not cover the
+  signature (`Compiler/src/reinfer.jl:816-833`). -/
 structure RuntimeConsistent (O : Oracle) (H : Heap) : Prop where
   worlds : H.requireWorld ≤ H.worldCounter
   ciWorlds : ∀ c ∈ H.cis.toList, H.requireWorld ≤ c.minWorld ∧ c.minWorld ≤ H.worldCounter
@@ -47,6 +115,31 @@ structure RuntimeConsistent (O : Oracle) (H : Heap) : Prop where
     ∃ lo hi, O.matchingMethods sig 1 w = .ok (some [m.uid], lo, hi, 0)
   latestOnly : ∀ mi ∈ H.mis.toList, hasBit mi.dispatchStatus JuliaLean.Compiler.Reinfer.methodSigLatestOnly = true →
     ∃ lo hi, O.matchingMethods mi.specTypes.t 1 H.worldCounter = .ok (some [mi.def_], lo, hi, 0)
+  sentinel : worldAgeRevalidationSentinel < H.worldCounter
+  validated : ∀ c ∈ H.cis.toList, H.worldCounter ≤ c.maxWorld → CallsCurrent O H c
+  untouched : H.worldCounter = H.requireWorld → ∀ c ∈ H.cis.toList, CallsCurrent O H c
+  strict : ∀ c ∈ H.cis.toList, c.maxWorld = worldAgeRevalidationSentinel →
+    ∀ sig exp, StrictEdge H c sig exp → EdgePromises O H sig.t exp c.blob
+  encoded : ∀ c ∈ H.cis.toList, ∃ its, c.callees.toList = encodeL its ∧ ∀ i ∈ its, WalkOk i
+  sigObjects : ∀ a b, HeapSig H a → HeapSig H b → a.oid = b.oid → a.t = b.t
+  ranges : ∀ a, HeapSig H a → ∀ lim w res lo hi amb,
+    O.matchingMethods a.t lim w = .ok (res, lo, hi, amb) → w ≤ H.worldCounter → H.worldCounter ≤ hi →
+    ∃ lo' hi', O.matchingMethods a.t lim H.worldCounter = .ok (res, lo', hi', amb)
+  contributors : ∀ c ∈ H.cis.toList, ∀ its, decode c.callees.toList = some its →
+    ∀ (pa : Bool) (k : Int) (a : Sig) t u exp, pa = false → k.natAbs = 1 → .group pa k a [t] ∈ its →
+      heapMethod H t = some u → H.method u = .ok exp ∧ methodIsLatestWhich exp = true →
+    ∀ cw, sigContributorsWorld O a.t c.blob = .ok cw → cw ≠ 0 → OnlyMatch O H a.t u
+
+/-- What `promote_mi_to_current` infers from a check is right: when the lookup of a one-method
+edge gives just the method of its target (without ambiguity if the edge has no marker), the same
+holds for the whole signature of the target. The runtime does NOT keep this true; see
+`PromoteWider`. -/
+def PromotesChecked (O : Oracle) (H : Heap) : Prop :=
+  ∀ c ∈ H.cis.toList, ∀ its, decode c.callees.toList = some its → ∀ i ∈ its,
+    ∀ (pa : Bool) (a : Sig) t m mi, heapMi H t = some m → H.miR m = .ok mi →
+    ((i = .call pa t ∧ a = mi.specTypes) ∨ ∃ k : Int, k.natAbs = 1 ∧ i = .group pa k a [t]) →
+    (∃ lo hi amb, O.matchingMethods a.t 1 H.worldCounter = .ok (some [mi.def_], lo, hi, amb) ∧
+      (pa = false → amb = 0)) → OnlyMatch O H mi.specTypes.t mi.def_
 
 /-! ## Soundness: accepted code matches the current method table -/
 
@@ -55,17 +148,14 @@ def runVerify (O : Oracle) (H : Heap) (fuel ci vw : Nat) :
     Except String ((Nat × Nat × Nat) × RS Workspace) :=
   (verifyMethod O fuel ci vw).run ⟨H, #[], {}⟩
 
-/-- Soundness of `verify_method` (property 1): when it accepts a code instance in the validation
-world `vw` (the current world), then for every call edge `mi` of that code instance (a call whose
-only match was `mi.def` when the image was built, `Compiler/src/reinfer.jl:309-312`), the
-lookup of `mi.specTypes` in `vw` still gives exactly `mi.def`. -/
+/-- Soundness of `verify_method` (property 1): when it accepts a code instance in the current
+world, the lookup of the whole signature of each unmarked dispatch edge
+(`Compiler/src/reinfer.jl:309-312`) in that world gives exactly the method of the target. -/
 def VerifyMethodSound : Prop :=
   ∀ (O : Oracle) (H : Heap), RuntimeConsistent O H →
     ∀ (fuel ci : Nat) (r : Nat × Nat × Nat) (s' : RS Workspace),
     runVerify O H fuel ci H.worldCounter = .ok (r, s') → H.worldCounter ≤ r.2.2 →
-    ∀ c, H.ciR ci = .ok c → ∀ m, Edge.mi m ∈ c.callees.toList → ∀ mi, H.miR m = .ok mi →
-    ∀ l lo hi amb, O.matchingMethods mi.specTypes.t 1 H.worldCounter = .ok (some l, lo, hi, amb) →
-      l = [mi.def_] ∧ amb = 0
+    ∀ c, H.ciR ci = .ok c → CallsCurrent O H c
 
 namespace StaleMinWorld
 
@@ -112,6 +202,20 @@ def oracle : Oracle where
   linkageBlobDepWorld _ _ := .ok 0
   bindingAccessRange _ _ := .ok ⟨1, typemaxUInt⟩
 
+theorem edge_items : decode [Edge.mi 10] = some [.call false (.mi 10)] := by
+  simp [decode, JuliaLean.Proofs.Compiler.src.stmtinfo.isAlone]
+
+theorem only_match_false : ¬ OnlyMatch oracle heap sigCall 1 := by
+  rintro ⟨lo, hi, h⟩
+  simp [oracle, heap] at h
+
+theorem heap_sigs {a} (h : HeapSig heap a) : a = ⟨100, sigCall⟩ ∨ a = ⟨101, sigG⟩ := by
+  rcases h with ⟨mi, h, rfl⟩ | ⟨c, h, ha⟩
+  · simp [heap] at h
+    rcases h with rfl | rfl <;> simp
+  · simp [heap] at h
+    subst h; simp [CIR.callees] at ha
+
 theorem consistent : RuntimeConsistent oracle heap := by
   constructor
   · decide
@@ -155,6 +259,93 @@ theorem consistent : RuntimeConsistent oracle heap := by
   · intro mi hmi hbit
     simp [heap] at hmi
     rcases hmi with rfl | rfl <;> simp [hasBit, JuliaLean.Compiler.Reinfer.methodSigLatestOnly] at hbit
+  · decide
+  · intro c hc h
+    simp [heap] at hc
+    subst hc; simp [heap] at h
+  · intro h; simp [heap] at h
+  · intro c hc _ sig exp ⟨its, t, u, hits, hu, he, h⟩
+    simp [heap] at hc
+    subst hc
+    cases edge_items.symm.trans hits
+    rcases h with ⟨h, m, mi, h1, h2, rfl⟩ | h
+    · cases List.mem_singleton.1 h
+      cases h1; cases h2
+      cases hu; cases he
+      refine ⟨?_, ?_, ?_, by decide, ?_⟩
+      · intro mi hmi _ hd
+        exfalso
+        cases mi with
+        | none => simp [expectedDominatesSig, MethodR.interferences, heap, methods] at hd
+        | some r =>
+          obtain ⟨⟨m, hm⟩, -, -⟩ := hmi r rfl
+          have : r.dispatchStatus = 0 := by
+            unfold Heap.miR at hm
+            split at hm
+            · rename_i x hx
+              cases hm
+              have := Array.mem_of_find?_eq_some hx
+              simp [heap] at this
+              rcases this with rfl | rfl <;> rfl
+            · cases hm
+          simp [expectedDominatesSig, hasBit, this, MethodR.interferences, heap, methods] at hd
+      · intro c hc h0
+        simp [sigContributorsWorld, debugLog, oracle, pure, Except.pure] at hc
+        exact absurd hc.symm h0
+      · intro _ h
+        exfalso
+        obtain ⟨im, him, h⟩ := h 2 (by simp [MethodR.interferences, heap, methods])
+        cases him
+        rcases h with h | h | h
+        · simp [MethodR.uid, heap, methods] at h
+        · simp [methodInImageDeps, pure, Except.pure] at h
+        · simp [oracle, sigHInt, MethodR.sig, heap, methods] at h
+      · intro lim w res lo hi amb h _ hw hc
+        have hw : w ≤ 3 := hw
+        have hc : 3 ≤ hi := hc
+        simp only [oracle] at h ⊢
+        split at h
+        · cases h; exact ⟨3, typemaxUInt, by simp [heap]⟩
+        · split at h <;> cases h <;> omega
+    · exact absurd (List.mem_singleton.1 h) (by simp)
+  · intro c hc
+    simp [heap] at hc
+    subst hc
+    refine ⟨[.call false (.mi 10)], rfl, ?_⟩
+    intro i hi
+    cases List.mem_singleton.1 hi
+    exact ⟨rfl, fun pa t h => by cases h; exact .inr (.inl ⟨10, rfl⟩)⟩
+  · intro a b ha hb h
+    rcases heap_sigs ha with rfl | rfl <;> rcases heap_sigs hb with rfl | rfl <;> simp_all
+  · intro a _ lim w res lo hi amb h hw hc
+    have hw : w ≤ 3 := hw
+    have hc : 3 ≤ hi := hc
+    simp only [oracle] at h ⊢
+    split at h
+    · cases h; exact ⟨3, typemaxUInt, by simp [heap]⟩
+    · split at h <;> cases h <;> omega
+  · intro c hc its _ pa k a t u exp _ _ _ _ _ cw hcw h0
+    simp [sigContributorsWorld, debugLog, oracle, pure, Except.pure] at hcw
+    exact absurd hcw.symm h0
+
+/-- `EdgePromises` does not contain its own conclusion: this edge keeps the promises and is
+stale. -/
+theorem promises_and_stale : EdgePromises oracle heap sigCall methods[0]! typemaxUInt ∧
+    ¬ OnlyMatch oracle heap sigCall 1 :=
+  ⟨consistent.strict _ (List.mem_singleton.2 rfl) rfl ⟨100, sigCall⟩ methods[0]!
+    ⟨_, .mi 10, 1, edge_items, rfl, rfl, .inl ⟨by simp, 10, _, rfl, rfl, rfl⟩⟩, only_match_false⟩
+
+theorem promotesChecked : PromotesChecked oracle heap := by
+  intro c hc its hits i hi pa a t m mi hm hmi h ⟨lo, hi', amb, hl, _⟩
+  exfalso
+  simp [heap] at hc
+  subst hc
+  cases edge_items.symm.trans hits
+  cases List.mem_singleton.1 hi
+  rcases h with ⟨h, rfl⟩ | ⟨k, -, h⟩
+  · cases h; cases hm; cases hmi
+    simp [oracle, heap] at hl
+  · cases h
 
 /-- The verifier does not accept the code instance in the validation world 3: the interference
 scan finds `h(::Int)`, and the full lookup it falls back to is valid in worlds 1 to 2 only. -/
@@ -169,18 +360,15 @@ end StaleMinWorld
 /-- Soundness of what the loader keeps (property 1, end to end): after `insert_backedges`
 (`Compiler/src/reinfer.jl:121-140`) runs over the loaded code instances (through
 `scan_new_methods!`, `scan_new_code!`, `verify_method_graph`, `verify_method` and
-`jl_promote_ci_to_current`), every one of them that is valid in the current world has call edges
-whose lookup in the current world still gives exactly the method recorded when the image was
-built. -/
+`jl_promote_ci_to_current`), every one of them that is valid in the current world has unmarked
+dispatch edges whose lookup in the current world still gives exactly the method of the target. -/
 def InsertBackedgesSound : Prop :=
   ∀ (O : Oracle) (H : Heap), RuntimeConsistent O H →
     ∀ (fuel : Nat) (internal : List InternalItem) (s' : RS Workspace),
     (insertBackedges O fuel internal).run ⟨H, #[], {}⟩ = .ok ((), s') →
     ∀ ci, InternalItem.ci ci ∈ internal → ∀ c', s'.heap.ciR ci = .ok c' →
       c'.minWorld ≤ H.worldCounter → H.worldCounter ≤ c'.maxWorld →
-    ∀ c, H.ciR ci = .ok c → ∀ m, Edge.mi m ∈ c.callees.toList → ∀ mi, H.miR m = .ok mi →
-    ∀ l lo hi amb, O.matchingMethods mi.specTypes.t 1 H.worldCounter = .ok (some l, lo, hi, amb) →
-      l = [mi.def_] ∧ amb = 0
+    ∀ c, H.ciR ci = .ok c → CallsCurrent O H c
 
 namespace StaleMinWorld
 
@@ -200,38 +388,350 @@ def heapValidated : Heap := { heap with
   cis := #[{ id := 20, mi := 11, ownerNothing := true, minWorld := 2, maxWorld := typemaxUInt,
              flags := 0, edges := some #[.mi 10], blob := typemaxUInt }] }
 
-theorem consistentValidated : RuntimeConsistent oracle heapValidated where
-  worlds := consistent.worlds
-  ciWorlds := by
-    intro c hc
-    simp [heapValidated] at hc
-    subst hc; decide
-  primary := consistent.primary
-  lookupActive := consistent.lookupActive
-  interferenceComplete := consistent.interferenceComplete
-  interferencesLen := consistent.interferencesLen
-  emptySetDominates := consistent.emptySetDominates
-  latestOnly := consistent.latestOnly
+/-- `validated` excludes that heap: the edge of the code instance is stale. -/
+theorem validated_excludes : ¬ RuntimeConsistent oracle heapValidated := by
+  intro h
+  have := h.validated _ (List.mem_singleton.2 rfl) (by decide) _ edge_items (.mi 10)
+    (by simp) 10 _ rfl rfl
+  obtain ⟨lo, hi, h⟩ := this
+  simp [oracle, heapValidated, heap] at h
 
-theorem insert_keeps_validated :
-    (match (insertBackedges oracle 50 [.ci 20]).run ⟨heapValidated, #[], {}⟩ with
+end StaleMinWorld
+
+namespace PromoteWider
+
+/-! `h(::Any)` (method 1) is compiled for its whole signature (instance 10, `@nospecializeinfer`).
+A cached caller holds a lookup of `Tuple{typeof(h), Int}` with that instance as its target, and a
+dispatch edge to it. Then `h` gets nine more methods (2 to 10). -/
+
+/-- `Tuple{typeof(h), Any}` and `Tuple{typeof(h), Int}`. `Tuple{typeof(h), Tk}` is `.long k`. -/
+def sigAny : Val := .long 100
+def sigInt : Val := .long 101
+def sigG : Val := .long 200
+
+def methodH (k : Nat) : MethodR :=
+  { m := { uid := k, sig := .long k, primaryWorld := k, dispatchStatus := 1, interferences := [] },
+    interferencesLen := 0, didScanSource := 1, blob := typemaxUInt, hasMethodTable := true,
+    source := none, hasImageGlobalref := false }
+
+def methods : Array MethodR := #[
+  { m := { uid := 1, sig := sigAny, primaryWorld := 1, dispatchStatus := 1,
+           interferences := [2, 3, 4, 5, 6, 7, 8, 9, 10] },
+    interferencesLen := 9, didScanSource := 1, blob := typemaxUInt, hasMethodTable := true,
+    source := none, hasImageGlobalref := false },
+  methodH 2, methodH 3, methodH 4, methodH 5, methodH 6, methodH 7, methodH 8, methodH 9, methodH 10,
+  { m := { uid := 20, sig := sigG, primaryWorld := 1, dispatchStatus := 1, interferences := [] },
+    interferencesLen := 0, didScanSource := 1, blob := typemaxUInt, hasMethodTable := true,
+    source := none, hasImageGlobalref := false }]
+
+def heap : Heap where
+  worldCounter := 11
+  requireWorld := 1
+  methods := methods
+  mis := #[{ id := 10, def_ := 1, specTypes := ⟨100, sigAny⟩, dispatchStatus := 0 },
+           { id := 11, def_ := 20, specTypes := ⟨102, sigG⟩, dispatchStatus := 0 }]
+  cis := #[{ id := 20, mi := 11, ownerNothing := true, minWorld := 11, maxWorld := 1, flags := 0,
+             edges := some #[.int 1, .ty ⟨101, sigInt⟩, .mi 10, .mi 10], blob := typemaxUInt }]
+  bindings := #[]
+
+/-- The method of `h` for the type `Tk`. -/
+def isT (k : Int) : Bool := decide (2 ≤ k ∧ k ≤ 10)
+
+/-- `sig` is looked up in world `w`. From world 2 on, `Tuple{typeof(h), Any}` has more than one
+match, so the lookup with limit 1 gives nothing. -/
+def lookup (sig : Val) (w : Nat) : Option (List Nat) × Nat × Nat × Int :=
+  if w = 0 then (some [], 0, 0, 0) else
+  match sig with
+  | .long k =>
+    if k = 100 then (if w = 1 then (some [1], 1, 1, 0) else (none, 2, typemaxUInt, 0))
+    else if k = 101 then (some [1], 1, typemaxUInt, 0)
+    else if isT k then
+      (if k.toNat ≤ w then (some [k.toNat], k.toNat, typemaxUInt, 0) else (some [1], 1, k.toNat - 1, 0))
+    else (some [], 1, typemaxUInt, 0)
+  | _ => (some [], 1, typemaxUInt, 0)
+
+def oracle : Oracle where
+  sub a b := .ok (match a, b with
+    | .long a, .long b => (b == 100 && (a == 100 || a == 101 || isT a)) || (a == b && isT a)
+    | _, _ => false)
+  isect _ t := .ok t
+  egal _ _ := .ok false
+  matchingMethods sig _ w := .ok (lookup sig w)
+  findsup _ _ := .ok (none, 1, 0)
+  sigContributorsWorld _ _ := .ok 0
+  linkageBlobDepWorld _ _ := .ok 0
+  bindingAccessRange _ _ := .ok ⟨1, typemaxUInt⟩
+
+theorem mem_methods {m : MethodR} (h : m ∈ heap.methods.toList) :
+    m = methods[0]! ∨ (∃ k, 2 ≤ k ∧ k ≤ 10 ∧ m = methodH k) ∨ m = methods[10]! := by
+  simp only [heap, methods, List.mem_cons, List.not_mem_nil, or_false] at h
+  rcases h with h | h | h | h | h | h | h | h | h | h | h
+  · exact .inl h
+  all_goals first
+    | exact .inr (.inl ⟨_, by omega, by omega, h⟩)
+    | exact .inr (.inr h)
+
+theorem methodH_mem {k : Nat} (h1 : 2 ≤ k) (h2 : k ≤ 10) : methodH k ∈ heap.methods.toList := by
+  have : k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 ∨ k = 9 ∨ k = 10 := by omega
+  rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [heap, methods]
+
+/-- What a lookup can return: nothing, `h(::Any)`, or the method of `Tk`. -/
+theorem lookup_cases {sig w l lo hi amb} (h : lookup sig w = (some l, lo, hi, amb)) :
+    l = [] ∨ (l = [1] ∧ 1 ≤ w) ∨ ∃ k : Nat, sig = .long k ∧ 2 ≤ k ∧ k ≤ 10 ∧ k ≤ w ∧ l = [k] := by
+  unfold lookup at h
+  split at h
+  · cases h; exact .inl rfl
+  · split at h
+    · rename_i k
+      split at h
+      · split at h
+        · cases h; exact .inr (.inl ⟨rfl, by omega⟩)
+        · cases h
+      · split at h
+        · cases h; exact .inr (.inl ⟨rfl, by omega⟩)
+        · split at h
+          · rename_i hk
+            simp only [isT, decide_eq_true_eq] at hk
+            split at h
+            · cases h
+              exact .inr (.inr ⟨k.toNat, by rw [Int.toNat_of_nonneg (by omega)], by omega, by omega, by omega, rfl⟩)
+            · cases h; exact .inr (.inl ⟨rfl, by omega⟩)
+          · cases h; exact .inl rfl
+    · cases h; exact .inl rfl
+
+theorem only_int : OnlyMatch oracle heap sigInt 1 := ⟨1, typemaxUInt, rfl⟩
+
+theorem not_only_any : ¬ OnlyMatch oracle heap sigAny 1 := by
+  rintro ⟨lo, hi, h⟩
+  simp [oracle, heap, lookup, sigAny] at h
+
+theorem mi_status {m r} (h : heap.miR m = .ok r) : r.dispatchStatus = 0 := by
+  unfold Heap.miR at h
+  split at h
+  · rename_i x hx
+    cases h
+    have := Array.mem_of_find?_eq_some hx
+    simp [heap] at this
+    rcases this with rfl | rfl <;> rfl
+  · cases h
+
+theorem edge_items : decode [Edge.int 1, .ty ⟨101, sigInt⟩, .mi 10, .mi 10] =
+    some [.group false 1 ⟨101, sigInt⟩ [.mi 10], .call false (.mi 10)] := by
+  simp [decode, JuliaLean.Proofs.Compiler.src.stmtinfo.isAlone]
+
+theorem range_ok (sig : Val) (h : sig = sigInt ∨ sig = sigAny ∨ sig = sigG) : ∀ lim w res lo hi amb,
+    oracle.matchingMethods sig lim w = .ok (res, lo, hi, amb) → w ≤ 11 → 11 ≤ hi →
+    ∃ lo' hi', oracle.matchingMethods sig lim 11 = .ok (res, lo', hi', amb) := by
+  intro lim w res lo hi amb hm hw hhi
+  simp only [oracle, Except.ok.injEq] at hm
+  unfold lookup at hm
+  split at hm
+  · cases hm; omega
+  · rcases h with rfl | rfl | rfl
+    · simp [sigInt] at hm
+      obtain ⟨rfl, -, -, rfl⟩ := hm
+      exact ⟨_, _, rfl⟩
+    · simp only [sigAny, ite_true] at hm
+      split at hm
+      · cases hm; omega
+      · cases hm; exact ⟨_, _, rfl⟩
+    · simp [sigG, isT] at hm
+      obtain ⟨rfl, -, -, rfl⟩ := hm
+      exact ⟨_, _, rfl⟩
+
+theorem heap_sigs {a} (h : HeapSig heap a) : a = ⟨100, sigAny⟩ ∨ a = ⟨101, sigInt⟩ ∨ a = ⟨102, sigG⟩ := by
+  rcases h with ⟨mi, h, rfl⟩ | ⟨c, h, ha⟩
+  · simp [heap] at h
+    rcases h with rfl | rfl <;> simp
+  · simp [heap] at h
+    subst h; simp [CIR.callees] at ha
+    exact .inr (.inl ha)
+
+theorem consistent : RuntimeConsistent oracle heap := by
+  constructor
+  · decide
+  · intro c hc
+    simp [heap] at hc
+    subst hc; decide
+  · intro m hm
+    rcases mem_methods hm with rfl | ⟨k, h1, h2, rfl⟩ | rfl
+    · decide
+    · show k ≤ 11; omega
+    · decide
+  · intro sig lim w l lo hi amb h u hu
+    rcases lookup_cases (Except.ok.inj h) with rfl | ⟨rfl, hw⟩ | ⟨k, -, h1, h2, hw, rfl⟩
+    · cases hu
+    · cases List.mem_singleton.1 hu
+      exact ⟨methods[0]!, by simp [heap, methods], rfl, hw⟩
+    · cases List.mem_singleton.1 hu
+      exact ⟨_, methodH_mem h1 h2, rfl, hw⟩
+  · intro sig lim w l lo hi amb h m hm hpw hsub u hu hne
+    rcases lookup_cases (Except.ok.inj h) with rfl | ⟨rfl, hw⟩ | ⟨k, rfl, h1, h2, hw, rfl⟩
+    · cases hu
+    · cases List.mem_singleton.1 hu
+      rcases mem_methods hm with rfl | ⟨k, h1, h2, rfl⟩ | rfl
+      · exact absurd rfl hne
+      · exfalso
+        have hk : k ≤ w := hpw
+        cases sig <;> simp [oracle, methodH, MethodR.sig] at hsub
+        rename_i a
+        have ha : a = k := by
+          rcases hsub with h | h
+          · omega
+          · exact h.1
+        subst ha
+        have : lookup (.long k) w = (some [k], k, typemaxUInt, 0) := by
+          unfold lookup
+          rw [ite_eq_right (by omega)]
+          simp only
+          rw [ite_eq_right (by omega), ite_eq_right (by omega),
+            ite_eq_left (by simp [isT]; omega), ite_eq_left (by simpa using hk)]
+          simp
+        rw [show oracle.matchingMethods (.long k) lim w = .ok (lookup (.long k) w) from rfl, this] at h
+        simp at h; omega
+      · cases sig <;> simp [oracle, methods, MethodR.sig, sigG, isT] at hsub
+        omega
+    · cases List.mem_singleton.1 hu
+      rcases mem_methods hm with rfl | ⟨j, h3, h4, rfl⟩ | rfl
+      · have : u = 2 ∨ u = 3 ∨ u = 4 ∨ u = 5 ∨ u = 6 ∨ u = 7 ∨ u = 8 ∨ u = 9 ∨ u = 10 := by omega
+        simpa [methods, MethodR.interferences] using this
+      · exfalso
+        simp [oracle, methodH, MethodR.sig] at hsub
+        apply hne
+        show u = j
+        omega
+      · simp [oracle, methods, MethodR.sig, sigG, isT] at hsub
+        omega
+  · intro m hm
+    rcases mem_methods hm with rfl | ⟨k, h1, h2, rfl⟩ | rfl
+    · decide
+    · exact Nat.le_refl 0
+    · decide
+  · intro sig w m hm hlen hpw hsub
+    rcases mem_methods hm with rfl | ⟨k, h1, h2, rfl⟩ | rfl
+    · simp [methods] at hlen
+    · have hk : k ≤ w := hpw
+      cases sig <;> simp [oracle, methodH, MethodR.sig] at hsub
+      rename_i a
+      have ha : a = k := by
+        rcases hsub with h | h
+        · omega
+        · exact h.1
+      subst ha
+      refine ⟨k, typemaxUInt, ?_⟩
+      show Except.ok (lookup (.long k) w) = _
+      unfold lookup
+      rw [ite_eq_right (by omega)]
+      simp only
+      rw [ite_eq_right (by omega), ite_eq_right (by omega),
+        ite_eq_left (by simp [isT]; omega), ite_eq_left (by simpa using hk)]
+      rfl
+    · cases sig <;> simp [oracle, methods, MethodR.sig, sigG, isT] at hsub
+      omega
+  · intro mi hmi hbit
+    simp [heap] at hmi
+    rcases hmi with rfl | rfl <;> simp [hasBit, JuliaLean.Compiler.Reinfer.methodSigLatestOnly] at hbit
+  · decide
+  · intro c hc h
+    simp [heap] at hc
+    subst hc; simp [heap] at h
+  · intro h; simp [heap] at h
+  · intro c hc _ sig exp ⟨its, t, u, hits, hu, he, h⟩
+    simp [heap] at hc
+    subst hc
+    cases edge_items.symm.trans hits
+    simp only [List.mem_cons, List.not_mem_nil, or_false, reduceCtorEq, false_or, Item.group.injEq,
+      Item.call.injEq, true_and, List.cons.injEq, and_true] at h
+    have ht : t = .mi 10 := by
+      rcases h with ⟨rfl, _⟩ | h
+      · rfl
+      · exact h.2
+    subst ht
+    cases hu; cases he
+    have hsig : sig.t = sigInt ∨ sig.t = sigAny := by
+      rcases h with ⟨-, m, mi, h1, h2, rfl⟩ | ⟨rfl, -⟩
+      · cases h1; cases h2; exact .inr rfl
+      · exact .inl rfl
+    refine ⟨?_, ?_, ?_, by decide,
+      fun lim w res lo hi amb h h1 => by subst h1; exact range_ok _ (by rcases hsig with h | h <;> simp [h]) 1 w res lo hi amb h⟩
+    · intro mi hmi _ hd
+      exfalso
+      cases mi with
+      | none => simp [expectedDominatesSig, MethodR.interferences, heap, methods] at hd
+      | some r =>
+        obtain ⟨⟨m, hm⟩, -, -⟩ := hmi r rfl
+        simp [expectedDominatesSig, hasBit, mi_status hm, MethodR.interferences, heap, methods] at hd
+    · intro c hc h0
+      simp [sigContributorsWorld, debugLog, oracle, pure, Except.pure] at hc
+      exact absurd hc.symm h0
+    · intro _ h
+      exfalso
+      obtain ⟨im, him, h⟩ := h 2 (by simp [MethodR.interferences, heap, methods])
+      cases him
+      rcases h with h | h | h
+      · simp [MethodR.uid, methodH, heap, methods] at h
+      · simp [methodInImageDeps, methodH, pure, Except.pure] at h
+      · simp [oracle, methodH, MethodR.sig, heap, methods] at h
+  · intro c hc
+    simp [heap] at hc
+    subst hc
+    refine ⟨[.group false 1 ⟨101, sigInt⟩ [.mi 10], .call false (.mi 10)], rfl, ?_⟩
+    intro i hi
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hi
+    rcases hi with rfl | rfl
+    · exact ⟨⟨rfl, by simp [JuliaLean.Proofs.Compiler.src.stmtinfo.isTarget]⟩, by simp⟩
+    · exact ⟨rfl, fun pa t h => by cases h; exact .inr (.inl ⟨10, rfl⟩)⟩
+  · intro a b ha hb h
+    rcases heap_sigs ha with rfl | rfl | rfl <;> rcases heap_sigs hb with rfl | rfl | rfl <;> simp_all
+  · intro a ha lim w res lo hi amb
+    exact range_ok _ (by rcases heap_sigs ha with rfl | rfl | rfl <;> simp) lim w res lo hi amb
+  · intro c hc its _ pa k a t u exp _ _ _ _ _ cw hcw h0
+    simp [sigContributorsWorld, debugLog, oracle, pure, Except.pure] at hcw
+    exact absurd hcw.symm h0
+
+theorem verify_accepts :
+    (match runVerify oracle heap 50 20 11 with
+     | .ok ((_, _, mx), _) => decide (11 ≤ mx)
+     | .error _ => false) = true := by
+  decide +kernel
+
+theorem insert_accepts :
+    (match (insertBackedges oracle 50 [.ci 20]).run ⟨heap, #[], {}⟩ with
      | .ok (_, s') => (match s'.heap.ciR 20 with
-        | .ok c => decide (c.minWorld ≤ 3 ∧ 3 ≤ c.maxWorld)
+        | .ok c => decide (c.minWorld ≤ 11 ∧ 11 ≤ c.maxWorld)
         | .error _ => false)
      | .error _ => false) = true := by
   decide +kernel
 
-end StaleMinWorld
+/-- The dispatch edge to `h(::Any)` is stale. -/
+theorem stale {c} (hc : heap.ciR 20 = .ok c) : ¬ CallsCurrent oracle heap c := by
+  cases hc
+  exact fun h => not_only_any (h _ edge_items (.mi 10) (by simp) 10 _ rfl rfl)
 
-/-- `InsertBackedgesSound` cannot be proven as written: `RuntimeConsistent` lets a heap hold a
-code instance that is already marked valid and has a stale edge, and `verify_method` trusts such
-an instance. The runtime never builds that heap, so this is a gap in the statement's hypotheses
-and not a Julia bug. -/
-theorem insertBackedgesSound_too_strong : ¬ InsertBackedgesSound := by
+/-- The lookup of `Tuple{typeof(h), Int}` does not justify what the promotion claims. -/
+theorem not_promotesChecked : ¬ PromotesChecked oracle heap := by
   intro h
-  have hacc := StaleMinWorld.insert_keeps_validated
-  generalize hr : (insertBackedges StaleMinWorld.oracle 50 [.ci 20]).run
-    ⟨StaleMinWorld.heapValidated, #[], {}⟩ = res at hacc
+  exact not_only_any (h _ (List.mem_singleton.2 rfl) _ edge_items _ (.head _) false ⟨101, sigInt⟩ (.mi 10) 10 _ rfl rfl
+    (.inr ⟨1, rfl, rfl⟩) ⟨1, typemaxUInt, 0, rfl, fun _ => rfl⟩)
+
+end PromoteWider
+
+/-- `verify_call` for the lookup of `Tuple{typeof(h), Int}` promotes the instance of `h(::Any)`,
+and the dispatch edge to it is then accepted without a check. -/
+theorem verifyMethodSound_refuted : ¬ VerifyMethodSound := by
+  intro h
+  have hacc := PromoteWider.verify_accepts
+  generalize hr : runVerify PromoteWider.oracle PromoteWider.heap 50 20 11 = res at hacc
+  match res, hr, hacc with
+  | .ok ((_, _, mx), s'), hr, hacc =>
+    simp only [decide_eq_true_eq] at hacc
+    exact PromoteWider.stale rfl (h _ _ PromoteWider.consistent 50 20 _ s' hr hacc _ rfl)
+
+theorem insertBackedgesSound_refuted : ¬ InsertBackedgesSound := by
+  intro h
+  have hacc := PromoteWider.insert_accepts
+  generalize hr : (insertBackedges PromoteWider.oracle 50 [.ci 20]).run
+    ⟨PromoteWider.heap, #[], {}⟩ = res at hacc
   match res, hr, hacc with
   | .ok ((), s'), hr, hacc =>
     simp only at hacc
@@ -239,15 +739,18 @@ theorem insertBackedgesSound_too_strong : ¬ InsertBackedgesSound := by
     match rc, hc, hacc with
     | .ok c', hc, hacc =>
       simp only [decide_eq_true_eq] at hacc
-      have := h StaleMinWorld.oracle StaleMinWorld.heapValidated StaleMinWorld.consistentValidated
-        50 [.ci 20] s' hr 20 (by simp) c' hc
-        (by simpa [StaleMinWorld.heapValidated, StaleMinWorld.heap] using hacc.1)
-        (by simpa [StaleMinWorld.heapValidated, StaleMinWorld.heap] using hacc.2)
-        { id := 20, mi := 11, ownerNothing := true, minWorld := 2, maxWorld := typemaxUInt,
-          flags := 0, edges := some #[.mi 10], blob := typemaxUInt } rfl 10 (by simp [CIR.callees])
-        { id := 10, def_ := 1, specTypes := ⟨100, StaleMinWorld.sigCall⟩, dispatchStatus := 0 } rfl
-        [2] 3 typemaxUInt 0 rfl
-      simp at this
+      exact PromoteWider.stale rfl (h _ _ PromoteWider.consistent 50 [.ci 20] s' hr 20 (by simp) c' hc
+        hacc.1 hacc.2 _ rfl)
+
+/-- `InsertBackedgesSound` for heaps where every promotion is right. This is a conditional
+result: `PromotesChecked` is not a rule of the runtime, and `PromoteWider` breaks it. -/
+def InsertBackedgesSoundIfChecked : Prop :=
+  ∀ (O : Oracle) (H : Heap), RuntimeConsistent O H → PromotesChecked O H →
+    ∀ (fuel : Nat) (internal : List InternalItem) (s' : RS Workspace),
+    (insertBackedges O fuel internal).run ⟨H, #[], {}⟩ = .ok ((), s') →
+    ∀ ci, InternalItem.ci ci ∈ internal → ∀ c', s'.heap.ciR ci = .ok c' →
+      c'.minWorld ≤ H.worldCounter → H.worldCounter ≤ c'.maxWorld →
+    ∀ c, H.ciR ci = .ok c → CallsCurrent O H c
 
 /-! ## Interference sets -/
 
@@ -1120,35 +1623,7 @@ theorem stateCtors_proven : StateCtors := by
 
 /-! ## One strict call edge: acceptance is sound in the current world -/
 
-/-- The lookup of `sig` in the current world gives exactly the method `u`, without ambiguity. -/
-def OnlyMatch (O : Oracle) (H : Heap) (sig : Val) (u : Nat) : Prop :=
-  ∃ lo hi, O.matchingMethods sig 1 H.worldCounter = .ok (some [u], lo, hi, 0)
-
-/-- What the runtime keeps true about one recorded edge `sig => exp` of an image (`exp` was the
-only match of `sig` when the image was built), as far as `verify_call` relies on it. -/
-structure EdgePromises (O : Oracle) (H : Heap) (sig : Val) (exp : MethodR) (image : Nat) : Prop where
-  /-- `expected_dominates_sig`. -/
-  dominates : ∀ mi : Option MIR, (∀ r, mi = some r → r.def_ = exp.uid) →
-    (∀ r, mi = some r → O.sub sig r.specTypes.t = .ok true) →
-    methodIsLatestWhich exp = true → expectedDominatesSig exp mi = true →
-    OnlyMatch O H sig exp.uid
-  /-- `jl_sig_contributors_world`: every method that takes part in the lookup was in the image. -/
-  contributors : ∀ c, sigContributorsWorld O sig image = .ok c → c ≠ 0 →
-    methodIsLatestWhich exp = true → OnlyMatch O H sig exp.uid
-  /-- The interference set is complete: when each method in it is `exp`, or was in the image or
-  one of its dependencies, or does not meet `sig`, then nothing else can match. -/
-  interference : methodIsLatestWhich exp = true →
-    (∀ k ∈ exp.interferences, ∃ im, H.method k = .ok im ∧
-      (im.uid = exp.uid ∨ methodInImageDeps O im image = .ok true ∨ O.isect sig im.sig = .ok .bottom)) →
-    OnlyMatch O H sig exp.uid
-  /-- The assigned entries are a prefix of the set's allocated length. -/
-  setLength : exp.interferences.length ≤ exp.interferencesLen
-  /-- `_methods_by_ftype` reports a range in which its answer does not change. -/
-  range : ∀ lim w res lo hi amb, O.matchingMethods sig lim w = .ok (res, lo, hi, amb) →
-    lim = 1 → w ≤ H.worldCounter → H.worldCounter ≤ hi →
-    ∃ lo' hi', O.matchingMethods sig 1 H.worldCounter = .ok (res, lo', hi', amb)
-
-/-- Soundness of `verify_call` for one strict edge (`n = 1`, fully covering, not possibly
+/-- Conditional on `EdgePromises`: soundness of `verify_call` for one strict edge (`n = 1`, fully covering, not possibly
 ambiguous): when it accepts up to the current world or later, the lookup of `sig` in the current
 world gives exactly the recorded method, also when a method was added after `world`, the world the
 edge is checked in. This is the step that JuliaLang/julia#65326 fixed: the scan reads the whole
@@ -1420,12 +1895,12 @@ theorem verifyCallStrictSound_proven : VerifyCallStrictSound := by
     simp only [h00, h01, h02, ite_true, List.map_cons, List.map_nil, List.forIn_cons, List.forIn_nil]
     cases mi with
     | none =>
-      have hdom := hP.dominates none (by simp) (by simp) hlw'
+      have hdom := hP.dominates none (by simp) hlw'
       rinf_rest
     | some m =>
       refine post_bind (post_liftE fun r hrr => post_bind (post_pure ?_))
-      have hdom := hP.dominates (some r) (fun r' h' => by cases h'; exact hdef m r rfl hrr)
-        (fun r' h' => by cases h'; exact hcov m r hmi hrr) hlw'
+      have hdom := hP.dominates (some r) (fun r' h' => by
+        cases h'; exact ⟨⟨m, hrr⟩, hdef m r rfl hrr, hcov m r hmi hrr⟩) hlw'
       rinf_rest
 /-! ## Open properties -/
 
@@ -1468,17 +1943,24 @@ def VerifyRangeBounded : Prop :=
 def entries : List Entry := [
   { id := "compiler-reinfer-stale-min-world", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["verify_method(codeinst::CodeInstance, validation_world::UInt, workspace::VerifyMethodWorkspace)", "verify_method_graph(codeinst::CodeInstance, validation_world::UInt, workspace::VerifyMethodWorkspace)", "verify_call(@nospecialize(sig), expecteds::Core.SimpleVector, i::Int, n::Int, world::UInt, fully_covers::Bool, possibly_ambiguous::Bool, workspace::VerifyMethodWorkspace, image::UInt)", "scan_new_code!(internal_methods::Vector{Any}, workspace::VerifyMethodWorkspace)", "insert_backedges(internal_methods::Vector{Any})"],
-    statement := "After insert_backedges runs over the loaded code instances (scan_new_methods!, then scan_new_code! with verify_method_graph, verify_method and jl_promote_ci_to_current), every one of them that is valid in the current world has call edges whose lookup in that world gives the methods recorded when the image was built (soundness: no stale code is kept).",
+    statement := "Conditional: when every promotion of a method instance to METHOD_SIG_LATEST_ONLY is right (PromotesChecked), then after insert_backedges every loaded code instance that is valid in the current world has unmarked dispatch edges whose lookup, for the whole signature of the target in that world, gives exactly the method of the target.",
     source := "invariant: insert_backedges must not keep code whose edges changed (Compiler/src/reinfer.jl:117-161, 779-780)",
-    status := .todo, prop := ``InsertBackedgesSound,
+    status := .todo, prop := ``InsertBackedgesSoundIfChecked,
     issue := "none found (queries listed in bugs/compiler-reinfer-stale-min-world.yaml)",
-    notes := "The bug is fixed at the pin by JuliaLang/julia#65326: verify_call scans the whole interference set. The old counterexample is now rejected (StaleMinWorld.insert_rejects). The unchanged statement is not provable: its hypothesis RuntimeConsistent lets a heap hold a code instance that is already marked valid and has a stale edge, which the runtime never builds (insertBackedgesSound_too_strong). It also says nothing about the answers of jl_sig_contributors_world. The entry stays open rather than weakened. compiler-reinfer-strict-edge-sound proves the step that was wrong, under the full promises." },
+    notes := "The bug of this entry is fixed at the pin by JuliaLang/julia#65326: the old counterexample is now rejected (StaleMinWorld.insert_rejects). The statement is conditional: PromotesChecked is not a rule of the runtime, and without it the statement is false (compiler-reinfer-promote-wider-instance). RuntimeConsistent now includes `validated`, which excludes a heap with a stale code instance that is already marked valid. Not proven: it needs an invariant of the whole Tarjan walk (each code instance on the stack was checked, or an open state below it has failed) and proofs that the walk's own steps keep EdgePromises and the memo. The step for one edge is compiler-reinfer-strict-edge-sound, and that every edge is checked is compiler-edges-walk-checks-items." },
+  { id := "compiler-reinfer-promote-wider-instance", juliaFile := "Compiler/src/reinfer.jl",
+    juliaFns := ["verify_call(@nospecialize(sig), expecteds::Core.SimpleVector, i::Int, n::Int, world::UInt, fully_covers::Bool, possibly_ambiguous::Bool, workspace::VerifyMethodWorkspace, image::UInt)", "promote_mi_to_current(mi::Union{Nothing,MethodInstance}, minworld::UInt, world::UInt)", "insert_backedges(internal_methods::Vector{Any})"],
+    statement := "After insert_backedges runs over the loaded code instances, every one of them that is valid in the current world has unmarked dispatch edges whose lookup, for the whole signature of the target in that world, gives exactly the method of the target (soundness: no stale code is kept).",
+    source := "invariant: insert_backedges must not keep code whose edges changed (Compiler/src/reinfer.jl:117-161, 779-780)",
+    status := .refuted, prop := ``InsertBackedgesSound, thm := some ``insertBackedgesSound_refuted,
+    issue := "none found (queries listed in bugs/compiler-reinfer-promote-wider-instance.yaml)",
+    notes := "Counterexample (PromoteWider): verify_call checks a lookup group for a narrow signature and then sets METHOD_SIG_LATEST_ONLY on its target, whose signature is wider. The next dispatch edge to that instance is accepted without a check. The heap keeps RuntimeConsistent (PromoteWider.consistent). verify_method alone is refuted too (verifyMethodSound_refuted)." },
   { id := "compiler-reinfer-strict-edge-sound", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["verify_call(@nospecialize(sig), expecteds::Core.SimpleVector, i::Int, n::Int, world::UInt, fully_covers::Bool, possibly_ambiguous::Bool, workspace::VerifyMethodWorkspace, image::UInt)"],
-    statement := "When verify_call accepts a single strict edge (one expected method, fully covering, not possibly ambiguous) up to the current world or later, the lookup of the edge's signature in the current world gives exactly the expected method without ambiguity, also when the edge is checked in an older world and a method was added after it.",
+    statement := "Conditional on EdgePromises: when verify_call accepts a single strict edge (one expected method, fully covering, not possibly ambiguous) up to the current world or later, the lookup of the edge's signature in the current world gives exactly the expected method without ambiguity, also when the edge is checked in an older world and a method was added after it.",
     source := "comment Compiler/src/reinfer.jl:779-780 and the interference scan at :854 (JuliaLang/julia#65326)",
     status := .proven, prop := ``VerifyCallStrictSound, thm := some ``verifyCallStrictSound_proven,
-    notes := "Assumes what the runtime promises about the edge (EdgePromises): the dispatch-status bits, jl_sig_contributors_world, complete interference sets, and honest ranges from _methods_by_ftype. Memoized lookups must come from _methods_by_ftype. Edges with several expected methods or a possibly-ambiguous marker are not covered." },
+    notes := "Conditional: EdgePromises is assumed, not proven. Its fields dominates, contributors and interference each conclude OnlyMatch when their check passes, so the proof shows that every accepting path makes one of these checks (or a full lookup with an honest range), not that the checks themselves are right. The promises do not contain the conclusion: StaleMinWorld.promises_and_stale has an edge that keeps them and is stale. dominates assumes that the METHOD_SIG_LATEST_ONLY bits in the heap are right, which verify_call itself can break (compiler-reinfer-promote-wider-instance). Memoized lookups must come from _methods_by_ftype. Edges with several expected methods or a possibly-ambiguous marker are not covered." },
   { id := "compiler-reinfer-state-ctors", juliaFile := "Compiler/src/reinfer.jl",
     juliaFns := ["VerifyMethodInitialState(codeinst::CodeInstance)", "VerifyMethodWorkState(dummy_cause::CodeInstance)", "VerifyMethodResultState()"],
     statement := "VerifyMethodInitialState(codeinst) reads codeinst's method instance, method, edges and image without changing anything; VerifyMethodWorkState(cause) is (0, cause, 1, :init_and_process_callees); VerifyMethodResultState() is (0, 0, 0).",
