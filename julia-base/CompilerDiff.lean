@@ -12,6 +12,8 @@ import JuliaLean.Compiler.src.ssair.EscapeAnalysis
 import JuliaLean.Compiler.src.inferenceresult
 import JuliaLean.Compiler.src.typeinfer
 import JuliaLean.Compiler.src.ssair.inlining
+import JuliaLean.Compiler.src.inferencestate
+import JuliaLean.Compiler.src.ssair.tarjan
 
 /-!
 `compilerdiff`: differential-testing driver for the `Compiler/src` models.
@@ -1977,6 +1979,120 @@ def run (j : Json) : Except String Json := do
 
 end S2S
 
+/-! ## `inferencestate.jl` and `ssair/tarjan.jl` cases (`difftest/compiler/trycatch.jl`,
+`tarjan.jl` and `datastructures.jl`)
+
+A case is `{"id": k, "is": "<op>", ..., "exp": <json>}`; results are compared by `Json`
+equality, as for the dominator-tree cases. -/
+
+namespace InfState
+
+open JuliaLean.Compiler.ssair JuliaLean.Compiler.inferencestate
+open Domtree (jint jints errJson ofJM decodeInts decodeBlocks encodeBlocks)
+
+def decStmt (j : Json) : Except String TCStmt := do
+  let a ← j.getArr?
+  let arg := a.getD 1 Json.null
+  match ← (a.getD 0 Json.null).getStr? with
+  | "g" => return .goto (← arg.getInt?)
+  | "i" => return .gotoIfNot (← arg.getInt?)
+  | "r" => return .ret (← arg.getBool?)
+  | "e" => return .enter (← arg.getInt?)
+  | "l" => return .leave (← (← arg.getArr?).toList.mapM fun t =>
+      if t.isNull then pure none else some <$> t.getInt?)
+  | "p" => return .popException (← arg.getInt?)
+  | "n" => return .nothing
+  | "o" => return .other
+  | t => throw s!"unknown statement {t}"
+
+def decTCBlock (j : Json) : Except String TCBlock := do
+  let a ← j.getArr?
+  return ⟨← a[0]!.getInt?, ← a[1]!.getInt?, ← a[2]!.getBool?⟩
+
+def encInfo : Option HandlerInfo → Json
+  | none => Json.null
+  | some i => Json.mkObj [("h", jints i.handlers),
+      ("at", Json.arr (i.handlerAt.map fun (a, b) => Json.arr #[jint a, jint b]))]
+
+def encKill (s : KillState) : Json :=
+  Json.mkObj [("scc", jints s.reach.scc),
+    ("irr", Json.arr ((s.reach.scc.zip s.reach.irreducible).map fun (c, i) =>
+      if c == 0 then Json.null else match i with | some b => Json.bool b | none => Json.str "undef")),
+    ("b", encodeBlocks s.blocks),
+    ("log", Json.arr (s.log.map fun
+      | .edge a b => Json.arr #[jint a, jint b]
+      | .block b => Json.arr #[jint b]))]
+
+def runTarjan (j : Json) : Except String Json := do
+  let bs ← decodeBlocks (← getK j "b")
+  let kills ← Domtree.pairs (← getK j "k")
+  match (do CFGReachability.new bs (← constructDomtree bs)) with
+  | .error e => return Json.arr #[errJson e]
+  | .ok r =>
+    let mut s : KillState := ⟨r, bs, #[]⟩
+    let mut out := #[encKill s]
+    for (f, t) in kills do
+      match reachKillEdge! s.reach s.blocks f t with
+      | .ok s' => s := s'; out := out.push (encKill s')
+      | .error e => out := out.push (errJson e); break
+    return Json.arr out
+
+def runBS (j : Json) : Except String Json := do
+  let mut s := BSBMP.new (← getInt j "max")
+  let mut out := #[]
+  for op in ← (← getK j "ops").getArr? do
+    let a ← op.getArr?
+    let arg := a.getD 1 Json.null
+    match ← a[0]!.getStr? with
+    | "push" => s := s.push (← arg.getInt?)
+    | "app" => s := s.append (← decodeInts arg).toList
+    | "in" => out := out.push (Json.bool (s.mem (← arg.getInt?)))
+    | "iter" => out := out.push (jints s.iterated.toArray)
+    | "empty" => match s.isempty with
+      | .ok (b, s') => s := s'; out := out.push (Json.bool b)
+      | .error e => out := out.push (errJson e)
+    | "pop" => match s.popfirst with
+      | .ok (x, s') => s := s'; out := out.push (jint x)
+      | .error e =>
+        out := out.push (errJson e)
+        -- Julia advances `min` before it finds the set empty
+        if let .ok s' := s.advance then s := s'
+    | t => throw s!"unknown op {t}"
+  return Json.arr (out.push (Json.arr #[jints s.elems.toArray, jint s.min, Json.bool s.minExact]))
+
+def runDU (j : Json) : Except String Json := do
+  let mut t := TPDUM.new (← getInt j "n").toNat
+  let mut out := #[]
+  for op in ← (← getK j "ops").getArr? do
+    let a ← op.getArr?
+    let x := fun (i : Nat) => (a.getD i Json.null).getInt?
+    let r : JM TPDUM ← match ← a[0]!.getStr? with
+      | "count" => do pure (t.count! (← x 1))
+      | "complete" => pure t.complete!
+      | "push" => do pure (t.push (← x 1) (← x 2))
+      | "kill" => do pure (t.kill! (← x 1) (← x 2))
+      | "get" => do
+        out := out.push (ofJM (fun l => jints l.toArray) (t.uses (← x 1)))
+        pure (pure t)
+      | o => throw s!"unknown op {o}"
+    match r with
+    | .ok t' => t := t'
+    | .error e => out := out.push (errJson e)
+  return Json.arr (out.push (Json.arr #[jints t.ssaUses, jints t.data]))
+
+def run (j : Json) : Except String Json := do
+  match ← (← getK j "is").getStr? with
+  | "tc" =>
+    let code ← (← (← getK j "c").getArr?).mapM decStmt
+    let bbs ← if hasK j "b" then some <$> (← (← getK j "b").getArr?).mapM decTCBlock else pure none
+    return ofJM encInfo (computeTryCatch code bbs)
+  | "tj" => runTarjan j
+  | "bs" => runBS j
+  | "du" => runDU j
+  | op => throw s!"unknown inferencestate op {op}"
+
+end InfState
+
 end CompilerDiff
 
 open CompilerDiff in
@@ -1993,9 +2109,10 @@ def main : IO UInt32 := do
     match Json.parse line with
     | .error e => stdout.putStrLn (Json.mkObj [("error", s!"parse: {e}")]).compress
     | .ok j =>
-      if hasK j "dt" || hasK j "ea" || hasK j "s2s" then
+      if hasK j "dt" || hasK j "ea" || hasK j "s2s" || hasK j "is" then
         let id := (j.getObjVal? "id").toOption.getD Json.null
         match (if hasK j "ea" then Escape.run j else if hasK j "s2s" then S2S.run j
+            else if hasK j "is" then InfState.run j
             else Domtree.run j), getK j "exp" with
         | .ok got, .ok exp =>
           if got == exp then
