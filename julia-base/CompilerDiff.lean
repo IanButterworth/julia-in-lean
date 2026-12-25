@@ -1064,6 +1064,8 @@ structure Tables where
   bar : Std.HashMap String WorldRange := {}
   scw : Std.HashMap String Nat := {}
   bdw : Std.HashMap String Nat := {}
+  bdr : Std.HashMap String Bool := {}
+  idt : Std.HashMap String Bool := {}
   deriving Inhabited
 
 def vkey (v : Val) : String := (encodeVal v).compress
@@ -1131,6 +1133,16 @@ def addTables (T : Tables) (r : Json) : Except String Tables := do
     let k := toString (← n a 0) ++ "|" ++ toString (← n a 1)
     let x ← n a 2
     T := { T with bdw := T.bdw.insert k x }
+  for row in ← rows "bdr" do
+    let a ← row.getArr?
+    let k := toString (← n a 0)
+    let x ← (← arrAt a 1).getBool?
+    T := { T with bdr := T.bdr.insert k x }
+  for row in ← rows "idt" do
+    let a ← row.getArr?
+    let k ← v a 0
+    let x ← (← arrAt a 1).getBool?
+    T := { T with idt := T.idt.insert k x }
   return T
 
 def need {α : Type} (what key : String) : Option α → Except String α
@@ -1148,6 +1160,8 @@ def oracle (T : Tables) : Oracle where
     let k := vkey sig ++ "|" ++ toString image; need "scw" k (T.scw.get? k)
   linkageBlobDepWorld image blob :=
     let k := toString image ++ "|" ++ toString blob; need "bdw" k (T.bdw.get? k)
+  linkageBlobDepsReplaced image := let k := toString image; need "bdr" k (T.bdr.get? k)
+  isdispatchtuple sig := let k := vkey sig; need "idt" k (T.idt.get? k)
   bindingAccessRange b w := let k := toString b ++ "|" ++ toString w; need "bar" k (T.bar.get? k)
 
 def decSig (j : Json) : Except String Sig := do
@@ -1191,8 +1205,11 @@ def decMethod (j : Json) : Except String MethodR := do
   let hasImageGlobalref ← getBool j "igr"
   let specializations ← nats (← getK j "specs")
   let module_ ← getNat j "mod"
+  let moduleIsMain ← getBool j "mmain"
+  let sourceIsString ← getBool j "sstr"
+  let hasMainRoot ← getBool j "mroot"
   return { m, interferencesLen, didScanSource, blob, hasMethodTable, source := src,
-           hasImageGlobalref, specializations, module_ }
+           hasImageGlobalref, specializations, module_, moduleIsMain, sourceIsString, hasMainRoot }
 
 def decMI (j : Json) : Except String MIR := do
   let id ← getNat j "id"
@@ -1230,7 +1247,16 @@ def decBinding (j : Json) : Except String BindingR := do
   let partitions ← (← (← getK j "parts").getArr?).toList.mapM decPartition
   let flags ← getNat j "flags"
   let module_ ← getNat j "mod"
-  return { id, partitions, flags, module_ }
+  let moduleIsMain ← getBool j "mmain"
+  let moduleBlob ← getNat j "mblob"
+  return { id, partitions, flags, module_, moduleIsMain, moduleBlob }
+
+def decPending (j : Json) : Except String PendingImageScan := do
+  let a ← j.getArr?
+  let image ← (← arrAt a 0).getNat?
+  let world ← (← arrAt a 1).getNat?
+  let methods ← nats (← arrAt a 2)
+  return { image, world, methods }
 
 def decHeap (j : Json) : Except String Heap := do
   let arr (k : String) : Except String (List Json) := do
@@ -1238,18 +1264,20 @@ def decHeap (j : Json) : Except String Heap := do
     return a.toList
   let worldCounter ← getNat j "wc"
   let requireWorld ← getNat j "rw"
-  let firstImageReplacementWorld ← getNat j "firw"
+  let pendingScans ← (← arr "pend").mapM decPending
   let methods := (← (← arr "methods").mapM decMethod).toArray
   let mis := (← (← arr "mis").mapM decMI).toArray
   let cis := (← (← arr "cis").mapM decCI).toArray
   let bindings := (← (← arr "bindings").mapM decBinding).toArray
-  return { worldCounter, requireWorld, firstImageReplacementWorld, methods, mis, cis, bindings }
+  return { worldCounter, requireWorld, methods, mis, cis, bindings, pendingScans }
 
 def encodeState (H : Heap) : List (String × Json) :=
   [("cis", Json.arr (H.cis.map fun c => Json.arr #[c.id, c.minWorld, c.maxWorld])),
    ("mis", Json.arr (H.mis.map fun m => Json.arr #[m.id, m.dispatchStatus])),
    ("dss", Json.arr (H.methods.map fun m => Json.arr #[m.uid, m.didScanSource])),
-   ("bf", Json.arr (H.bindings.map fun b => Json.arr #[b.id, b.flags]))]
+   ("bf", Json.arr (H.bindings.map fun b => Json.arr #[b.id, b.flags])),
+   ("pend", Json.arr (H.pendingScans.map fun p => Json.arr #[(p.image : Json), (p.world : Json),
+     Json.arr (p.methods.map fun (m : Nat) => (m : Json)).toArray]).toArray)]
 
 def decItem (j : Json) : Except String InternalItem := do
   if hasK j "ci" then return .ci (← getNat j "ci")
@@ -1335,9 +1363,12 @@ def reinferCase (T : Tables) (j : Json) : Except String (Outcome × Outcome × L
       pure (outE ((fun (p, ch) => Json.arr #[Json.bool p, Json.arr (ch.map fun x => (x.ci : Json)).toArray]) <$>
         c.setindex e isM chain), [])
     | "r.exportFlags" => do
-      let p ← decPartition (← arg 0)
-      let (a, b, c) := exportAffectingPartitionFlags p
-      pure (.json (Json.arr #[a, b, c]), [])
+      let p ← decPartition (← arg 0); let k ← (← arg 1).getNat?
+      let (a, b, c, d) := exportAffectingPartitionFlags p k
+      pure (.json (Json.arr #[a, b, c, d]), [])
+    | "r.scanPending" => do
+      let H ← decHeap (← arg 0); let b ← (← arg 1).getNat?
+      pure (runVM H (scanPendingImages (W := Workspace) O b) fun _ s => Json.mkObj (encodeState s.heap))
     | "r.bindingChanged" => do
       let H ← decHeap (← arg 0); let b ← (← arg 1).getNat?; let w ← (← arg 2).getNat?
       pure (runVM H (bindingChangedSinceRequireWorld (W := Workspace) O b w) fun r _ => Json.bool r)
