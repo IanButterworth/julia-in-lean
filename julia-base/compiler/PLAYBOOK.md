@@ -22,8 +22,8 @@ Two goals, in order:
 
 ## Pinned sources
 
-- Model source: Julia master `f755f49a9e41380d7da126b3c1db9fe7f83dd027`, the same commit
-  `../ARCHITECTURE.md` pins, so the existing `src/subtype.c` model matches. Read it from a
+- Model source: Julia master `fde6b21ac586989298989da029d63d1825c4ae6a`, the "compiler master"
+  of `../ARCHITECTURE.md`. The `src/subtype.c` model uses the same commit. Read it from a
   checkout of that commit. Cite `Compiler/src/<file>.jl:<line>` from there, and check every
   citation against the file.
 - Julia built from that commit (`$JULIA` below). Difftests use this binary. Reproducers run
@@ -43,6 +43,11 @@ Build only the modules you changed and their dependents. A full cold `lake build
 a memory cap: at the default thread count it can use over 40 GB, so limit it with
 `LEAN_NUM_THREADS` (5 threads stayed under 32 GB) or run it under a cgroup cap. Several
 agents can work at once if each has its own checkout; they must not share one `.lake`.
+
+Prove bounded statements (`check = true` over a list of inputs) with `fast_decide` from
+`JuliaLean/Proofs/KernelFast.lean`. It evaluates a recursor-only copy of the check, which the
+kernel proves equal to the original. `decide +kernel` on the original can take far longer,
+above all in other kernels.
 
 ## Layout
 

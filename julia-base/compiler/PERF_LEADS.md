@@ -355,8 +355,8 @@ Leads from the property pass over `Compiler/src/ssair/domtree.jl` and the CFG ed
   cases (`compiler-domtree-delete-stale-idom`). Combined with the lead above, each folded forward
   branch in ADCE now runs a partial `SNCA!` and a full `compute_domtree_nodes!`. Worth
   measuring ADCE time on functions with many constant branches before and after #64518.
-- **Lean statement:** `compiler-domtree-delete-stale-idom`
-  (`deleteEdgeMatchesRebuild_refuted`) shows why the old test was not exact.
+- **Lean statement:** `compiler-domtree-delete-stale-idom` was refuted for the old test. With the
+  new test, `compiler-domtree-delete-rebuild-small` is proven for small CFGs.
 - **How often real inference hits it (guess):** as above.
 - **Triage 2026-11-10:** plausible, not measured. Check existing data first: perf.julialang.org
   TTFX and the Nanosoldier compile-time benchmarks for master builds on either side of 0ae93c3a14

@@ -2,7 +2,7 @@
 
 Julia source code modelled in Lean 4. Each modelled function has a Lean definition following the Julia source. Properties taken from a docstring, the manual, or an invariant are recorded as proven, refuted, or open. A refutation proves the negation of a property in the model; runtime evidence in the associated report establishes whether it is also a Julia bug.
 
-The repository holds two Lean packages. `julia-base/` models parts of Julia Base and several standard libraries: 8,838 registered properties, 7,072 proven, 745 refuted and 1,021 open (`todo`), with 689 bug write-ups and 107 issues filed on JuliaLang/julia. `dynamicexpressions/` models DynamicExpressions.jl, the expression-tree package behind SymbolicRegression.jl and PySR: 385 properties in the first pass (332 proven, 53 refuted), 38 fix pull requests merged upstream, and a current registry of 400 entries with 394 proven and 6 refuted.
+The repository holds two Lean packages. `julia-base/` models parts of Julia Base and several standard libraries: 9,233 registered properties, 7,405 proven, 777 refuted and 1,051 open (`todo`), with 741 bug write-ups and 107 issues filed on JuliaLang/julia. `dynamicexpressions/` models DynamicExpressions.jl, the expression-tree package behind SymbolicRegression.jl and PySR: 385 properties in the first pass (332 proven, 53 refuted), 38 fix pull requests merged upstream, and a current registry of 400 entries with 394 proven and 6 refuted.
 
 The method is described in enough detail to repeat it for another package.
 
@@ -119,7 +119,7 @@ Every entry ends in one of two states.
 | PROVEN | a theorem whose type is exactly the property | none |
 | REFUTED | a theorem whose type is exactly the negation, built from a concrete counterexample and checked with `decide` | `repro/<id>.jl` prints `REPRODUCED <id>` as its last line |
 
-A refutation counts only when the reproducer shows the behaviour on real Julia: the 1.13.2 release, Julia master (1.15.0-DEV, pinned to commit `f755f49a9e4`; earlier findings were first confirmed on `bbfa0ce4150`), or both. A bug seen only on master is a regression candidate. DynamicExpressions.jl reproducers run against the package. A Lean counterexample without a reproducer is a model bug, not a Julia bug.
+A refutation counts only when the reproducer shows the behaviour on real Julia: the 1.13.2 release, Julia master (1.15.0-DEV, pinned to commit `f755f49a9e4`, or `fde6b21ac58` for the compiler, package loading and the C type system; earlier findings were first confirmed on `bbfa0ce4150`), or both. A bug seen only on master is a regression candidate. DynamicExpressions.jl reproducers run against the package. A Lean counterexample without a reproducer is a model bug, not a Julia bug.
 
 ### Differential testing
 
@@ -180,7 +180,7 @@ A refuted property has a pure-Julia script in `repro/` and a YAML write-up in `b
 
 ### Local checks
 
-From `julia-base/`, run `lake build` and `bash scripts/audit.sh`; export the registry with `lake env lean Report.lean > registry.tsv`. Run `JULIA=... bash scripts/run-repros.sh` with each pinned Julia executable, then `bash scripts/check-bugs.sh`, `python3 scripts/check_memsafety.py` and `python3 scripts/check_coverage.py`.
+From `julia-base/`, run `lake build` and `bash scripts/audit.sh`; export the registry with `lake env lean Report.lean > registry.tsv`. Run `JULIA=... bash scripts/run-repros.sh` with each pinned Julia executable, then `bash scripts/check-bugs.sh`, `python3 scripts/check_memsafety.py` and `python3 scripts/check_coverage.py`. `scripts/kernel_check.py` checks settled theorems again with [Lean.jl](https://github.com/tani/Lean.jl), an independent Lean kernel written in Julia; it accepts all 712 settled compiler, C and loading theorems.
 
 ## What went wrong, and the lessons
 
@@ -198,22 +198,22 @@ Lean 4.34.1 (`lean-toolchain`: `leanprover/lean4:v4.34.1`), no Mathlib.
 
 | Count | |
 | --- | --- |
-| Registry entries | 8,838 |
-| Proven | 7,072 |
-| Refuted | 745 |
-| Open (`todo`) | 1,021 |
-| Bug write-ups | 689 |
+| Registry entries | 9,233 |
+| Proven | 7,405 |
+| Refuted | 777 |
+| Open (`todo`) | 1,051 |
+| Bug write-ups | 741 |
 
 The source-layout migration is complete: 197 Base model files follow `JuliaLean/base/<path>.lean`, with properties and proofs in `JuliaLean/Proofs/base/<path>.lean` and source-linked subfolders. The old area-level directories have been removed. Open properties retain status `todo`; moving and compiling them does not establish their truth or the model's faithfulness. Earlier commits recorded independent reviews of 19 Base files: `arraymath`, `bool`, `checked`, `cmem`, `complex`, `float`, `hamt`, `int`, `linked_list`, `multidimensional`, `multinverses`, `number`, `pair`, `rational`, `slicearray`, `strings/cstring`, `strings/search`, `strings/substring` and `strings/unicode`. Those reviews predate this migration and do not certify the current source.
 
-Of the 745 refuted registry entries, 611 have a write-up with the same id, 123 share a report through its `covers` field, and 11 have no corresponding public write-up. The other write-ups cover 32 open (`todo`) entries, 18 proven entries, 8 C runtime model counterexamples that real Julia has not reproduced, and 20 issues without a Base registry entry. Bug write-ups by priority:
+Of the 777 refuted registry entries, 640 have a write-up with the same id, 125 share a report through its `covers` field, and 12 have no corresponding public write-up. The other write-ups cover 41 open (`todo`) entries, 27 proven entries, 8 C runtime model counterexamples that real Julia has not reproduced, and 25 issues without a registry entry. Bug write-ups by priority:
 
 | Priority | Count |
 | --- | --- |
-| P0 | 6 |
-| P1 | 69 |
-| P2 | 398 |
-| P3 | 216 |
+| P0 | 16 |
+| P1 | 72 |
+| P2 | 411 |
+| P3 | 242 |
 
 Coverage is partial across 197 Base model files and selected standard libraries, including Printf, Dates, Base64, UUIDs, CRC32c, TOML, Markdown, Sockets, Serialization, Artifacts, Random and Unicode.
 

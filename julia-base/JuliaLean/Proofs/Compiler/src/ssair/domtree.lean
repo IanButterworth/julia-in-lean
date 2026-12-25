@@ -134,7 +134,7 @@ def entries : List Entry := [
     statement := "Bounded to " ++ small ++ ": cfg_insert_edge!(f, t) appends f to the predecessors of t and t to the successors of f, for every pair of blocks; cfg_delete_edge!(f, t) removes the first f from the predecessors of t and the first t from the successors of f, for every edge; neither changes anything else.",
     source := "Compiler/src/ssair/ir.jl:14-28",
     status := .proven, prop := ``CfgEditSmall, thm := some ``cfgEditSmall_proven,
-    notes := "Exhaustive check by kernel evaluation. The general statement is compiler-domtree-cfg-edit." },
+    notes := "Exhaustive check by kernel evaluation. The general statements are compiler-domtree-cfg-insert-edge and compiler-domtree-cfg-delete-edge." },
   -- General, proven.
   { id := "compiler-domtree-dfstree-ctor", juliaFile := dt, juliaFns := ["DFSTree(n_blocks::Int)"],
     statement := "DFSTree(n) has five vectors of length n, with to_pre, to_post and to_parent_pre zero (the undefined from_pre and from_post are 0 in the model), and an empty _worklist.",
